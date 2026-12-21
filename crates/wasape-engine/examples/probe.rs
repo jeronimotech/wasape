@@ -25,7 +25,12 @@ use wasape_core::frame::{FrameDecoder, FrameEncoder};
 use wasape_core::login::{ClientConfig, ClientHandshake, DeviceKeys};
 use wasape_core::noise::{KeyPair, Transport};
 use wasape_core::pairing::{self, PairSuccess};
+use wasape_core::stanza::{self, ReceiptType};
+use wasape_engine::e2e;
 use wasape_engine::session::Session;
+
+/// Upload new pre-keys when the server holds fewer than this.
+const MIN_PRE_KEYS: u32 = 5;
 
 const URL: &str = "wss://web.whatsapp.com/ws/chat";
 /// How long each pairing QR is shown before moving to the next ref.
@@ -84,13 +89,18 @@ impl Conn {
     }
 
     async fn send(&mut self, node: &Node) -> Result<()> {
+        self.send_quiet(node).await?;
+        println!("-> {node}");
+        Ok(())
+    }
+
+    async fn send_quiet(&mut self, node: &Node) -> Result<()> {
         let mut out = Vec::new();
         self.enc.encode(
             &self.transport.encrypt(&binary::encode_frame(node)?)?,
             &mut out,
         )?;
         self.ws.send(WsMessage::Binary(out.into())).await?;
-        println!("-> {node}");
         Ok(())
     }
 }
@@ -202,6 +212,7 @@ async fn run(
     println!("handshake complete\n");
 
     let mut refs: Vec<String> = Vec::new();
+    let mut upload_id: Option<String> = None;
     let mut next_ref = 0usize;
     let mut rotate = tokio::time::interval(QR_ROTATE);
     loop {
@@ -259,6 +270,62 @@ async fn run(
                 conn.send(&ack(&node)).await?;
             }
             ("success", _) => println!("\nLOGGED IN\n"),
+            ("message", _) => {
+                let results = e2e::decrypt_message(session, &node);
+                let mut all_ok = !results.is_empty();
+                for d in &results {
+                    match &d.result {
+                        Ok(m) => {
+                            println!("   [{}] from {}: {}", d.kind, d.sender, e2e::describe(m))
+                        }
+                        Err(e) => {
+                            all_ok = false;
+                            println!("   [{}] FAILED from {}: {e:#}", d.kind, d.sender);
+                        }
+                    }
+                }
+                session.save(path)?;
+                if all_ok {
+                    let ty = if node.get_attr("category") == Some("peer") {
+                        ReceiptType::PeerMsg
+                    } else {
+                        ReceiptType::Delivery
+                    };
+                    conn.send(&stanza::receipt(&node, ty)).await?;
+                }
+            }
+            ("notification", ty) => {
+                conn.send(&stanza::ack(&node)).await?;
+                let count = node
+                    .child("count")
+                    .and_then(|c| c.get_attr("value"))
+                    .and_then(|v| v.parse::<u32>().ok());
+                if let (Some("encrypt"), Some(count)) = (ty, count) {
+                    if count < MIN_PRE_KEYS {
+                        let pre_keys = session.signal.new_pre_keys(stanza::UPLOAD_PRE_KEYS);
+                        // Keep the private keys before the server can hand them out.
+                        session.save(path)?;
+                        let id = format!("wasape-{}", rand::random::<u32>());
+                        conn.send_quiet(&stanza::pre_key_upload(&id, &session.keys, &pre_keys))
+                            .await?;
+                        println!("-> uploaded {} pre-keys (iq {id})", pre_keys.len());
+                        upload_id = Some(id);
+                    }
+                }
+            }
+            ("receipt", _) => conn.send(&stanza::ack(&node)).await?,
+            ("iq", Some(t @ ("result" | "error")))
+                if upload_id.as_deref() == node.get_attr("id") =>
+            {
+                upload_id = None;
+                if t == "result" {
+                    session.signal.pre_keys_uploaded = true;
+                    session.save(path)?;
+                    println!("   pre-keys accepted by the server");
+                } else {
+                    println!("   pre-key upload refused: {node}");
+                }
+            }
             ("failure", _) => {
                 println!("\nlogin failure: {node}");
                 return Ok(End::Stop);

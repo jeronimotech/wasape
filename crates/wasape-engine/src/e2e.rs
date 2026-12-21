@@ -1,0 +1,258 @@
+//! Decrypting incoming `<message>` stanzas with the session's Signal store.
+
+use anyhow::{anyhow, Context, Result};
+use prost::Message as _;
+use rand::rngs::OsRng;
+use wasape_core::binary::Node;
+use wasape_core::signal::{padding, PreKeyMessage};
+use wasape_proto::pb::e2e::Message;
+
+use crate::session::Session;
+
+/// One decrypted (or failed) `<enc>` child.
+#[derive(Debug)]
+pub struct Decrypted {
+    /// Device that sent it (`participant` in groups, else `from`).
+    pub sender: String,
+    /// `pkmsg`, `msg` or `skmsg`.
+    pub kind: String,
+    pub result: Result<Message>,
+}
+
+fn sender_key_name(group: &str, sender: &str) -> String {
+    format!("{group}|{sender}")
+}
+
+/// Decrypts every `<enc>` of a `<message>`, in order, updating `session`.
+/// A sender-key distribution inside a message is stored, so a following
+/// `skmsg` in the same stanza can be read.
+pub fn decrypt_message(session: &mut Session, node: &Node) -> Vec<Decrypted> {
+    let from = node.get_attr("from").unwrap_or_default().to_owned();
+    let sender = node
+        .get_attr("participant")
+        .map(str::to_owned)
+        .unwrap_or_else(|| from.clone());
+    node.child_nodes()
+        .iter()
+        .filter(|c| c.tag == "enc")
+        .map(|enc| {
+            let kind = enc.get_attr("type").unwrap_or_default().to_owned();
+            let result = enc
+                .content_bytes()
+                .ok_or_else(|| anyhow!("empty enc"))
+                .and_then(|ct| decrypt_one(session, &from, &sender, &kind, ct))
+                .and_then(|padded| {
+                    let plain = padding::unpad(&padded).map_err(|e| anyhow!("{e}"))?;
+                    Message::decode(plain).context("decoding Message")
+                })
+                .inspect(|m| store_distribution(session, &sender, m));
+            Decrypted {
+                sender: sender.clone(),
+                kind,
+                result,
+            }
+        })
+        .collect()
+}
+
+fn decrypt_one(
+    session: &mut Session,
+    from: &str,
+    sender: &str,
+    kind: &str,
+    ct: &[u8],
+) -> Result<Vec<u8>> {
+    let keys = &session.keys;
+    let store = &mut session.signal;
+    match kind {
+        "pkmsg" => {
+            let msg = PreKeyMessage::parse(ct).map_err(|e| anyhow!("{e}"))?;
+            let one_time = msg
+                .pre_key_id
+                .and_then(|id| store.pre_keys.get(&id).cloned());
+            let record = store.sessions.entry(sender.to_owned()).or_default();
+            let out = record
+                .decrypt_pre_key(
+                    &msg,
+                    &keys.identity,
+                    keys.registration_id,
+                    &keys.signed_pre_key,
+                    one_time.as_ref(),
+                    &mut OsRng,
+                )
+                .map_err(|e| anyhow!("{e}"))?;
+            if let Some(id) = out.used_pre_key {
+                store.pre_keys.remove(&id);
+            }
+            // Trust on first use; a change is reported, not refused.
+            if let Some(old) = store.identities.insert(sender.to_owned(), msg.identity) {
+                if old != msg.identity {
+                    eprintln!("warning: identity of {sender} changed");
+                }
+            }
+            Ok(out.plaintext)
+        }
+        "msg" => store
+            .sessions
+            .get_mut(sender)
+            .ok_or_else(|| anyhow!("no session with {sender}"))?
+            .decrypt(ct, &mut OsRng)
+            .map_err(|e| anyhow!("{e}")),
+        "skmsg" => store
+            .sender_keys
+            .get_mut(&sender_key_name(from, sender))
+            .ok_or_else(|| anyhow!("no sender key for {sender} in {from}"))?
+            .decrypt(ct)
+            .map_err(|e| anyhow!("{e}")),
+        other => Err(anyhow!("unknown enc type {other:?}")),
+    }
+}
+
+fn store_distribution(session: &mut Session, sender: &str, m: &Message) {
+    for skdm in [
+        &m.sender_key_distribution_message,
+        &m.fast_ratchet_key_sender_key_distribution_message,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let (Some(group), Some(bytes)) = (
+            &skdm.group_id,
+            &skdm.axolotl_sender_key_distribution_message,
+        ) {
+            let rec = session
+                .signal
+                .sender_keys
+                .entry(sender_key_name(group, sender))
+                .or_default();
+            if let Err(e) = rec.process_distribution(bytes) {
+                eprintln!("warning: bad sender key distribution from {sender}: {e}");
+            }
+        }
+    }
+}
+
+/// A one-line description of a decrypted message, for logs.
+pub fn describe(m: &Message) -> String {
+    if let Some(t) = &m.conversation {
+        return format!("text: {t:?}");
+    }
+    if let Some(t) = m
+        .extended_text_message
+        .as_ref()
+        .and_then(|e| e.text.as_ref())
+    {
+        return format!("text: {t:?}");
+    }
+    if let Some(d) = &m.device_sent_message {
+        let inner = d.message.as_deref().map(describe).unwrap_or_default();
+        return format!(
+            "sent by us to {}: {inner}",
+            d.destination_jid.as_deref().unwrap_or("?")
+        );
+    }
+    if let Some(p) = &m.protocol_message {
+        use wasape_proto::pb::e2e::message::protocol_message::Type;
+        let t = p.r#type.and_then(|t| Type::try_from(t).ok());
+        return format!("protocol message {t:?}");
+    }
+    if m.sender_key_distribution_message.is_some() {
+        return "sender key distribution".into();
+    }
+    // Fall back to the names of the fields that are set.
+    let dbg = format!("{m:?}");
+    let fields: Vec<&str> = dbg
+        .split(", ")
+        .filter_map(|f| f.split_once(": Some("))
+        .map(|(k, _)| k.trim_start_matches("Message { "))
+        .collect();
+    format!("message with {}", fields.join(", "))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use wasape_core::login::DeviceKeys;
+    use wasape_core::noise::KeyPair;
+    use wasape_core::signal::{keys::sign_pre_key, PreKeyBundle, SenderKeyRecord, SessionRecord};
+    use wasape_proto::pb::e2e::message::SenderKeyDistributionMessage;
+
+    /// A phone-like peer sends us a pkmsg carrying a group sender key, then
+    /// an skmsg in the same stanza.
+    #[test]
+    fn pkmsg_then_skmsg_in_one_stanza() {
+        let mut me = Session::new(DeviceKeys::generate(&mut OsRng));
+        me.signal.new_pre_keys(2);
+        let (pk_id, pk) = me
+            .signal
+            .pre_keys
+            .iter()
+            .next()
+            .map(|(i, k)| (*i, k.clone()))
+            .unwrap();
+        let bundle = PreKeyBundle {
+            registration_id: me.keys.registration_id,
+            identity: *me.keys.identity.public(),
+            signed_pre_key_id: me.keys.signed_pre_key.id,
+            signed_pre_key: *me.keys.signed_pre_key.key.public(),
+            signed_pre_key_signature: me.keys.signed_pre_key.signature,
+            pre_key: Some((pk_id, *pk.public())),
+        };
+        // The peer.
+        let peer_id = KeyPair::generate(&mut OsRng);
+        let _ = sign_pre_key(&peer_id, peer_id.public(), &mut OsRng);
+        let mut peer = SessionRecord::new();
+        peer.initiate(&mut OsRng, &peer_id, 99, &bundle).unwrap();
+        let mut group = SenderKeyRecord::create(&mut OsRng);
+
+        let first = Message {
+            sender_key_distribution_message: Some(SenderKeyDistributionMessage {
+                group_id: Some("120363@g.us".into()),
+                axolotl_sender_key_distribution_message: Some(
+                    group.distribution_message().unwrap(),
+                ),
+            }),
+            ..Default::default()
+        };
+        let (_, pkmsg) = peer
+            .encrypt(&padding::pad(&first.encode_to_vec(), &mut OsRng))
+            .unwrap();
+        let text = Message {
+            conversation: Some("hola grupo".into()),
+            ..Default::default()
+        };
+        let skmsg = group
+            .encrypt(&padding::pad(&text.encode_to_vec(), &mut OsRng), &mut OsRng)
+            .unwrap();
+
+        let node = Node::new("message")
+            .attr("from", "120363@g.us")
+            .attr("participant", "57300:3@s.whatsapp.net")
+            .attr("id", "X")
+            .children(vec![
+                Node::new("enc")
+                    .attr("v", "2")
+                    .attr("type", "pkmsg")
+                    .bytes(pkmsg),
+                Node::new("enc")
+                    .attr("v", "2")
+                    .attr("type", "skmsg")
+                    .bytes(skmsg),
+            ]);
+        let out = decrypt_message(&mut me, &node);
+        assert_eq!(out.len(), 2);
+        let first = out[0].result.as_ref().unwrap();
+        assert_eq!(describe(first), "sender key distribution");
+        assert_eq!(
+            describe(out[1].result.as_ref().unwrap()),
+            "text: \"hola grupo\""
+        );
+        // The one-time pre-key was consumed.
+        assert!(!me.signal.pre_keys.contains_key(&pk_id));
+        assert_eq!(
+            me.signal.identities.get("57300:3@s.whatsapp.net"),
+            Some(peer_id.public())
+        );
+    }
+}

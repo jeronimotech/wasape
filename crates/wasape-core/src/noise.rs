@@ -67,7 +67,7 @@ impl KeyPair {
         Zeroizing::new(self.secret.to_bytes())
     }
 
-    fn dh(&self, remote: &[u8; DH_LEN]) -> Result<Zeroizing<[u8; DH_LEN]>, Error> {
+    pub(crate) fn dh(&self, remote: &[u8; DH_LEN]) -> Result<Zeroizing<[u8; DH_LEN]>, Error> {
         let shared = self.secret.diffie_hellman(&PublicKey::from(*remote));
         // Reject low-order points: they produce a predictable shared secret.
         if !shared.was_contributory() {

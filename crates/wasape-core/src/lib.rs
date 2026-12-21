@@ -12,6 +12,8 @@ pub mod jid;
 pub mod login;
 pub mod noise;
 pub mod pairing;
+pub mod signal;
+pub mod stanza;
 pub mod xeddsa;
 
 /// Errors from the protocol core.

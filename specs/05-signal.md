@@ -1,0 +1,99 @@
+# 05 — End-to-end encryption (Signal protocol as used by WhatsApp)
+
+Status: **partly verified live on 2026-12-21**, built from two sources:
+- the public Signal specifications: X3DH, Double Ratchet and XEdDSA;
+- behaviour facts read from the WhatsApp Web bundle (revision 1060129402), which carries its own implementation.
+
+No Signal library source code was used. Items marked *(confirm)* are open.
+
+## Keys
+- **Public keys on the wire** are 33 bytes: type byte `0x05` followed by the 32-byte X25519 key. The DH step strips the type byte.
+  - In stanzas (`identity`, prekey `value`) and in the device-pairing registration, keys are the raw 32 bytes.
+- **Private keys** are clamped X25519 scalars.
+- **Registration id:** random in 1..=16380.
+- **Pre-key ids:** 24-bit, in 1..=16777214, wrapping back to 1.
+- **The signed pre-key signature** is XEdDSA by the identity key over the 33-byte serialized public key.
+
+## Session setup (X3DH)
+Let `F = 0xFF × 32`.
+
+- **Initiator (Alice).** She has her identity key `IKa` and a fresh base key `EKa`. From Bob's bundle she uses `IKb`, the signed pre-key `SPKb` and an optional one-time pre-key `OPKb`:
+  `master = F ‖ DH(IKa, SPKb) ‖ DH(EKa, IKb) ‖ DH(EKa, SPKb) [‖ DH(EKa, OPKb)]`
+- **Responder (Bob)** computes the same value with the roles swapped:
+  `master = F ‖ DH(SPKb, IKa) ‖ DH(IKb, EKa) ‖ DH(SPKb, EKa) [‖ DH(OPKb, EKa)]`.
+- `HKDF-SHA256(ikm = master, salt = none, info = "WhisperText", 64)` gives `rootKey ‖ chainKey`.
+- **Alice's initial state:**
+  - a receiving chain for ratchet key `SPKb` with `chainKey`;
+  - a fresh ratchet key pair `R`;
+  - `(rootKey', sendChainKey) = ratchet(rootKey, R, SPKb)`;
+  - a pending pre-key `{preKeyId?, signedPreKeyId, baseKey = EKa}`. Every outgoing message is wrapped as `pkmsg` until the first reply arrives.
+- **Bob's initial state:**
+  - the sending chain uses the signed pre-key pair as its ratchet key, with `chainKey`;
+  - there are no receiving chains yet.
+- `ratchet(root, ours, theirs)` means `HKDF(ikm = DH(ours, theirs), salt = root, info = "WhisperRatchet", 64)`, giving `newRoot ‖ chainKey`.
+- The session version is 3. Version 4 means PQXDH (Kyber), which we do not offer yet.
+
+## Chains and message keys
+- **Message key seed:** `HMAC-SHA256(chainKey, 0x01)`. **Next chain key:** `HMAC-SHA256(chainKey, 0x02)`.
+- `HKDF(ikm = seed, salt = none, info = "WhisperMessageKeys", 80)` gives `cipherKey(32) ‖ macKey(32) ‖ iv(16)`.
+- **Body encryption** is AES-256-CBC with PKCS#7 padding.
+
+**Receiving with ratchet key `K`:**
+1. If a receiving chain for `K` exists, use it.
+2. Otherwise:
+   - derive `(root1, recvCK) = ratchet(root, ourSendingRatchet, K)`;
+   - make a new receiving chain for `K` with `recvCK`;
+   - generate a new ratchet pair `R'` and derive `(root2, sendCK) = ratchet(root1, R', K)`;
+   - set `previousCounter = max(sendChain.next - 1, 0)`;
+   - clear the pending pre-key;
+   - keep at most 5 receiving chains (the new one and the last 4).
+
+**Skipped message keys:**
+- They are kept per chain, at most 2000.
+- A counter below `next` must match a stored key, or the message is a duplicate.
+- A counter too far ahead is refused. The limit is configurable; we use 2000.
+
+## Wire formats
+- **Version byte:** `(3 << 4) | 3 = 0x33`. Receivers accept a high nibble of 3 or 4 and refuse lower nibbles as legacy.
+- **`msg`** is `version ‖ SignalMessage{ratchetKey(33), counter, previousCounter, ciphertext} ‖ mac[0..8]`.
+  - `mac = HMAC-SHA256(macKey, senderIdentity33 ‖ receiverIdentity33 ‖ version ‖ proto)`.
+- **`pkmsg`** is `version ‖ PreKeySignalMessage{registrationId, preKeyId?, signedPreKeyId, baseKey(33), identityKey(33), message = full msg bytes}`. It has no MAC of its own.
+- **Processing a `pkmsg` (Bob):**
+  1. The signed pre-key id must match ours, and so must the one-time key id if present.
+  2. The base key must be canonical.
+  3. If the remote identity is unchanged, the old session is archived as a previous session, up to 40.
+  4. Decryption tries the current session, then the previous sessions.
+
+## Group messages (sender keys)
+- **`skmsg`** is `version(0x33) ‖ SenderKeyMessage{id, iteration, ciphertext} ‖ signature(64)`. The signature is XEdDSA by the sender's signing key over everything before it.
+- **The distribution message** is `version ‖ SenderKeyDistributionMessage{id, iteration, chainKey(32), signingKey(33)}`.
+- **Message seed:** `HMAC(chainKey, 0x01)`, then `HKDF(info = "WhisperGroup", 50)`. The first 16 bytes are the IV, the next 32 bytes the AES-256-CBC key, and the last 2 bytes are unused.
+- **Next chain key:** `HMAC(chainKey, 0x02)`.
+- **Limits:** at most 5 sender-key states per sender, and at most 2000 stored message keys.
+
+## Plaintext
+- The plaintext is an encoded `Message` protobuf followed by random padding of N bytes, each of value N, with N in 1..=16.
+- The receiver strips `last byte` bytes.
+
+## Stanzas
+- **Incoming message:**
+  - `<message from id t type [participant] [category="peer"]>` with one or more `<enc v="2" type="pkmsg|msg|skmsg">`;
+  - in groups, a `pkmsg` or `msg` carries the sender-key distribution, followed by an `skmsg`.
+- **Delivery receipt:** `<receipt to=<from> id=<id> [type] [participant]/>`.
+  - `type` is omitted for a normal delivery;
+  - it is `peer_msg` for messages from our own primary device (`category="peer"`), `sender` for our own messages relayed from another device, and `inactive` when not active.
+  - Other types: `read`, `read-self`, `played`, `played-self`, `hist_sync`.
+- **Ack** for received stanzas: `<ack id=<id> class=<tag> to=<from> [type] [participant]/>`. An `error=N` attribute makes it a nack.
+- **Pre-key upload:**
+  `<iq id xmlns="encrypt" type="set" to="s.whatsapp.net">`
+  containing `<registration>` (regid, 4 bytes BE), `<type>` (byte `0x05`), `<identity>` (32 bytes), `<list>` with `<key><id>`(3 bytes BE)`</id><value>`(32 bytes)`</value></key>` entries, and `<skey><id/><value/><signature>`(64)`</signature></skey>`.
+  - The reference client uploads 812 keys at a time.
+  - The server reports its remaining count in `<notification type="encrypt"><count value=N/>`. A count of 0 was observed right after pairing.
+
+## Live verification (2026-12-21)
+- Seven `pkmsg` from the paired Android phone decrypted with the signed pre-key alone; no one-time pre-key had been uploaded yet.
+  - They were the protocol messages `InitialSecurityNotificationSettingSync`, `AppStateSyncKeyShare`, four `HistorySyncNotification` and `PeerDataOperationRequestResponseMessage`.
+- The phone's Signal identity equals the `account_signature_key` from pairing.
+- The server acked each `peer_msg` receipt with `<ack class="receipt" type="peer_msg">`.
+- The pre-key upload (812 keys) was answered with `<iq type="result">`.
+- Still unverified: `msg` after the first reply, `skmsg` from a real group, and sending.

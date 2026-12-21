@@ -3,6 +3,7 @@
 //! Stored as JSON with keys in base64. The file holds private keys: it is
 //! written with owner-only permissions and replaced atomically.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -14,6 +15,7 @@ use wasape_core::jid::Jid;
 use wasape_core::login::{DeviceKeys, SignedPreKey};
 use wasape_core::noise::KeyPair;
 use wasape_core::pairing::PairedAccount;
+use wasape_core::signal::{PreKey, SenderKeyRecord, SessionRecord};
 
 /// Format version of the session file.
 const VERSION: u32 = 1;
@@ -22,6 +24,39 @@ const VERSION: u32 = 1;
 pub struct Session {
     pub keys: DeviceKeys,
     pub account: Option<PairedAccount>,
+    pub signal: SignalStore,
+}
+
+/// Signal state: our one-time pre-keys, sessions and known identities.
+/// Keys of the maps are device JIDs (sessions, identities) or
+/// `group|sender` names (sender keys).
+#[derive(Debug, Default)]
+pub struct SignalStore {
+    pub pre_keys: BTreeMap<u32, KeyPair>,
+    pub last_pre_key_id: u32,
+    /// Whether the server holds pre-keys from us.
+    pub pre_keys_uploaded: bool,
+    pub sessions: BTreeMap<String, SessionRecord>,
+    pub sender_keys: BTreeMap<String, SenderKeyRecord>,
+    pub identities: BTreeMap<String, [u8; 32]>,
+}
+
+impl SignalStore {
+    /// Generates `count` new pre-keys, stores them and returns them.
+    pub fn new_pre_keys(&mut self, count: usize) -> Vec<PreKey> {
+        let keys = wasape_core::signal::keys::generate_pre_keys(
+            &mut rand::rngs::OsRng,
+            self.last_pre_key_id,
+            count,
+        );
+        if let Some(last) = keys.last() {
+            self.last_pre_key_id = last.id;
+        }
+        for k in &keys {
+            self.pre_keys.insert(k.id, k.key.clone());
+        }
+        keys
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -35,6 +70,21 @@ struct FileV1 {
     signed_pre_key_signature: String,
     adv_secret: String,
     account: Option<AccountV1>,
+    #[serde(default)]
+    signal: SignalV1,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct SignalV1 {
+    /// id -> private key (base64).
+    pre_keys: BTreeMap<u32, String>,
+    last_pre_key_id: u32,
+    pre_keys_uploaded: bool,
+    /// address -> RecordStructure (base64).
+    sessions: BTreeMap<String, String>,
+    sender_keys: BTreeMap<String, String>,
+    /// address -> identity public key (base64).
+    identities: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -65,6 +115,7 @@ impl Session {
         Self {
             keys,
             account: None,
+            signal: SignalStore::default(),
         }
     }
 
@@ -88,6 +139,34 @@ impl Session {
                 signed_identity: B64.encode(&a.signed_identity),
                 key_index: a.key_index,
             }),
+            signal: SignalV1 {
+                pre_keys: self
+                    .signal
+                    .pre_keys
+                    .iter()
+                    .map(|(id, k)| (*id, B64.encode(*k.private())))
+                    .collect(),
+                last_pre_key_id: self.signal.last_pre_key_id,
+                pre_keys_uploaded: self.signal.pre_keys_uploaded,
+                sessions: self
+                    .signal
+                    .sessions
+                    .iter()
+                    .map(|(a, r)| (a.clone(), B64.encode(r.to_bytes())))
+                    .collect(),
+                sender_keys: self
+                    .signal
+                    .sender_keys
+                    .iter()
+                    .map(|(a, r)| (a.clone(), B64.encode(r.to_bytes())))
+                    .collect(),
+                identities: self
+                    .signal
+                    .identities
+                    .iter()
+                    .map(|(a, k)| (a.clone(), B64.encode(k)))
+                    .collect(),
+            },
         };
         // Serializing plain strings and numbers cannot fail.
         serde_json::to_string_pretty(&file).unwrap_or_default()
@@ -127,7 +206,48 @@ impl Session {
                 })
             })
             .transpose()?;
-        Ok(Self { keys, account })
+        let sg = f.signal;
+        let decode = |s: &str, what: &str| {
+            B64.decode(s)
+                .with_context(|| format!("session: bad {what}"))
+        };
+        let signal = SignalStore {
+            pre_keys: sg
+                .pre_keys
+                .iter()
+                .map(|(id, k)| Ok((*id, KeyPair::from_private(b64(k, "pre-key")?))))
+                .collect::<Result<_>>()?,
+            last_pre_key_id: sg.last_pre_key_id,
+            pre_keys_uploaded: sg.pre_keys_uploaded,
+            sessions: sg
+                .sessions
+                .iter()
+                .map(|(a, r)| {
+                    let rec = SessionRecord::from_bytes(&decode(r, "session")?)
+                        .map_err(|e| anyhow::anyhow!("session {a}: {e}"))?;
+                    Ok((a.clone(), rec))
+                })
+                .collect::<Result<_>>()?,
+            sender_keys: sg
+                .sender_keys
+                .iter()
+                .map(|(a, r)| {
+                    let rec = SenderKeyRecord::from_bytes(&decode(r, "sender key")?)
+                        .map_err(|e| anyhow::anyhow!("sender key {a}: {e}"))?;
+                    Ok((a.clone(), rec))
+                })
+                .collect::<Result<_>>()?,
+            identities: sg
+                .identities
+                .iter()
+                .map(|(a, k)| Ok((a.clone(), b64(k, "identity")?)))
+                .collect::<Result<_>>()?,
+        };
+        Ok(Self {
+            keys,
+            account,
+            signal,
+        })
     }
 
     pub fn load(path: &Path) -> Result<Option<Self>> {
@@ -194,11 +314,21 @@ mod tests {
             signed_identity: vec![1, 2, 3],
             key_index: 4,
         });
+        s.signal.new_pre_keys(3);
+        s.signal.identities.insert("1@lid".into(), [5; 32]);
         s.save(&path).unwrap();
         let back = Session::load(&path).unwrap().unwrap();
         assert_eq!(back.to_json(), s.to_json());
         assert_eq!(back.keys.identity.public(), s.keys.identity.public());
         assert_eq!(back.account, s.account);
+        assert_eq!(back.signal.pre_keys.len(), 3);
+        assert_eq!(back.signal.last_pre_key_id, 3);
+
+        // Files from before the Signal store still load.
+        let mut old: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+        old.as_object_mut().unwrap().remove("signal");
+        let loaded = Session::from_json(&old.to_string()).unwrap();
+        assert!(loaded.signal.pre_keys.is_empty());
 
         #[cfg(unix)]
         {
