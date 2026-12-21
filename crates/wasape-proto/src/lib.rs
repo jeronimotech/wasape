@@ -17,7 +17,7 @@ mod tokens;
 #[allow(clippy::all, clippy::pedantic, missing_docs, non_camel_case_types)]
 pub mod pb;
 
-pub use tokens::{DICT_VERSION, DOUBLE_BYTE, SINGLE_BYTE};
+pub use tokens::{DICT_VERSION, DOUBLE_BYTE, SINGLE_BYTE, WEB_CLIENT_REVISION};
 
 /// Where a string lives in the token dictionaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

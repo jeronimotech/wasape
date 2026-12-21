@@ -5,10 +5,13 @@
 //! hostile input.
 
 pub mod binary;
+pub mod cert;
 pub mod consts;
 pub mod frame;
 pub mod jid;
+pub mod login;
 pub mod noise;
+pub mod xeddsa;
 
 /// Errors from the protocol core.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -48,4 +51,8 @@ pub enum Error {
     TrailingBytes,
     #[error("could not decompress frame")]
     Decompress,
+    #[error("server certificate chain is invalid")]
+    InvalidCertificate,
+    #[error("malformed handshake message")]
+    InvalidHandshake,
 }

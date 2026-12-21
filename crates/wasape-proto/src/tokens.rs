@@ -2,6 +2,10 @@
 // Source: https://web.whatsapp.com/ (module WAWapDict), client revision 1060129402,
 // extracted 2026-12-21T01:28:14Z.
 
+/// WhatsApp Web client revision the data was extracted from. The client
+/// version string is `2.3000.<revision>`.
+pub const WEB_CLIENT_REVISION: u32 = 1060129402;
+
 /// Version of the token dictionaries; part of the connection header.
 pub const DICT_VERSION: u8 = 3;
 

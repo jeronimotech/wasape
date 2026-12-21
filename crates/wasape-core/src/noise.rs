@@ -276,6 +276,7 @@ pub struct Handshake {
     re: Option<[u8; DH_LEN]>,
     rs: Option<[u8; DH_LEN]>,
     step: Step,
+    omit_first_payload: bool,
 }
 
 impl Handshake {
@@ -295,7 +296,18 @@ impl Handshake {
             re: None,
             rs: None,
             step: Step::Msg(0),
+            omit_first_payload: false,
         }
+    }
+
+    /// Treats the first message (`-> e`) as carrying no payload token at all:
+    /// the empty payload is neither encrypted nor mixed into the handshake
+    /// hash. The standard Noise rules always mix it; WhatsApp's handshake
+    /// does not, because its first message transports only the key. Both
+    /// sides must agree.
+    pub fn omit_first_payload(mut self) -> Self {
+        self.omit_first_payload = true;
+        self
     }
 
     /// Whether it is our turn to write the next message.
@@ -386,6 +398,12 @@ impl Handshake {
             }
             _ => return Err(Error::HandshakeOutOfOrder),
         }
+        if self.step == Step::Msg(0) && self.omit_first_payload {
+            if !payload.is_empty() {
+                return Err(Error::HandshakeOutOfOrder);
+            }
+            return Ok(out);
+        }
         out.extend(self.sym.encrypt_and_hash(payload)?);
         Ok(out)
     }
@@ -416,6 +434,13 @@ impl Handshake {
                 self.rs = Some(rs);
             }
             _ => return Err(Error::HandshakeOutOfOrder),
+        }
+        if self.step == Step::Msg(0) && self.omit_first_payload {
+            return if rest.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Err(Error::TrailingBytes)
+            };
         }
         self.sym.decrypt_and_hash(rest)
     }
@@ -668,6 +693,31 @@ mod tests {
         let c = ours.encrypt(b"back").unwrap();
         let n = si.read_message(&c, &mut payload).unwrap();
         assert_eq!(&payload[..n], b"back");
+    }
+
+    #[test]
+    fn omit_first_payload_roundtrip_and_differs_from_standard() {
+        let k = |b: u8| KeyPair::from_private([b; 32]);
+        let mut i = Handshake::new(Role::Initiator, b"p", k(1), k(2)).omit_first_payload();
+        let mut r = Handshake::new(Role::Responder, b"p", k(3), k(4)).omit_first_payload();
+        let m1 = i.write_message(b"").unwrap();
+        assert_eq!(m1.len(), DH_LEN);
+        r.read_message(&m1).unwrap();
+        let m2 = r.write_message(b"x").unwrap();
+        i.read_message(&m2).unwrap();
+        let m3 = i.write_message(b"y").unwrap();
+        r.read_message(&m3).unwrap();
+        assert_eq!(i.handshake_hash(), r.handshake_hash());
+
+        // A standard initiator cannot read a reply from an omitting responder.
+        let mut std_i = Handshake::new(Role::Initiator, b"p", k(1), k(2));
+        let mut r = Handshake::new(Role::Responder, b"p", k(3), k(4)).omit_first_payload();
+        r.read_message(&std_i.write_message(b"").unwrap()).unwrap();
+        assert!(std_i.read_message(&r.write_message(b"x").unwrap()).is_err());
+
+        // With omission, a payload in the first message is refused.
+        let mut i = Handshake::new(Role::Initiator, b"p", k(1), k(2)).omit_first_payload();
+        assert!(i.write_message(b"nope").is_err());
     }
 
     /// Fixed keys give a fixed handshake: guards against accidental changes.
