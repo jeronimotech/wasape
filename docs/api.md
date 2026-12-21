@@ -59,6 +59,7 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | GET | `/v1/instances/{id}/qr?format=raw\|svg` | Current QR (409 when there is none) |
 | POST | `/v1/instances/{id}/messages` | Queue: `{"type": "text", "to": "+57 300 …" \| "…@lid" \| "…@s.whatsapp.net" \| "…@g.us", "text": "…", "idempotencyKey"?: "…"}` |
 | GET | `/v1/instances/{id}/messages/{msg}` | A queued or sent message and its status |
+| GET | `/v1/instances/{id}/messages/{msg}/media` | Download a received attachment, decrypted |
 | GET | `/v1/instances/{id}/outbox?status=&limit=` | Recent outgoing messages, newest first |
 | DELETE | `/v1/instances/{id}/outbox/{msg}` | Cancel a queued message (409 once it is sending or sent) |
 | GET | `/v1/instances/{id}/limits` | Send limits and current usage |
@@ -67,6 +68,25 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | GET | `/v1/instances/{id}/groups/{group}` | One group (`…@g.us` or the bare id) |
 | PUT | `/v1/instances/{id}/webhook` | Set `{url, events?}` (keeps the secret; returns it) |
 | DELETE | `/v1/instances/{id}/webhook` | Remove the webhook |
+
+## Media
+
+Send images, video, audio and documents with the same endpoint:
+
+```json
+{"type": "image", "to": "+57 300 …", "caption": "…", "media": {"url": "https://…"}}
+{"type": "document", "to": "…@lid", "fileName": "factura.pdf", "media": {"data": "<base64>"}}
+{"type": "audio", "to": "…", "ptt": true, "media": {"data": "<base64 ogg/opus>"}}
+```
+
+`media` takes exactly one of `data` (base64) or `url` (fetched by the server when the
+message is queued). Files up to 16 MB. `mimetype` is optional (sniffed from the file);
+`fileName` names documents. The file is kept with the queued message and uploaded,
+encrypted, when it is sent. A voice note must be Ogg/Opus to play as one.
+
+Received media arrive in `message.received` with `kind` (`image`, `video`, `audio`, `ptt`,
+`document`, `sticker`), `text` (the caption) and `media` (`mimetype`, `fileName`,
+`fileLength`, `seconds`, and `url`, the API path that downloads and decrypts it).
 
 ## Sending: queue and governor
 

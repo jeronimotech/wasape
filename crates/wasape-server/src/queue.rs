@@ -12,7 +12,9 @@ use serde::Serialize;
 use serde_json::json;
 use sqlx::SqlitePool;
 use wasape_core::jid::Jid;
+use wasape_core::media::MediaType;
 use wasape_engine::{Client, State};
+use wasape_proto::pb::e2e::Message;
 
 use crate::db::now;
 use crate::governor::{self, Decision, Limits, Usage};
@@ -102,6 +104,29 @@ pub async fn enqueue_text(
     text: &str,
     idempotency_key: Option<&str>,
 ) -> Result<(OutMessage, bool)> {
+    enqueue(
+        pool,
+        instance_id,
+        chat,
+        "text",
+        json!({ "text": text }),
+        None,
+        idempotency_key,
+    )
+    .await
+}
+
+/// Queues a message of any kind; `file` is the raw attachment for media
+/// kinds (kept until sent). Idempotency as in [`enqueue_text`].
+pub async fn enqueue(
+    pool: &SqlitePool,
+    instance_id: &str,
+    chat: &Jid,
+    kind: &str,
+    body: serde_json::Value,
+    file: Option<&[u8]>,
+    idempotency_key: Option<&str>,
+) -> Result<(OutMessage, bool)> {
     if let Some(key) = idempotency_key {
         let existing: Option<OutMessage> = sqlx::query_as(&format!(
             "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND idempotency_key = ?"
@@ -116,23 +141,132 @@ pub async fn enqueue_text(
     }
     let t = now();
     let id = wasape_core::stanza::message_id(t, instance_id, &rand::random());
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO messages_out (id, instance_id, chat, kind, body, status, next_attempt_at, idempotency_key, created_at)
-         VALUES (?, ?, ?, 'text', ?, 'queued', ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
     )
     .bind(&id)
     .bind(instance_id)
     .bind(chat.to_string())
-    .bind(json!({ "text": text }).to_string())
+    .bind(kind)
+    .bind(body.to_string())
     .bind(t)
     .bind(idempotency_key)
     .bind(t)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    if let Some(data) = file {
+        sqlx::query("INSERT INTO media_out (message_id, data) VALUES (?, ?)")
+            .bind(&id)
+            .bind(data)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     let m = get(pool, instance_id, &id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("queued message vanished"))?;
     Ok((m, true))
+}
+
+/// The message content for a queued row, uploading its file if it has one.
+async fn content(
+    pool: &SqlitePool,
+    client: &Client,
+    http: &reqwest::Client,
+    m: &OutMessage,
+) -> Result<Message> {
+    use wasape_proto::pb::e2e::message::{
+        AudioMessage, DocumentMessage, ImageMessage, VideoMessage,
+    };
+    let body: serde_json::Value = serde_json::from_str(&m.body)?;
+    let s = |k: &str| body[k].as_str().map(str::to_owned);
+    if m.kind == "text" {
+        return Ok(Message {
+            conversation: s("text"),
+            ..Default::default()
+        });
+    }
+    let ty = MediaType::parse(&m.kind).ok_or_else(|| anyhow::anyhow!("unknown kind {}", m.kind))?;
+    let (data,): (Vec<u8>,) = sqlx::query_as("SELECT data FROM media_out WHERE message_id = ?")
+        .bind(&m.id)
+        .fetch_one(pool)
+        .await?;
+    let up = crate::media::upload(client, http, &data, ty).await?;
+    let mimetype = s("mimetype");
+    let (url, path) = (Some(up.url), Some(up.direct_path));
+    let key = Some(up.media_key.to_vec());
+    let (sha, enc_sha) = (
+        Some(up.enc.file_sha256.to_vec()),
+        Some(up.enc.file_enc_sha256.to_vec()),
+    );
+    let len = Some(up.enc.file_length);
+    let ts = Some(now());
+    Ok(match ty {
+        MediaType::Image => Message {
+            image_message: Some(Box::new(ImageMessage {
+                url,
+                mimetype,
+                caption: s("caption"),
+                file_sha256: sha,
+                file_length: len,
+                media_key: key,
+                file_enc_sha256: enc_sha,
+                direct_path: path,
+                media_key_timestamp: ts,
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        MediaType::Video => Message {
+            video_message: Some(Box::new(VideoMessage {
+                url,
+                mimetype,
+                caption: s("caption"),
+                file_sha256: sha,
+                file_length: len,
+                media_key: key,
+                file_enc_sha256: enc_sha,
+                direct_path: path,
+                media_key_timestamp: ts,
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        MediaType::Audio | MediaType::Ptt => Message {
+            audio_message: Some(Box::new(AudioMessage {
+                url,
+                mimetype,
+                file_sha256: sha,
+                file_length: len,
+                ptt: Some(ty == MediaType::Ptt),
+                media_key: key,
+                file_enc_sha256: enc_sha,
+                direct_path: path,
+                media_key_timestamp: ts,
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        MediaType::Document | MediaType::Sticker => Message {
+            document_message: Some(Box::new(DocumentMessage {
+                url,
+                mimetype,
+                title: s("fileName"),
+                file_name: s("fileName"),
+                caption: s("caption"),
+                file_sha256: sha,
+                file_length: len,
+                media_key: key,
+                file_enc_sha256: enc_sha,
+                direct_path: path,
+                media_key_timestamp: ts,
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+    })
 }
 
 /// Cancels a queued message. Returns false if it was not queued.
@@ -232,6 +366,13 @@ async fn set_status(pool: &SqlitePool, id: &str, status: &str) -> Result<()> {
 
 /// Sends an instance's queued messages until the task is aborted.
 pub async fn worker(pool: SqlitePool, instance_id: String, client: Arc<Client>) {
+    let http = match crate::media::http() {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::error!("send queue: http client: {e:#}");
+            return;
+        }
+    };
     let mut state = client.watch_state();
     loop {
         // Only send while connected.
@@ -241,7 +382,7 @@ pub async fn worker(pool: SqlitePool, instance_id: String, client: Arc<Client>) 
             }
             continue;
         }
-        match step(&pool, &instance_id, &client).await {
+        match step(&pool, &instance_id, &client, &http).await {
             Ok(Some(pause)) => tokio::time::sleep(pause).await,
             Ok(None) => {}
             Err(e) => {
@@ -254,7 +395,12 @@ pub async fn worker(pool: SqlitePool, instance_id: String, client: Arc<Client>) 
 
 /// One turn of the worker: sends the next due message if the governor
 /// allows. Returns how long to pause before the next turn.
-async fn step(pool: &SqlitePool, instance_id: &str, client: &Client) -> Result<Option<Duration>> {
+async fn step(
+    pool: &SqlitePool,
+    instance_id: &str,
+    client: &Client,
+    http: &reqwest::Client,
+) -> Result<Option<Duration>> {
     let Some(m) = next_due(pool, instance_id).await? else {
         return Ok(Some(IDLE_POLL));
     };
@@ -274,14 +420,10 @@ async fn step(pool: &SqlitePool, instance_id: &str, client: &Client) -> Result<O
         .chat
         .parse()
         .map_err(|e| anyhow::anyhow!("bad chat {}: {e}", m.chat))?;
-    let text = serde_json::from_str::<serde_json::Value>(&m.body)?["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let result = tokio::time::timeout(
-        SEND_TIMEOUT,
-        client.send_text_with_id(chat, text, Some(m.id.clone())),
-    )
+    let result = tokio::time::timeout(SEND_TIMEOUT, async {
+        let msg = content(pool, client, http, &m).await?;
+        client.send_message(chat, msg, Some(m.id.clone())).await
+    })
     .await;
     let result = match result {
         Ok(r) => r,
@@ -292,6 +434,10 @@ async fn step(pool: &SqlitePool, instance_id: &str, client: &Client) -> Result<O
             sqlx::query("UPDATE messages_out SET status = 'sent', sent_at = ?, attempts = attempts + 1, new_chat = ?, error = NULL WHERE id = ?")
                 .bind(now())
                 .bind(i64::from(new_chat))
+                .bind(&m.id)
+                .execute(pool)
+                .await?;
+            sqlx::query("DELETE FROM media_out WHERE message_id = ?")
                 .bind(&m.id)
                 .execute(pool)
                 .await?;

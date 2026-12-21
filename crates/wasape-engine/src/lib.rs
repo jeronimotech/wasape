@@ -10,5 +10,5 @@ pub mod conn;
 pub mod send;
 pub mod store;
 
-pub use client::{Client, Event, IncomingMessage, Receipt, State};
+pub use client::{media_of, Client, Event, IncomingMedia, IncomingMessage, Receipt, State};
 pub use store::{FileStore, Store};

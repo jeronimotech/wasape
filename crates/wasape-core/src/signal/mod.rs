@@ -5,7 +5,7 @@
 //! caller loads and stores records.
 
 pub mod group;
-mod kdf;
+pub(crate) mod kdf;
 pub mod keys;
 pub mod padding;
 pub mod session;

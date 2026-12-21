@@ -12,6 +12,7 @@ pub mod frame;
 pub mod groups;
 pub mod jid;
 pub mod login;
+pub mod media;
 pub mod noise;
 pub mod pairing;
 pub mod signal;
@@ -62,6 +63,8 @@ pub enum Error {
     InvalidHandshake,
     #[error("malformed stanza")]
     InvalidStanza,
+    #[error("invalid media: {0}")]
+    InvalidMedia(&'static str),
     #[error("malformed pairing request")]
     InvalidPairing,
     #[error("pairing HMAC does not match the QR secret")]

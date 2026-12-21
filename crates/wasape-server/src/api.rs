@@ -40,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/qr", get(qr))
         .route("/instances/{id}/messages", post(send_message))
         .route("/instances/{id}/messages/{msg}", get(get_message))
+        .route("/instances/{id}/messages/{msg}/media", get(get_media))
         .route("/instances/{id}/outbox", get(list_outbox))
         .route(
             "/instances/{id}/outbox/{msg}",
@@ -52,7 +53,9 @@ pub fn router(state: AppState) -> Router {
             "/instances/{id}/webhook",
             axum::routing::put(put_webhook).delete(delete_webhook),
         )
-        .layer(middleware::from_fn_with_state(state.clone(), auth));
+        .layer(middleware::from_fn_with_state(state.clone(), auth))
+        // A 16 MB file in base64, plus the JSON around it.
+        .layer(axum::extract::DefaultBodyLimit::max(24 * 1024 * 1024));
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .nest("/v1", v1)
@@ -386,7 +389,7 @@ async fn qr(
 // ---- messages -----------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "camelCase")]
 enum SendMessage {
     #[serde(rename_all = "camelCase")]
     Text {
@@ -394,6 +397,76 @@ enum SendMessage {
         text: String,
         idempotency_key: Option<String>,
     },
+    Image(MediaInput),
+    Video(MediaInput),
+    Audio(MediaInput),
+    Document(MediaInput),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MediaInput {
+    to: String,
+    media: MediaSource,
+    caption: Option<String>,
+    file_name: Option<String>,
+    mimetype: Option<String>,
+    /// Audio only: send as a voice note.
+    ptt: Option<bool>,
+    idempotency_key: Option<String>,
+}
+
+/// The file: inline as base64 (`data`), or an http(s) `url` the server fetches.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaSource {
+    data: Option<String>,
+    url: Option<String>,
+}
+
+async fn media_bytes(src: &MediaSource) -> ApiResult<Vec<u8>> {
+    use base64::Engine as _;
+    let data = match (&src.data, &src.url) {
+        (Some(d), None) => base64::engine::general_purpose::STANDARD
+            .decode(d.trim())
+            .map_err(|_| Problem::bad_request("media.data must be base64"))?,
+        (None, Some(u)) => {
+            if !(u.starts_with("https://") || u.starts_with("http://")) {
+                return Err(Problem::bad_request("media.url must be an http(s) URL"));
+            }
+            let http = crate::media::http()?;
+            let resp = http
+                .get(u)
+                .send()
+                .await
+                .map_err(|e| Problem::bad_request(format!("fetching media.url: {e}")))?;
+            if !resp.status().is_success() {
+                return Err(Problem::bad_request(format!(
+                    "media.url answered HTTP {}",
+                    resp.status()
+                )));
+            }
+            if resp
+                .content_length()
+                .is_some_and(|l| l as usize > crate::media::MAX_SEND_BYTES)
+            {
+                return Err(Problem::bad_request("file larger than 16 MB"));
+            }
+            resp.bytes()
+                .await
+                .map_err(|e| Problem::bad_request(format!("fetching media.url: {e}")))?
+                .to_vec()
+        }
+        _ => {
+            return Err(Problem::bad_request(
+                "media needs exactly one of data or url",
+            ))
+        }
+    };
+    if data.is_empty() || data.len() > crate::media::MAX_SEND_BYTES {
+        return Err(Problem::bad_request("file must be 1 byte to 16 MB"));
+    }
+    Ok(data)
 }
 
 /// A chat id: a JID (`…@s.whatsapp.net`, `…@lid`) or a phone number in
@@ -418,14 +491,17 @@ async fn send_message(
     Json(input): Json<SendMessage>,
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
     row(&state.pool, &id).await?;
-    let SendMessage::Text {
-        to,
-        text,
-        idempotency_key,
-    } = input;
-    if text.is_empty() || text.len() > 65_536 {
-        return Err(Problem::bad_request("text must be 1 to 65536 bytes"));
-    }
+    let (to, idempotency_key) = match &input {
+        SendMessage::Text {
+            to,
+            idempotency_key,
+            ..
+        } => (to, idempotency_key),
+        SendMessage::Image(m)
+        | SendMessage::Video(m)
+        | SendMessage::Audio(m)
+        | SendMessage::Document(m) => (&m.to, &m.idempotency_key),
+    };
     if idempotency_key
         .as_ref()
         .is_some_and(|k| k.is_empty() || k.len() > 200)
@@ -434,16 +510,102 @@ async fn send_message(
             "idempotencyKey must be 1 to 200 characters",
         ));
     }
-    let jid = parse_chat(&to)
-        .ok_or_else(|| Problem::bad_request("to must be a JID or a phone number"))?;
-    let (m, created) =
-        queue::enqueue_text(&state.pool, &id, &jid, &text, idempotency_key.as_deref()).await?;
+    let jid =
+        parse_chat(to).ok_or_else(|| Problem::bad_request("to must be a JID or a phone number"))?;
+    let key = idempotency_key.clone();
+    let (m, created) = match input {
+        SendMessage::Text { text, .. } => {
+            if text.is_empty() || text.len() > 65_536 {
+                return Err(Problem::bad_request("text must be 1 to 65536 bytes"));
+            }
+            queue::enqueue_text(&state.pool, &id, &jid, &text, key.as_deref()).await?
+        }
+        SendMessage::Image(m) => enqueue_media(&state, &id, &jid, "image", m).await?,
+        SendMessage::Video(m) => enqueue_media(&state, &id, &jid, "video", m).await?,
+        SendMessage::Audio(m) => {
+            let kind = if m.ptt == Some(true) { "ptt" } else { "audio" };
+            enqueue_media(&state, &id, &jid, kind, m).await?
+        }
+        SendMessage::Document(m) => enqueue_media(&state, &id, &jid, "document", m).await?,
+    };
     let status = if created {
         StatusCode::ACCEPTED
     } else {
         StatusCode::OK
     };
     Ok((status, Json(m.to_json())))
+}
+
+async fn enqueue_media(
+    state: &AppState,
+    id: &str,
+    jid: &Jid,
+    kind: &str,
+    m: MediaInput,
+) -> ApiResult<(queue::OutMessage, bool)> {
+    if m.caption.as_ref().is_some_and(|c| c.len() > 65_536) {
+        return Err(Problem::bad_request("caption must be at most 65536 bytes"));
+    }
+    let data = media_bytes(&m.media).await?;
+    let mimetype = m
+        .mimetype
+        .clone()
+        .unwrap_or_else(|| crate::media::sniff_mimetype(&data, m.file_name.as_deref()).to_owned());
+    let file_name = m
+        .file_name
+        .clone()
+        .or_else(|| (kind == "document").then(|| "file".to_owned()));
+    let body = json!({ "caption": m.caption, "fileName": file_name, "mimetype": mimetype });
+    Ok(queue::enqueue(
+        &state.pool,
+        id,
+        jid,
+        kind,
+        body,
+        Some(&data),
+        m.idempotency_key.as_deref(),
+    )
+    .await?)
+}
+
+async fn get_media(
+    AxState(state): AxState<AppState>,
+    Path((id, msg)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    row(&state.pool, &id).await?;
+    let http = crate::media::http()?;
+    let file = crate::media::download(&state.pool, &http, &id, &msg)
+        .await
+        .map_err(|e| Problem::new(StatusCode::BAD_GATEWAY, "download_failed", format!("{e:#}")))?
+        .ok_or_else(|| {
+            Problem::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "no media for this message",
+            )
+        })?;
+    let mut headers = vec![(
+        header::CONTENT_TYPE,
+        file.mimetype
+            .unwrap_or_else(|| "application/octet-stream".into()),
+    )];
+    if let Some(name) = file.file_name {
+        let safe: String = name
+            .chars()
+            .filter(|c| !c.is_control() && *c != '"' && *c != '\\')
+            .collect();
+        headers.push((
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{safe}\""),
+        ));
+    }
+    let mut resp = file.data.into_response();
+    for (k, v) in headers {
+        if let Ok(v) = v.parse() {
+            resp.headers_mut().insert(k, v);
+        }
+    }
+    Ok(resp)
 }
 
 async fn get_message(

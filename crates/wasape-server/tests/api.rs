@@ -246,6 +246,62 @@ async fn idempotency_and_limits() {
 }
 
 #[tokio::test]
+async fn media_is_queued_with_its_file() {
+    let app = app().await;
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/instances",
+        Some(json!({"name": "x"})),
+        Some(KEY),
+    )
+    .await;
+    let id = created["id"].as_str().unwrap();
+    // A PNG signature is enough for the MIME sniffing.
+    let png = "iVBORw0KGgoAAAANSUhEUg==";
+    let (s, m) = call(
+        &app,
+        "POST",
+        &format!("/v1/instances/{id}/messages"),
+        Some(json!({"type": "image", "to": "123@lid", "media": {"data": png}, "caption": "foto"})),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{m}");
+    assert_eq!(m["kind"], "image");
+    assert_eq!(m["mimetype"], "image/png");
+    assert_eq!(m["caption"], "foto");
+
+    let (s, _) = call(
+        &app,
+        "POST",
+        &format!("/v1/instances/{id}/messages"),
+        Some(json!({"type": "document", "to": "123@lid", "media": {"data": "%%%"}})),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(
+        &app,
+        "POST",
+        &format!("/v1/instances/{id}/messages"),
+        Some(json!({"type": "document", "to": "123@lid", "media": {}})),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, p) = call(
+        &app,
+        "GET",
+        &format!("/v1/instances/{id}/messages/nope/media"),
+        None,
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{p}");
+}
+
+#[tokio::test]
 async fn rejects_bad_input() {
     let app = app().await;
     let (s, _) = call(

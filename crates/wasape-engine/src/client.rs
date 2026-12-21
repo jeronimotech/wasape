@@ -85,7 +85,7 @@ pub enum Event {
     LoggedOut {
         reason: String,
     },
-    Message(IncomingMessage),
+    Message(Box<IncomingMessage>),
     Receipt(Receipt),
 }
 
@@ -106,6 +106,87 @@ pub struct IncomingMessage {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// For media messages: the file's description and how to fetch it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<IncomingMedia>,
+}
+
+/// A media attachment. The fields needed to download and decrypt it are
+/// kept out of serialized events (they let anyone read the file).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingMedia {
+    /// `image`, `video`, `audio`, `ptt`, `document` or `sticker`.
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mimetype: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_length: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u32>,
+    #[serde(skip)]
+    pub direct_path: Option<String>,
+    #[serde(skip)]
+    pub media_key: Vec<u8>,
+    #[serde(skip)]
+    pub file_enc_sha256: Option<Vec<u8>>,
+    #[serde(skip)]
+    pub file_sha256: Option<Vec<u8>>,
+}
+
+impl IncomingMedia {
+    pub fn media_type(&self) -> Option<wasape_core::media::MediaType> {
+        wasape_core::media::MediaType::parse(&self.kind)
+    }
+}
+
+/// The media attachment of a message, if any.
+pub fn media_of(m: &Message) -> Option<(IncomingMedia, Option<String>)> {
+    macro_rules! media {
+        ($kind:expr, $x:expr, $name:expr, $secs:expr, $caption:expr) => {{
+            let x = $x;
+            Some((
+                IncomingMedia {
+                    kind: $kind.into(),
+                    mimetype: x.mimetype.clone(),
+                    file_name: $name,
+                    file_length: x.file_length,
+                    seconds: $secs,
+                    direct_path: x.direct_path.clone(),
+                    media_key: x.media_key.clone()?,
+                    file_enc_sha256: x.file_enc_sha256.clone(),
+                    file_sha256: x.file_sha256.clone(),
+                },
+                $caption,
+            ))
+        }};
+    }
+    if let Some(x) = &m.image_message {
+        return media!("image", x, None, None, x.caption.clone());
+    }
+    if let Some(x) = &m.video_message {
+        return media!("video", x, None, x.seconds, x.caption.clone());
+    }
+    if let Some(x) = &m.audio_message {
+        let kind = if x.ptt == Some(true) { "ptt" } else { "audio" };
+        return media!(kind, x, None, x.seconds, None);
+    }
+    if let Some(x) = &m.document_message {
+        return media!("document", x, x.file_name.clone(), None, x.caption.clone());
+    }
+    if let Some(x) = &m.sticker_message {
+        return media!("sticker", x, None, None, None);
+    }
+    if let Some(inner) = m
+        .document_with_caption_message
+        .as_ref()
+        .and_then(|f| f.message.as_deref())
+    {
+        return media_of(inner);
+    }
+    None
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,9 +205,9 @@ pub struct Receipt {
 }
 
 enum Command {
-    SendText {
+    Send {
         to: Jid,
-        text: String,
+        content: Box<Message>,
         id: Option<String>,
         reply: oneshot::Sender<Result<String>>,
     },
@@ -197,11 +278,26 @@ impl Client {
         text: impl Into<String>,
         id: Option<String>,
     ) -> Result<String> {
+        let content = Message {
+            conversation: Some(text.into()),
+            ..Default::default()
+        };
+        self.send_message(to, content, id).await
+    }
+
+    /// Sends any message content (text, media, …) to a user or a group.
+    /// `id` as in [`Client::send_text_with_id`].
+    pub async fn send_message(
+        &self,
+        to: Jid,
+        content: Message,
+        id: Option<String>,
+    ) -> Result<String> {
         let (reply, rx) = oneshot::channel();
         self.tx
-            .send(Command::SendText {
+            .send(Command::Send {
                 to,
-                text: text.into(),
+                content: Box::new(content),
                 id,
                 reply,
             })
@@ -339,7 +435,7 @@ impl<S: Store> Runner<S> {
             };
             match cmd {
                 None | Some(Command::Stop) => return true,
-                Some(Command::SendText { reply, .. }) => {
+                Some(Command::Send { reply, .. }) => {
                     let _ = reply.send(Err(anyhow!("not connected")));
                 }
                 Some(Command::Logout { reply }) => {
@@ -395,9 +491,9 @@ impl<S: Store> Runner<S> {
                 cmd = self.rx.recv() => {
                     match cmd {
                         None | Some(Command::Stop) => return Ok(Exit::Stop),
-                        Some(Command::SendText { to, text, id, reply }) => {
+                        Some(Command::Send { to, content, id, reply }) => {
                             let r = if connected {
-                                self.send_text(conn, session, &to, text, id).await
+                                self.send_content(conn, session, &to, *content, id).await
                             } else {
                                 Err(anyhow!("not connected"))
                             };
@@ -558,7 +654,7 @@ impl<S: Store> Runner<S> {
             match &d.result {
                 Ok(m) => {
                     if let Some(msg) = incoming(session, node, &d.sender, m) {
-                        self.emit(Event::Message(msg));
+                        self.emit(Event::Message(Box::new(msg)));
                     }
                 }
                 Err(e) => {
@@ -610,18 +706,14 @@ impl<S: Store> Runner<S> {
         }
     }
 
-    async fn send_text(
+    async fn send_content(
         &mut self,
         conn: &mut Conn,
         session: &mut Session,
         to: &Jid,
-        text: String,
+        content: Message,
         id: Option<String>,
     ) -> Result<String> {
-        let content = Message {
-            conversation: Some(text),
-            ..Default::default()
-        };
         let out = if to.is_group() {
             send::send_group(conn, session, to, content, id).await
         } else {
@@ -732,7 +824,11 @@ fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option
             m,
         ),
     };
-    let (kind, text) = content_kind(content)?;
+    let media = media_of(content);
+    let (kind, text) = match &media {
+        Some((m, caption)) => (m.kind.clone(), caption.clone()),
+        None => content_kind(content)?,
+    };
     Some(IncomingMessage {
         id: node.get_attr("id").unwrap_or_default().to_owned(),
         chat,
@@ -745,6 +841,7 @@ fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option
         push_name: node.get_attr("notify").map(str::to_owned),
         kind,
         text,
+        media: media.map(|(m, _)| m),
     })
 }
 

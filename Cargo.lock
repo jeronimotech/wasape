@@ -3056,6 +3056,7 @@ dependencies = [
  "uuid",
  "wasape-core",
  "wasape-engine",
+ "wasape-proto",
 ]
 
 [[package]]

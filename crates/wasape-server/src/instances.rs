@@ -104,8 +104,18 @@ impl Manager {
             loop {
                 match events.recv().await {
                     Ok(e) => {
-                        let r = webhooks::enqueue(&pool, &instance, event_type(&e), event_data(&e))
-                            .await;
+                        let data = match &e {
+                            Event::Message(m) => {
+                                if let Err(err) =
+                                    crate::media::store_incoming(&pool, &instance, m).await
+                                {
+                                    tracing::error!(%instance, "storing message: {err:#}");
+                                }
+                                crate::media::incoming_webhook_data(&instance, m)
+                            }
+                            _ => event_data(&e),
+                        };
+                        let r = webhooks::enqueue(&pool, &instance, event_type(&e), data).await;
                         if let Err(err) = r {
                             tracing::error!(%instance, "queueing webhook: {err:#}");
                         }
