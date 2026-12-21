@@ -329,6 +329,7 @@ impl Client {
             state: state_tx,
             events: events.clone(),
             outbox: VecDeque::new(),
+            retries: Default::default(),
         };
         let task = tokio::spawn(runner.run());
         Self {
@@ -449,7 +450,12 @@ struct Runner<S> {
     state: watch::Sender<State>,
     events: broadcast::Sender<Event>,
     outbox: VecDeque<Outgoing>,
+    /// Retry receipts sent per undecryptable message (id and sender).
+    retries: std::sync::Mutex<std::collections::HashMap<String, u32>>,
 }
+
+/// Retry receipts we send for one message before giving up on it.
+const MAX_RETRIES: u32 = 5;
 
 impl<S: Store> Runner<S> {
     fn set(&self, s: State) {
@@ -758,6 +764,7 @@ impl<S: Store> Runner<S> {
         let results = e2e::decrypt_message(session, node);
         self.save(session).await?;
         let mut all_ok = !results.is_empty();
+        let mut failed_sender = None;
         for d in &results {
             match &d.result {
                 Ok(m) => {
@@ -770,6 +777,7 @@ impl<S: Store> Runner<S> {
                 }
                 Err(e) => {
                     all_ok = false;
+                    failed_sender = Some(d.sender.clone());
                     tracing::warn!(sender = %d.sender, kind = %d.kind, "decrypt failed: {e:#}");
                 }
             }
@@ -781,9 +789,57 @@ impl<S: Store> Runner<S> {
                 ReceiptType::Delivery
             };
             conn.send(&stanza::receipt(node, ty)).await?;
+            if let Ok(mut r) = self.retries.lock() {
+                for d in &results {
+                    r.remove(&format!(
+                        "{}|{}",
+                        node.get_attr("id").unwrap_or_default(),
+                        d.sender
+                    ));
+                }
+            }
+        } else if let Some(sender) = failed_sender {
+            let key = format!("{}|{sender}", node.get_attr("id").unwrap_or_default());
+            let count = {
+                let mut r = self
+                    .retries
+                    .lock()
+                    .map_err(|_| anyhow!("retry table poisoned"))?;
+                if r.len() > 10_000 {
+                    r.clear();
+                }
+                let c = r.entry(key).or_insert(0);
+                *c += 1;
+                *c
+            };
+            if count > MAX_RETRIES {
+                tracing::warn!(%sender, id = ?node.get_attr("id"), "message still undecryptable after {MAX_RETRIES} retries: dropped");
+                conn.send(&stanza::ack(node)).await?;
+            } else {
+                // From the second retry on, hand the sender a fresh pre-key so it
+                // can start a new session.
+                let pre_key = (count >= stanza::RETRY_KEYS_FROM)
+                    .then(|| session.signal.new_pre_keys(1))
+                    .and_then(|mut v| v.pop());
+                if pre_key.is_some() {
+                    self.save(session).await?;
+                }
+                let identity = e2e::device_identity(session).unwrap_or_default();
+                let keys = pre_key.as_ref().map(|pre_key| stanza::RetryKeys {
+                    keys: &session.keys,
+                    pre_key,
+                    device_identity: &identity,
+                });
+                tracing::info!(%sender, id = ?node.get_attr("id"), count, with_keys = keys.is_some(), "asking the sender to retry");
+                conn.send(&stanza::retry_receipt(
+                    node,
+                    count,
+                    session.keys.registration_id,
+                    keys,
+                ))
+                .await?;
+            }
         } else {
-            // TODO: send our own retry receipts; for now ack so the server
-            // does not redeliver forever.
             conn.send(&stanza::ack(node)).await?;
         }
         Ok(())

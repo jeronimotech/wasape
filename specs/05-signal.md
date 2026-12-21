@@ -135,3 +135,24 @@ Let `F = 0xFF × 32`.
 - **Receipts from our own account's devices are syncs, not contact receipts:**
   - `type="sender"` arrives when our primary got the copy of a message we sent.
   - `type="read"` arrives when our phone read an incoming message.
+
+## Retry receipts (asking for a resend)
+Facts from WhatsApp Web's `WAWebSendRetryReceiptJob`; verified live on 2026-12-21.
+- When a message cannot be decrypted, we answer with a retry receipt instead of a delivery receipt:
+
+  ```
+  <receipt id to=from [participant] [recipient] type="retry" [category="peer"]>
+    <retry v="1" count id t/>
+    <registration>4-byte big-endian registration id</registration>
+    [<keys>]
+  </receipt>
+  ```
+
+  - `t` is the message's own `t` attribute.
+  - WhatsApp Web can also add an `error` attribute (0 UnknownError … 13), which we leave out.
+- From `count` 2 on, the receipt carries `<keys>`, a fresh bundle that lets the sender start a new session. Its children are `<type>05</type>`, `<identity>`, `<key><id/><value/></key>`, `<skey><id/><value/><signature/></skey>` and `<device-identity>`.
+  - The pre-key in `<key>` is new. It is handed out directly and never uploaded.
+- We stop after 5 retries per message and sender, then ack the message.
+- **Live test.** We deleted our session with a contact's phone right after it had sent us a `pkmsg`, so its next message still pointed at the one-time pre-key we had already used.
+  - Retries 1 and 2 brought the same message back.
+  - After retry 3, which carried keys, it arrived and decrypted, about 2 s after the first failure.

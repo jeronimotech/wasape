@@ -49,6 +49,66 @@ pub fn pre_key_upload(id: &str, keys: &DeviceKeys, pre_keys: &[PreKey]) -> Node 
         ])
 }
 
+/// From this retry on, a retry receipt carries a fresh key bundle so the
+/// sender can start a new session (as WhatsApp Web does).
+pub const RETRY_KEYS_FROM: u32 = 2;
+
+/// Keys for a retry receipt: a pre-key handed out directly (not uploaded)
+/// and our signed device identity.
+pub struct RetryKeys<'a> {
+    pub keys: &'a DeviceKeys,
+    pub pre_key: &'a PreKey,
+    pub device_identity: &'a [u8],
+}
+
+/// `<receipt type="retry">` asking the sender of `message` to encrypt it
+/// again. `count` starts at 1.
+pub fn retry_receipt(
+    message: &Node,
+    count: u32,
+    registration_id: u32,
+    keys: Option<RetryKeys<'_>>,
+) -> Node {
+    let id = message.get_attr("id").unwrap_or_default();
+    let n = Node::new("receipt").attr("id", id);
+    let n = copy(n, message, "from", "to");
+    let n = copy(n, message, "participant", "participant");
+    let n = copy(n, message, "recipient", "recipient");
+    let n = n.attr("type", "retry");
+    let n = if message.get_attr("category") == Some("peer") {
+        n.attr("category", "peer")
+    } else {
+        n
+    };
+    let retry = Node::new("retry")
+        .attr("v", "1")
+        .attr("count", count.to_string())
+        .attr("id", id)
+        .attr("t", message.get_attr("t").unwrap_or_default());
+    let mut children = vec![
+        retry,
+        Node::new("registration").bytes(registration_id.to_be_bytes().to_vec()),
+    ];
+    if let Some(k) = keys {
+        let spk = &k.keys.signed_pre_key;
+        children.push(Node::new("keys").children(vec![
+            Node::new("type").bytes(vec![KEY_BUNDLE_TYPE]),
+            Node::new("identity").bytes(k.keys.identity.public().to_vec()),
+            Node::new("key").children(vec![
+                Node::new("id").bytes(id3(k.pre_key.id)),
+                Node::new("value").bytes(k.pre_key.key.public().to_vec()),
+            ]),
+            Node::new("skey").children(vec![
+                Node::new("id").bytes(id3(spk.id)),
+                Node::new("value").bytes(spk.key.public().to_vec()),
+                Node::new("signature").bytes(spk.signature.to_vec()),
+            ]),
+            Node::new("device-identity").bytes(k.device_identity.to_vec()),
+        ]));
+    }
+    n.children(children)
+}
+
 /// Copies `attr` from `from` when present.
 fn copy(node: Node, from: &Node, attr: &str, as_attr: &str) -> Node {
     match from.get_attr(attr) {
@@ -108,6 +168,59 @@ pub fn receipt(message: &Node, ty: ReceiptType) -> Node {
 #[allow(clippy::unwrap_used)]
 mod send_tests {
     use super::*;
+
+    #[test]
+    fn retry_receipts() {
+        use crate::noise::KeyPair;
+        use rand::rngs::OsRng;
+        let msg = Node::new("message")
+            .attr("id", "ABC")
+            .attr("from", "1:2@lid")
+            .attr("t", "1700000000")
+            .attr("category", "peer");
+        let r = retry_receipt(&msg, 1, 0x01020304, None);
+        assert_eq!(r.get_attr("type"), Some("retry"));
+        assert_eq!(r.get_attr("to"), Some("1:2@lid"));
+        assert_eq!(r.get_attr("category"), Some("peer"));
+        let retry = r.child("retry").unwrap();
+        assert_eq!(
+            (
+                retry.get_attr("count"),
+                retry.get_attr("id"),
+                retry.get_attr("t")
+            ),
+            (Some("1"), Some("ABC"), Some("1700000000"))
+        );
+        assert_eq!(
+            r.child("registration").unwrap().content_bytes(),
+            Some(&[1u8, 2, 3, 4][..])
+        );
+        assert!(r.child("keys").is_none());
+
+        let keys = DeviceKeys::generate(&mut OsRng);
+        let pre_key = PreKey {
+            id: 7,
+            key: KeyPair::generate(&mut OsRng),
+        };
+        let r = retry_receipt(
+            &msg,
+            2,
+            1,
+            Some(RetryKeys {
+                keys: &keys,
+                pre_key: &pre_key,
+                device_identity: b"adv",
+            }),
+        );
+        let k = r.child("keys").unwrap();
+        for tag in ["type", "identity", "key", "skey", "device-identity"] {
+            assert!(k.child(tag).is_some(), "{tag}");
+        }
+        assert_eq!(
+            k.child("key").unwrap().child("id").unwrap().content_bytes(),
+            Some(&[0u8, 0, 7][..])
+        );
+    }
 
     #[test]
     fn usync_lid_round_trip() {
