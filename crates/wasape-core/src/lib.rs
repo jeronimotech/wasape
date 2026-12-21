@@ -4,7 +4,9 @@
 //! This crate never touches the network or the disk, and must never panic on
 //! hostile input.
 
+pub mod binary;
 pub mod frame;
+pub mod jid;
 pub mod noise;
 
 /// Errors from the protocol core.
@@ -27,4 +29,22 @@ pub enum Error {
     NonceExhausted,
     #[error("key derivation failed")]
     Hkdf,
+    #[error("invalid tag byte {0}")]
+    InvalidTag(u8),
+    #[error("unknown dictionary token")]
+    InvalidToken,
+    #[error("string is not valid UTF-8")]
+    InvalidUtf8,
+    #[error("invalid JID")]
+    InvalidJid,
+    #[error("node nesting is too deep")]
+    TooDeep,
+    #[error("node has no tag")]
+    EmptyNode,
+    #[error("value too large to encode")]
+    TooLarge,
+    #[error("unexpected bytes after the node")]
+    TrailingBytes,
+    #[error("could not decompress frame")]
+    Decompress,
 }
