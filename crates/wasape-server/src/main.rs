@@ -48,6 +48,7 @@ async fn main() -> Result<()> {
     };
 
     let pool = db::connect(&db_url).await?;
+    wasape_server::queue::recover(&pool).await?;
     let manager = Manager::new(pool.clone());
     manager.resume_all().await?;
     tokio::spawn(webhooks::dispatcher(pool.clone()));

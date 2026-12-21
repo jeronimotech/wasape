@@ -1,0 +1,349 @@
+//! Durable send queue: messages are stored first (`queued`), then one
+//! worker per running instance sends them in order, when connected and
+//! within the governor's limits. The WhatsApp message id is fixed when the
+//! message is queued, so a send repeated after a crash is the same message
+//! for the recipient.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use serde::Serialize;
+use serde_json::json;
+use sqlx::SqlitePool;
+use wasape_core::jid::Jid;
+use wasape_engine::{Client, State};
+
+use crate::db::now;
+use crate::governor::{self, Decision, Limits, Usage};
+use crate::webhooks;
+
+/// Attempts before a message is marked failed.
+const MAX_ATTEMPTS: i64 = 5;
+const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+const IDLE_POLL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct OutMessage {
+    pub id: String,
+    #[serde(skip)]
+    pub instance_id: String,
+    pub chat: String,
+    pub kind: String,
+    #[serde(skip)]
+    pub body: String,
+    pub status: String,
+    pub attempts: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<i64>,
+}
+
+impl OutMessage {
+    /// The API view: the row plus its content.
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        if let (Some(o), Ok(body)) = (
+            v.as_object_mut(),
+            serde_json::from_str::<serde_json::Value>(&self.body),
+        ) {
+            if let Some(b) = body.as_object() {
+                for (k, val) in b {
+                    o.insert(k.clone(), val.clone());
+                }
+            }
+        }
+        v
+    }
+}
+
+const COLUMNS: &str =
+    "id, instance_id, chat, kind, body, status, attempts, error, idempotency_key, created_at, sent_at";
+
+pub async fn get(pool: &SqlitePool, instance_id: &str, id: &str) -> Result<Option<OutMessage>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND id = ?"
+    ))
+    .bind(instance_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn list(
+    pool: &SqlitePool,
+    instance_id: &str,
+    status: Option<&str>,
+    limit: i64,
+) -> Result<Vec<OutMessage>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND (? IS NULL OR status = ?)
+         ORDER BY created_at DESC LIMIT ?"
+    ))
+    .bind(instance_id)
+    .bind(status)
+    .bind(status)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Queues a text. With an idempotency key already used, returns the
+/// existing message instead (and `false`).
+pub async fn enqueue_text(
+    pool: &SqlitePool,
+    instance_id: &str,
+    chat: &Jid,
+    text: &str,
+    idempotency_key: Option<&str>,
+) -> Result<(OutMessage, bool)> {
+    if let Some(key) = idempotency_key {
+        let existing: Option<OutMessage> = sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND idempotency_key = ?"
+        ))
+        .bind(instance_id)
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(m) = existing {
+            return Ok((m, false));
+        }
+    }
+    let t = now();
+    let id = wasape_core::stanza::message_id(t, instance_id, &rand::random());
+    sqlx::query(
+        "INSERT INTO messages_out (id, instance_id, chat, kind, body, status, next_attempt_at, idempotency_key, created_at)
+         VALUES (?, ?, ?, 'text', ?, 'queued', ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(instance_id)
+    .bind(chat.to_string())
+    .bind(json!({ "text": text }).to_string())
+    .bind(t)
+    .bind(idempotency_key)
+    .bind(t)
+    .execute(pool)
+    .await?;
+    let m = get(pool, instance_id, &id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("queued message vanished"))?;
+    Ok((m, true))
+}
+
+/// Cancels a queued message. Returns false if it was not queued.
+pub async fn cancel(pool: &SqlitePool, instance_id: &str, id: &str) -> Result<bool> {
+    let r = sqlx::query("UPDATE messages_out SET status = 'canceled' WHERE instance_id = ? AND id = ? AND status = 'queued'")
+        .bind(instance_id)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// After a crash: messages caught mid-send go back to the queue (same id,
+/// so a duplicate send is one message for the recipient).
+pub async fn recover(pool: &SqlitePool) -> Result<()> {
+    sqlx::query("UPDATE messages_out SET status = 'queued' WHERE status = 'sending'")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn limits(pool: &SqlitePool, instance_id: &str) -> Result<Limits> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT send_limits FROM instances WHERE id = ?")
+            .bind(instance_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row
+        .and_then(|(l,)| l)
+        .and_then(|l| serde_json::from_str(&l).ok())
+        .unwrap_or_default())
+}
+
+pub async fn usage(pool: &SqlitePool, instance_id: &str, t: i64) -> Result<Usage> {
+    let window = |secs: i64, new_only: bool| {
+        let pool = pool.clone();
+        let instance_id = instance_id.to_owned();
+        async move {
+            let row: (i64, Option<i64>) = sqlx::query_as(
+                "SELECT COUNT(*), MIN(sent_at) FROM messages_out
+                 WHERE instance_id = ? AND status = 'sent' AND sent_at > ? AND (? = 0 OR new_chat = 1)",
+            )
+            .bind(&instance_id)
+            .bind(t - secs)
+            .bind(i64::from(new_only))
+            .fetch_one(&pool)
+            .await?;
+            Ok::<_, sqlx::Error>((u32::try_from(row.0).unwrap_or(u32::MAX), row.1))
+        }
+    };
+    let (m, om) = window(60, false).await?;
+    let (h, oh) = window(3_600, false).await?;
+    let (d, od) = window(86_400, false).await?;
+    let (n, on) = window(86_400, true).await?;
+    Ok(Usage {
+        last_minute: m,
+        last_hour: h,
+        last_day: d,
+        new_chats_last_day: n,
+        oldest_in_minute: om,
+        oldest_in_hour: oh,
+        oldest_in_day: od,
+        oldest_new_chat_in_day: on,
+    })
+}
+
+async fn is_new_chat(pool: &SqlitePool, m: &OutMessage) -> Result<bool> {
+    let (n,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM messages_out WHERE instance_id = ? AND chat = ? AND status = 'sent'",
+    )
+    .bind(&m.instance_id)
+    .bind(&m.chat)
+    .fetch_one(pool)
+    .await?;
+    Ok(n == 0)
+}
+
+async fn next_due(pool: &SqlitePool, instance_id: &str) -> Result<Option<OutMessage>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND status = 'queued' AND next_attempt_at <= ?
+         ORDER BY created_at LIMIT 1"
+    ))
+    .bind(instance_id)
+    .bind(now())
+    .fetch_optional(pool)
+    .await?)
+}
+
+async fn set_status(pool: &SqlitePool, id: &str, status: &str) -> Result<()> {
+    sqlx::query("UPDATE messages_out SET status = ? WHERE id = ?")
+        .bind(status)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Sends an instance's queued messages until the task is aborted.
+pub async fn worker(pool: SqlitePool, instance_id: String, client: Arc<Client>) {
+    let mut state = client.watch_state();
+    loop {
+        // Only send while connected.
+        if !matches!(*state.borrow_and_update(), State::Connected { .. }) {
+            if state.changed().await.is_err() {
+                return;
+            }
+            continue;
+        }
+        match step(&pool, &instance_id, &client).await {
+            Ok(Some(pause)) => tokio::time::sleep(pause).await,
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!(instance = %instance_id, "send queue: {e:#}");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+    }
+}
+
+/// One turn of the worker: sends the next due message if the governor
+/// allows. Returns how long to pause before the next turn.
+async fn step(pool: &SqlitePool, instance_id: &str, client: &Client) -> Result<Option<Duration>> {
+    let Some(m) = next_due(pool, instance_id).await? else {
+        return Ok(Some(IDLE_POLL));
+    };
+    let limits = limits(pool, instance_id).await?;
+    let new_chat = is_new_chat(pool, &m).await?;
+    let t = now();
+    if let Decision::Wait { secs, reason } =
+        governor::decide(&limits, &usage(pool, instance_id, t).await?, new_chat, t)
+    {
+        tracing::debug!(instance = %instance_id, secs, reason, "send limit reached");
+        // Re-check at least every 5 s so cancellations and edits apply.
+        return Ok(Some(Duration::from_secs(secs.clamp(1, 5) as u64)));
+    }
+
+    set_status(pool, &m.id, "sending").await?;
+    let chat: Jid = m
+        .chat
+        .parse()
+        .map_err(|e| anyhow::anyhow!("bad chat {}: {e}", m.chat))?;
+    let text = serde_json::from_str::<serde_json::Value>(&m.body)?["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let result = tokio::time::timeout(
+        SEND_TIMEOUT,
+        client.send_text_with_id(chat, text, Some(m.id.clone())),
+    )
+    .await;
+    let result = match result {
+        Ok(r) => r,
+        Err(_) => Err(anyhow::anyhow!("send timed out")),
+    };
+    match result {
+        Ok(_) => {
+            sqlx::query("UPDATE messages_out SET status = 'sent', sent_at = ?, attempts = attempts + 1, new_chat = ?, error = NULL WHERE id = ?")
+                .bind(now())
+                .bind(i64::from(new_chat))
+                .bind(&m.id)
+                .execute(pool)
+                .await?;
+            webhooks::enqueue(
+                pool,
+                instance_id,
+                "message.sent",
+                json!({ "id": m.id, "chat": m.chat }),
+            )
+            .await?;
+            Ok(Some(Duration::from_millis(limits.gap_ms())))
+        }
+        Err(e) => {
+            let error = format!("{e:#}");
+            if error.contains("not connected") || error.contains("client stopped") {
+                // Not the message's fault: back to the queue, untouched.
+                set_status(pool, &m.id, "queued").await?;
+                return Ok(Some(Duration::from_secs(2)));
+            }
+            let attempts = m.attempts + 1;
+            let permanent = error.contains("no devices");
+            if permanent || attempts >= MAX_ATTEMPTS {
+                sqlx::query("UPDATE messages_out SET status = 'failed', attempts = ?, error = ? WHERE id = ?")
+                    .bind(attempts)
+                    .bind(&error)
+                    .bind(&m.id)
+                    .execute(pool)
+                    .await?;
+                let code = if permanent {
+                    "recipient_not_on_whatsapp"
+                } else {
+                    "send_failed"
+                };
+                webhooks::enqueue(
+                    pool,
+                    instance_id,
+                    "message.failed",
+                    json!({ "id": m.id, "chat": m.chat, "error": code, "detail": error }),
+                )
+                .await?;
+            } else {
+                let delay = 10i64 << (attempts - 1).min(6);
+                tracing::warn!(id = %m.id, attempts, "send failed, retrying in {delay} s: {error}");
+                sqlx::query("UPDATE messages_out SET status = 'queued', attempts = ?, error = ?, next_attempt_at = ? WHERE id = ?")
+                    .bind(attempts)
+                    .bind(&error)
+                    .bind(now() + delay)
+                    .bind(&m.id)
+                    .execute(pool)
+                    .await?;
+            }
+            Ok(None)
+        }
+    }
+}

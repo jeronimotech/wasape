@@ -127,6 +127,7 @@ enum Command {
     SendText {
         to: Jid,
         text: String,
+        id: Option<String>,
         reply: oneshot::Sender<Result<String>>,
     },
     Logout {
@@ -180,11 +181,24 @@ impl Client {
 
     /// Sends a text to a user; returns the message id once the server has it.
     pub async fn send_text(&self, to: Jid, text: impl Into<String>) -> Result<String> {
+        self.send_text_with_id(to, text, None).await
+    }
+
+    /// Like [`Client::send_text`] with a chosen message id (see
+    /// [`wasape_core::stanza::message_id`]): sending the same id twice is
+    /// one message for the recipient, so queued sends can be retried.
+    pub async fn send_text_with_id(
+        &self,
+        to: Jid,
+        text: impl Into<String>,
+        id: Option<String>,
+    ) -> Result<String> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Command::SendText {
                 to,
                 text: text.into(),
+                id,
                 reply,
             })
             .await
@@ -362,9 +376,9 @@ impl<S: Store> Runner<S> {
                 cmd = self.rx.recv() => {
                     match cmd {
                         None | Some(Command::Stop) => return Ok(Exit::Stop),
-                        Some(Command::SendText { to, text, reply }) => {
+                        Some(Command::SendText { to, text, id, reply }) => {
                             let r = if connected {
-                                self.send_text(conn, session, &to, text).await
+                                self.send_text(conn, session, &to, text, id).await
                             } else {
                                 Err(anyhow!("not connected"))
                             };
@@ -574,12 +588,13 @@ impl<S: Store> Runner<S> {
         session: &mut Session,
         to: &Jid,
         text: String,
+        id: Option<String>,
     ) -> Result<String> {
         let content = Message {
             conversation: Some(text),
             ..Default::default()
         };
-        let out = send::send(conn, session, to, content).await;
+        let out = send::send(conn, session, to, content, id).await;
         // Sessions may have changed even if sending failed.
         self.save(session).await?;
         let out = out?;

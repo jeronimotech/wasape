@@ -3,5 +3,7 @@
 
 pub mod api;
 pub mod db;
+pub mod governor;
 pub mod instances;
+pub mod queue;
 pub mod webhooks;

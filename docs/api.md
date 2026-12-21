@@ -1,7 +1,7 @@
 # wasape REST API (`/v1`) — quick start
 
 > Pre-alpha. This page covers what works today: instances, QR pairing, status, logout,
-> sending 1:1 text, and signed webhooks. See the full planned catalog in
+> a durable send queue with a send governor for 1:1 text, and signed webhooks. See the full planned catalog in
 > [`research/00-consolidado.md`](research/00-consolidado.md#6-catálogo-de-endpoints-rest-v1).
 
 ## Run the server
@@ -57,12 +57,39 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | POST | `/v1/instances/{id}/logout` | Unlink the device |
 | GET | `/v1/instances/{id}/status` | Current state |
 | GET | `/v1/instances/{id}/qr?format=raw\|svg` | Current QR (409 when there is none) |
-| POST | `/v1/instances/{id}/messages` | Send: `{"type": "text", "to": "+57 300 …" \| "…@lid" \| "…@s.whatsapp.net", "text": "…"}` |
+| POST | `/v1/instances/{id}/messages` | Queue: `{"type": "text", "to": "+57 300 …" \| "…@lid" \| "…@s.whatsapp.net", "text": "…", "idempotencyKey"?: "…"}` |
+| GET | `/v1/instances/{id}/messages/{msg}` | A queued or sent message and its status |
+| GET | `/v1/instances/{id}/outbox?status=&limit=` | Recent outgoing messages, newest first |
+| DELETE | `/v1/instances/{id}/outbox/{msg}` | Cancel a queued message (409 once it is sending or sent) |
+| GET | `/v1/instances/{id}/limits` | Send limits and current usage |
+| PUT | `/v1/instances/{id}/limits` | Change send limits (omitted fields take the defaults) |
 | PUT | `/v1/instances/{id}/webhook` | Set `{url, events?}` (keeps the secret; returns it) |
 | DELETE | `/v1/instances/{id}/webhook` | Remove the webhook |
 
-Sending is synchronous for now: `201 {"id", "to", "status": "sent"}` once the server has
-the message. The durable send queue and the send governor come next.
+## Sending: queue and governor
+
+`POST …/messages` stores the message and answers `202` with `status: "queued"` and the
+WhatsApp message id, which is fixed from then on. A worker per instance sends queued
+messages in order, only while connected; the result arrives as a `message.sent` or
+`message.failed` webhook, and `GET …/messages/{msg}` shows the status
+(`queued`, `sending`, `sent`, `failed`, `canceled`). Messages wait in the queue while the
+instance is disconnected, and survive restarts (one caught mid-send goes out again with
+the same id, which the recipient sees as one message). A failed send is retried up to 5
+times with growing delays; a recipient without WhatsApp fails at once
+(`recipient_not_on_whatsapp`). Repeating a request with the same `idempotencyKey` returns
+the first message (`200`) instead of queuing another.
+
+The send governor paces each instance. Defaults (change them with `PUT …/limits`):
+
+| Limit | Default | |
+|-------|---------|-|
+| `minGapMs` / `maxGapMs` | 2000 / 5000 | Random pause between two sends |
+| `perMinute` | 12 | |
+| `perHour` | 200 | |
+| `perDay` | 1000 | |
+| `newChatsPerDay` | 50 | First messages to chats this instance never wrote to |
+
+A message over a limit waits until a slot frees up; it is not dropped.
 
 ## Webhooks
 
@@ -87,6 +114,8 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `instance.disconnected` | Connection lost (it reconnects with backoff) |
 | `instance.logged_out` | The device was unlinked; the session is deleted |
 | `message.received` | A message in a 1:1 chat, including ones we sent from the phone (`fromMe`) |
+| `message.sent` | A queued message reached the server (`id`, `chat`) |
+| `message.failed` | A queued message gave up (`id`, `chat`, `error`, `detail`) |
 | `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |
 | `message.self_receipt` | Our own account's devices syncing what they did: e.g. the phone read an incoming message (`kind: read`), or `kind: sender` when our phone got a copy of a message we sent |
 

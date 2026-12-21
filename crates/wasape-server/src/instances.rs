@@ -17,6 +17,7 @@ use crate::webhooks;
 struct Running {
     client: Arc<Client>,
     forwarder: JoinHandle<()>,
+    sender: JoinHandle<()>,
 }
 
 #[derive(Clone)]
@@ -89,6 +90,7 @@ impl Manager {
         }
         if let Some(old) = running.remove(id) {
             old.forwarder.abort();
+            old.sender.abort();
         }
         let store = SqliteStore {
             pool: self.pool.clone(),
@@ -115,11 +117,17 @@ impl Manager {
                 }
             }
         });
+        let sender = tokio::spawn(crate::queue::worker(
+            self.pool.clone(),
+            id.to_owned(),
+            client.clone(),
+        ));
         running.insert(
             id.to_owned(),
             Running {
                 client: client.clone(),
                 forwarder,
+                sender,
             },
         );
         client
@@ -139,15 +147,28 @@ impl Manager {
     /// Stops the instance's client (no logout).
     pub async fn stop(&self, id: &str) {
         let r = self.running.lock().await.remove(id);
-        if let Some(r) = r {
-            match Arc::try_unwrap(r.client) {
+        if let Some(Running {
+            client,
+            forwarder,
+            sender,
+        }) = r
+        {
+            // The worker holds a reference to the client: stop it first. A
+            // send it was in the middle of goes back to the queue.
+            sender.abort();
+            let _ = sender.await;
+            let _ = sqlx::query("UPDATE messages_out SET status = 'queued' WHERE instance_id = ? AND status = 'sending'")
+                .bind(id)
+                .execute(&self.pool)
+                .await;
+            match Arc::try_unwrap(client) {
                 Ok(c) => c.stop().await,
                 // A request still holds it: it stops when that drops.
                 Err(c) => drop(c),
             }
             // Let the last events reach the outbox, then stop forwarding.
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            r.forwarder.abort();
+            forwarder.abort();
         }
     }
 }

@@ -17,7 +17,9 @@ use wasape_core::jid::Jid;
 use wasape_engine::State;
 
 use crate::db::now;
+use crate::governor::Limits;
 use crate::instances::{Manager, Webhook};
+use crate::queue;
 use crate::webhooks;
 
 #[derive(Clone)]
@@ -37,6 +39,13 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/status", get(status))
         .route("/instances/{id}/qr", get(qr))
         .route("/instances/{id}/messages", post(send_message))
+        .route("/instances/{id}/messages/{msg}", get(get_message))
+        .route("/instances/{id}/outbox", get(list_outbox))
+        .route(
+            "/instances/{id}/outbox/{msg}",
+            axum::routing::delete(cancel_message),
+        )
+        .route("/instances/{id}/limits", get(get_limits).put(put_limits))
         .route(
             "/instances/{id}/webhook",
             axum::routing::put(put_webhook).delete(delete_webhook),
@@ -377,7 +386,12 @@ async fn qr(
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum SendMessage {
-    Text { to: String, text: String },
+    #[serde(rename_all = "camelCase")]
+    Text {
+        to: String,
+        text: String,
+        idempotency_key: Option<String>,
+    },
 }
 
 /// A chat id: a JID (`…@s.whatsapp.net`, `…@lid`) or a phone number in
@@ -394,15 +408,29 @@ pub fn parse_chat(to: &str) -> Option<Jid> {
     (ok_chars && (7..=15).contains(&digits.len())).then(|| Jid::user(digits))
 }
 
+/// Queues a message: `202` with `status: queued`. The `message.sent` or
+/// `message.failed` webhook (and `GET …/messages/{id}`) tell how it went.
 async fn send_message(
     AxState(state): AxState<AppState>,
     Path(id): Path<String>,
     Json(input): Json<SendMessage>,
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
     row(&state.pool, &id).await?;
-    let SendMessage::Text { to, text } = input;
+    let SendMessage::Text {
+        to,
+        text,
+        idempotency_key,
+    } = input;
     if text.is_empty() || text.len() > 65_536 {
         return Err(Problem::bad_request("text must be 1 to 65536 bytes"));
+    }
+    if idempotency_key
+        .as_ref()
+        .is_some_and(|k| k.is_empty() || k.len() > 200)
+    {
+        return Err(Problem::bad_request(
+            "idempotencyKey must be 1 to 200 characters",
+        ));
     }
     let jid = parse_chat(&to)
         .ok_or_else(|| Problem::bad_request("to must be a JID or a phone number"))?;
@@ -413,36 +441,92 @@ async fn send_message(
             "group messages are not supported yet",
         ));
     }
-    let client = state
-        .manager
-        .get(&id)
-        .await
-        .filter(|c| matches!(c.state(), State::Connected { .. }))
-        .ok_or_else(|| {
-            Problem::new(
-                StatusCode::CONFLICT,
-                "instance_not_connected",
-                "instance is not connected",
-            )
-        })?;
-    match client.send_text(jid.clone(), text).await {
-        Ok(msg_id) => Ok((
-            StatusCode::CREATED,
-            Json(json!({ "id": msg_id, "to": jid.to_string(), "status": "sent" })),
-        )),
-        Err(e) => {
-            let detail = format!("{e:#}");
-            if detail.contains("no devices") {
-                Err(Problem::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "recipient_not_on_whatsapp",
-                    detail,
-                ))
-            } else {
-                Err(Problem::new(StatusCode::BAD_GATEWAY, "send_failed", detail))
-            }
+    let (m, created) =
+        queue::enqueue_text(&state.pool, &id, &jid, &text, idempotency_key.as_deref()).await?;
+    let status = if created {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(m.to_json())))
+}
+
+async fn get_message(
+    AxState(state): AxState<AppState>,
+    Path((id, msg)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let m = queue::get(&state.pool, &id, &msg)
+        .await?
+        .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "not_found", "no such message"))?;
+    Ok(Json(m.to_json()))
+}
+
+#[derive(Debug, Deserialize)]
+struct OutboxQuery {
+    status: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn list_outbox(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<OutboxQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    if let Some(s) = &q.status {
+        if !["queued", "sending", "sent", "failed", "canceled"].contains(&s.as_str()) {
+            return Err(Problem::bad_request(
+                "status must be queued, sending, sent, failed or canceled",
+            ));
         }
     }
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let rows = queue::list(&state.pool, &id, q.status.as_deref(), limit).await?;
+    Ok(Json(
+        json!({ "data": rows.iter().map(queue::OutMessage::to_json).collect::<Vec<_>>() }),
+    ))
+}
+
+async fn cancel_message(
+    AxState(state): AxState<AppState>,
+    Path((id, msg)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    row(&state.pool, &id).await?;
+    if queue::cancel(&state.pool, &id, &msg).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Problem::new(
+            StatusCode::CONFLICT,
+            "not_cancelable",
+            "only queued messages can be canceled",
+        ))
+    }
+}
+
+async fn get_limits(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let limits = queue::limits(&state.pool, &id).await?;
+    let usage = queue::usage(&state.pool, &id, now()).await?;
+    Ok(Json(json!({ "limits": limits, "usage": usage })))
+}
+
+async fn put_limits(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(limits): Json<Limits>,
+) -> ApiResult<Json<Limits>> {
+    row(&state.pool, &id).await?;
+    limits.validate().map_err(Problem::bad_request)?;
+    sqlx::query("UPDATE instances SET send_limits = ? WHERE id = ?")
+        .bind(json!(limits).to_string())
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(limits))
 }
 
 // ---- webhook ------------------------------------------------------------

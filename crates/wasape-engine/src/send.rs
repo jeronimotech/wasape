@@ -97,6 +97,7 @@ pub async fn send(
     session: &mut Session,
     to: &Jid,
     content: Message,
+    message_id: Option<String>,
 ) -> Result<Outgoing> {
     let own = session.account.as_ref().context("not paired")?.lid.clone();
     let to = resolve_lid(conn, session, &to.to_non_device()).await?;
@@ -170,11 +171,14 @@ pub async fn send(
         ..Default::default()
     };
 
-    let id = stanza::message_id(
-        now as i64,
-        &own.to_non_device().to_string(),
-        &rand::random(),
-    );
+    let id = match message_id {
+        Some(id) => id,
+        None => stanza::message_id(
+            now as i64,
+            &own.to_non_device().to_string(),
+            &rand::random(),
+        ),
+    };
     let identity = e2e::device_identity(session).context("no signed device identity")?;
     let mut copies = Vec::new();
     let mut any_pkmsg = false;

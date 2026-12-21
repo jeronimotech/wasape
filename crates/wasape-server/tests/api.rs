@@ -117,8 +117,53 @@ async fn instance_lifecycle_without_connecting() {
         Some(KEY),
     )
     .await;
+    // Queued even while disconnected; it goes out once connected.
+    assert_eq!(s, StatusCode::ACCEPTED);
+    assert_eq!(p["status"], "queued");
+    assert_eq!(p["chat"], "573000000000@s.whatsapp.net");
+    assert_eq!(p["text"], "hola");
+    let msg = p["id"].as_str().unwrap().to_owned();
+    assert!(msg.starts_with("3EB0"));
+
+    let (s, got) = call(
+        &app,
+        "GET",
+        &format!("/v1/instances/{id}/messages/{msg}"),
+        None,
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(got["status"], "queued");
+    let (_, q) = call(
+        &app,
+        "GET",
+        &format!("/v1/instances/{id}/outbox?status=queued"),
+        None,
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(q["data"].as_array().unwrap().len(), 1);
+
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        &format!("/v1/instances/{id}/outbox/{msg}"),
+        None,
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, p) = call(
+        &app,
+        "DELETE",
+        &format!("/v1/instances/{id}/outbox/{msg}"),
+        None,
+        Some(KEY),
+    )
+    .await;
     assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(p["type"], "instance_not_connected");
+    assert_eq!(p["type"], "not_cancelable");
 
     let (s, _) = call(
         &app,
@@ -132,6 +177,72 @@ async fn instance_lifecycle_without_connecting() {
     let (s, p) = call(&app, "GET", &format!("/v1/instances/{id}"), None, Some(KEY)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_eq!(p["type"], "not_found");
+}
+
+#[tokio::test]
+async fn idempotency_and_limits() {
+    let app = app().await;
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/v1/instances",
+        Some(json!({"name": "x"})),
+        Some(KEY),
+    )
+    .await;
+    let id = created["id"].as_str().unwrap();
+    let body =
+        json!({"type": "text", "to": "123@lid", "text": "hola", "idempotencyKey": "pedido-7"});
+    let (s1, a) = call(
+        &app,
+        "POST",
+        &format!("/v1/instances/{id}/messages"),
+        Some(body.clone()),
+        Some(KEY),
+    )
+    .await;
+    let (s2, b) = call(
+        &app,
+        "POST",
+        &format!("/v1/instances/{id}/messages"),
+        Some(body),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!((s1, s2), (StatusCode::ACCEPTED, StatusCode::OK));
+    assert_eq!(a["id"], b["id"]);
+
+    let (s, l) = call(
+        &app,
+        "GET",
+        &format!("/v1/instances/{id}/limits"),
+        None,
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(l["limits"]["perMinute"], 12);
+    assert_eq!(l["usage"]["lastDay"], 0);
+    let (s, l) = call(
+        &app,
+        "PUT",
+        &format!("/v1/instances/{id}/limits"),
+        Some(json!({"perMinute": 3})),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(l["perMinute"], 3);
+    assert_eq!(l["perHour"], 200);
+    let (s, _) = call(
+        &app,
+        "PUT",
+        &format!("/v1/instances/{id}/limits"),
+        Some(json!({"minGapMs": 9, "maxGapMs": 1})),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
