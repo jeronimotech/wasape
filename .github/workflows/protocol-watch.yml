@@ -1,7 +1,8 @@
 name: Protocol watch
 
-# Detects changes in WhatsApp Web's token dictionaries. A failure here means
-# the protocol data changed: re-run tools/wa-tokens/extract.py and review.
+# Detects changes in WhatsApp Web's protocol data (token dictionaries and
+# protobuf schemas). A failure means it changed: re-run the extractor in
+# tools/wa-web/ and review the diff.
 on:
   schedule:
     - cron: "17 */6 * * *"
@@ -19,4 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compare token dictionaries with the live bundle
-        run: python3 -I tools/wa-tokens/extract.py --check
+        run: python3 -I tools/wa-web/tokens.py --check
+      - name: Compare protobuf schemas with the live bundle
+        if: always()
+        run: python3 -I tools/wa-web/protos.py --check

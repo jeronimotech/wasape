@@ -12,6 +12,11 @@ use std::sync::LazyLock;
 #[rustfmt::skip]
 mod tokens;
 
+/// Protobuf types generated from the schema IR in `data/wa-protos.json`.
+#[rustfmt::skip]
+#[allow(clippy::all, clippy::pedantic, missing_docs, non_camel_case_types)]
+pub mod pb;
+
 pub use tokens::{DICT_VERSION, DOUBLE_BYTE, SINGLE_BYTE};
 
 /// Where a string lives in the token dictionaries.

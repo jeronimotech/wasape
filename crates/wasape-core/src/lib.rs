@@ -5,6 +5,7 @@
 //! hostile input.
 
 pub mod binary;
+pub mod consts;
 pub mod frame;
 pub mod jid;
 pub mod noise;

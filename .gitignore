@@ -11,3 +11,5 @@
 *.ipa
 *.exe
 /captures/
+__pycache__/
+*.pyc
