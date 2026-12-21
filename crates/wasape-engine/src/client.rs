@@ -1,0 +1,838 @@
+//! A long-lived client for one WhatsApp account: keeps the connection up
+//! (keepalive, reconnection with backoff), pairs by QR, decrypts incoming
+//! messages, answers receipts and retries, and sends on request.
+//!
+//! [`Client::start`] spawns a task; the handle sends commands to it, and
+//! state changes and events come out of a `watch` and a `broadcast` channel.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use anyhow::{anyhow, Context, Result};
+use rand::rngs::OsRng;
+use serde::Serialize;
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+use wasape_core::binary::Node;
+use wasape_core::jid::Jid;
+use wasape_core::login::{ClientConfig, DeviceKeys};
+use wasape_core::pairing::{self, PairSuccess};
+use wasape_core::stanza::{self, ReceiptType};
+use wasape_proto::pb::e2e::Message;
+
+use crate::conn::Conn;
+use crate::e2e;
+use crate::send::{self, Outgoing};
+use crate::session::Session;
+use crate::store::Store;
+
+/// Upload new pre-keys when the server holds fewer than this.
+const MIN_PRE_KEYS: u32 = 5;
+/// How long each pairing QR is shown before the next ref.
+const QR_ROTATE: Duration = Duration::from_secs(20);
+/// Keepalive ping interval (our choice; Web's is not in its bundle).
+const KEEPALIVE: Duration = Duration::from_secs(25);
+/// Sent messages kept to answer retry receipts.
+const OUTBOX_LEN: usize = 500;
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+
+/// What the client is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum State {
+    Starting,
+    Connecting,
+    /// Not paired: scan `qr` with WhatsApp > Linked devices.
+    QrRequired {
+        qr: String,
+    },
+    Connected {
+        jid: Option<String>,
+        lid: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Reconnecting {
+        attempt: u32,
+        retry_in_secs: u64,
+        error: String,
+    },
+    LoggedOut {
+        reason: String,
+    },
+    Stopped,
+}
+
+/// Something that happened, for webhooks and subscribers.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Qr {
+        qr: String,
+    },
+    Paired {
+        jid: Option<String>,
+        lid: String,
+        platform: String,
+    },
+    Connected {
+        jid: Option<String>,
+        lid: String,
+    },
+    Disconnected {
+        error: String,
+    },
+    LoggedOut {
+        reason: String,
+    },
+    Message(IncomingMessage),
+    Receipt(Receipt),
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingMessage {
+    pub id: String,
+    /// The chat: the other user, or the group.
+    pub chat: String,
+    /// The device that sent it.
+    pub sender: String,
+    /// Sent by one of our own devices.
+    pub from_me: bool,
+    pub timestamp: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push_name: Option<String>,
+    /// `text`, or the name of the content field (e.g. `imageMessage`).
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Receipt {
+    pub ids: Vec<String>,
+    pub from: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub participant: Option<String>,
+    /// `delivery`, `read`, `played`, `sender`, `retry`, …
+    pub kind: String,
+    pub timestamp: u64,
+}
+
+enum Command {
+    SendText {
+        to: Jid,
+        text: String,
+        reply: oneshot::Sender<Result<String>>,
+    },
+    Logout {
+        reply: oneshot::Sender<Result<()>>,
+    },
+    Stop,
+}
+
+/// Handle to a running client. Dropping it stops the client.
+pub struct Client {
+    tx: mpsc::Sender<Command>,
+    state: watch::Receiver<State>,
+    events: broadcast::Sender<Event>,
+    task: JoinHandle<()>,
+}
+
+impl Client {
+    /// Starts a client for the session in `store` (a new device if empty).
+    pub fn start<S: Store>(store: S, config: ClientConfig) -> Self {
+        let (tx, rx) = mpsc::channel(64);
+        let (state_tx, state) = watch::channel(State::Starting);
+        let (events, _) = broadcast::channel(1024);
+        let runner = Runner {
+            store,
+            config,
+            rx,
+            state: state_tx,
+            events: events.clone(),
+            outbox: VecDeque::new(),
+        };
+        let task = tokio::spawn(runner.run());
+        Self {
+            tx,
+            state,
+            events,
+            task,
+        }
+    }
+
+    pub fn state(&self) -> State {
+        self.state.borrow().clone()
+    }
+
+    pub fn watch_state(&self) -> watch::Receiver<State> {
+        self.state.clone()
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    /// Sends a text to a user; returns the message id once the server has it.
+    pub async fn send_text(&self, to: Jid, text: impl Into<String>) -> Result<String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::SendText {
+                to,
+                text: text.into(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow!("client stopped"))?;
+        rx.await.map_err(|_| anyhow!("client stopped"))?
+    }
+
+    /// Unlinks this device from the account and clears the session.
+    pub async fn logout(&self) -> Result<()> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Logout { reply })
+            .await
+            .map_err(|_| anyhow!("client stopped"))?;
+        rx.await.map_err(|_| anyhow!("client stopped"))?
+    }
+
+    /// Disconnects (without logging out) and waits for the task to end.
+    pub async fn stop(self) {
+        let _ = self.tx.send(Command::Stop).await;
+        let _ = self.task.await;
+    }
+}
+
+/// Why a connection ended.
+enum Exit {
+    /// Reconnect now (e.g. stream error 515 after pairing).
+    Reconnect,
+    /// Asked to stop.
+    Stop,
+    /// The device is no longer linked.
+    LoggedOut(String),
+}
+
+struct Runner<S> {
+    store: S,
+    config: ClientConfig,
+    rx: mpsc::Receiver<Command>,
+    state: watch::Sender<State>,
+    events: broadcast::Sender<Event>,
+    outbox: VecDeque<Outgoing>,
+}
+
+impl<S: Store> Runner<S> {
+    fn set(&self, s: State) {
+        self.state.send_replace(s);
+    }
+
+    fn emit(&self, e: Event) {
+        // No subscribers is fine.
+        let _ = self.events.send(e);
+    }
+
+    async fn run(mut self) {
+        let mut session = match self.load().await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!("cannot load session: {e:#}");
+                self.set(State::Stopped);
+                return;
+            }
+        };
+        let mut attempt = 0u32;
+        loop {
+            self.set(State::Connecting);
+            let result = self.connection(&mut session).await;
+            match result {
+                Ok(Exit::Reconnect) => attempt = 0,
+                Ok(Exit::Stop) => break,
+                Ok(Exit::LoggedOut(reason)) => {
+                    tracing::warn!(%reason, "logged out");
+                    if let Err(e) = self.store.clear().await {
+                        tracing::error!("clearing session: {e:#}");
+                    }
+                    self.emit(Event::LoggedOut {
+                        reason: reason.clone(),
+                    });
+                    self.set(State::LoggedOut { reason });
+                    // Wait for a stop; commands fail meanwhile.
+                    self.idle(None).await;
+                    return;
+                }
+                Err(e) => {
+                    attempt += 1;
+                    let backoff = backoff(attempt);
+                    let error = format!("{e:#}");
+                    tracing::warn!(attempt, "connection ended: {error}");
+                    self.emit(Event::Disconnected {
+                        error: error.clone(),
+                    });
+                    self.set(State::Reconnecting {
+                        attempt,
+                        retry_in_secs: backoff.as_secs(),
+                        error,
+                    });
+                    if self.idle(Some(backoff)).await {
+                        break;
+                    }
+                }
+            }
+        }
+        self.set(State::Stopped);
+    }
+
+    async fn load(&self) -> Result<Session> {
+        if let Some(s) = self.store.load().await? {
+            return Ok(s);
+        }
+        let s = Session::new(DeviceKeys::generate(&mut OsRng));
+        self.store.save(&s).await?;
+        Ok(s)
+    }
+
+    /// Answers commands while disconnected, for `wait` (or until a stop).
+    /// Returns true if asked to stop.
+    async fn idle(&mut self, wait: Option<Duration>) -> bool {
+        let until = wait.map(|w| Instant::now() + w);
+        loop {
+            let cmd = tokio::select! {
+                _ = sleep_until_opt(until) => return false,
+                c = self.rx.recv() => c,
+            };
+            match cmd {
+                None | Some(Command::Stop) => return true,
+                Some(Command::SendText { reply, .. }) => {
+                    let _ = reply.send(Err(anyhow!("not connected")));
+                }
+                Some(Command::Logout { reply }) => {
+                    let _ = reply.send(Err(anyhow!("not connected")));
+                }
+            }
+        }
+    }
+
+    async fn connection(&mut self, session: &mut Session) -> Result<Exit> {
+        let payload = match session.account.as_ref().and_then(|a| a.jid.as_ref()) {
+            Some(jid) => self.config.login_payload(jid, None, true)?,
+            None => self.config.registration_payload(&session.keys),
+        };
+        let mut conn = Conn::open(&session.keys, &payload).await?;
+        let exit = self.session_loop(&mut conn, session).await;
+        conn.close().await;
+        exit
+    }
+
+    async fn save(&self, session: &Session) -> Result<()> {
+        self.store.save(session).await.context("saving session")
+    }
+
+    async fn session_loop(&mut self, conn: &mut Conn, session: &mut Session) -> Result<Exit> {
+        let mut refs: Vec<String> = Vec::new();
+        let mut next_ref = 0usize;
+        let mut rotate = tokio::time::interval(QR_ROTATE);
+        let mut keepalive = tokio::time::interval(KEEPALIVE);
+        keepalive.reset();
+        let mut connected = false;
+        loop {
+            let node = tokio::select! {
+                _ = rotate.tick(), if !refs.is_empty() => {
+                    if next_ref < refs.len() {
+                        let qr = session.keys.qr_code(&refs[next_ref], None);
+                        next_ref += 1;
+                        self.emit(Event::Qr { qr: qr.clone() });
+                        self.set(State::QrRequired { qr });
+                    } else {
+                        // Out of refs: start over with a new connection.
+                        return Err(anyhow!("QR codes expired"));
+                    }
+                    continue;
+                }
+                _ = keepalive.tick(), if connected => {
+                    { let id = conn.id(); conn.iq(&stanza::ping(&id)) }.await.context("keepalive")?;
+                    continue;
+                }
+                cmd = self.rx.recv() => {
+                    match cmd {
+                        None | Some(Command::Stop) => return Ok(Exit::Stop),
+                        Some(Command::SendText { to, text, reply }) => {
+                            let r = if connected {
+                                self.send_text(conn, session, &to, text).await
+                            } else {
+                                Err(anyhow!("not connected"))
+                            };
+                            let failed_io = r.as_ref().err().map(|e| format!("{e:#}"));
+                            let _ = reply.send(r);
+                            if let Some(e) = failed_io.filter(|e| e.contains("websocket") || e.contains("stream ended")) {
+                                return Err(anyhow!("connection lost while sending: {e}"));
+                            }
+                        }
+                        Some(Command::Logout { reply }) => {
+                            let r = self.logout(conn, session).await;
+                            let ok = r.is_ok();
+                            let _ = reply.send(r);
+                            if ok {
+                                return Ok(Exit::LoggedOut("user_initiated".into()));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                n = conn.recv() => n?,
+            };
+
+            if let Some(ps) = PairSuccess::parse(&node) {
+                let ps = ps.context("pair-success")?;
+                let outcome = pairing::complete(&session.keys, &ps);
+                conn.send(&outcome.reply).await?;
+                let account = outcome.result.context("pairing rejected")?;
+                tracing::info!(lid = %account.lid, "paired");
+                self.emit(Event::Paired {
+                    jid: account.jid.as_ref().map(ToString::to_string),
+                    lid: account.lid.to_string(),
+                    platform: account.platform.clone(),
+                });
+                session.account = Some(account);
+                self.save(session).await?;
+                refs.clear();
+                // The server now closes with 515 and we log in.
+                continue;
+            }
+
+            match (node.tag.as_str(), node.get_attr("type")) {
+                ("iq", Some("set")) => {
+                    if let Some(pair) = node.child("pair-device") {
+                        refs = pair
+                            .child_nodes()
+                            .iter()
+                            .filter_map(|r| {
+                                r.content_bytes()
+                                    .map(|b| String::from_utf8_lossy(b).into_owned())
+                            })
+                            .collect();
+                        next_ref = 0;
+                        rotate.reset_immediately();
+                    }
+                    conn.send(&iq_result(&node)).await?;
+                }
+                ("iq", Some("get")) if node.get_attr("xmlns") == Some("urn:xmpp:ping") => {
+                    conn.send(&iq_result(&node)).await?;
+                }
+                ("success", _) => {
+                    connected = true;
+                    keepalive.reset();
+                    let (jid, lid) = session
+                        .account
+                        .as_ref()
+                        .map(|a| (a.jid.as_ref().map(ToString::to_string), a.lid.to_string()))
+                        .unwrap_or_default();
+                    tracing::info!(%lid, "connected");
+                    self.emit(Event::Connected {
+                        jid: jid.clone(),
+                        lid: lid.clone(),
+                    });
+                    self.set(State::Connected { jid, lid });
+                    if !session.signal.pre_keys_uploaded {
+                        self.upload_pre_keys(conn, session).await?;
+                    }
+                }
+                ("message", _) => self.on_message(conn, session, &node).await?,
+                ("receipt", ty) => {
+                    conn.send(&stanza::ack(&node)).await?;
+                    self.emit(Event::Receipt(receipt(&node)));
+                    if ty == Some("retry") {
+                        self.on_retry(conn, session, &node).await;
+                    }
+                }
+                ("notification", ty) => {
+                    conn.send(&stanza::ack(&node)).await?;
+                    let count = node
+                        .child("count")
+                        .and_then(|c| c.get_attr("value"))
+                        .and_then(|v| v.parse::<u32>().ok());
+                    if let (Some("encrypt"), Some(count)) = (ty, count) {
+                        if count < MIN_PRE_KEYS {
+                            self.upload_pre_keys(conn, session).await?;
+                        }
+                    }
+                }
+                ("failure", _) => {
+                    let reason = node.get_attr("reason").unwrap_or_default();
+                    if matches!(reason, "401" | "403" | "406") {
+                        return Ok(Exit::LoggedOut(format!("login failure {reason}")));
+                    }
+                    return Err(anyhow!("login failure: {node}"));
+                }
+                ("stream:error", _) => {
+                    if node.get_attr("code") == Some("515") {
+                        return Ok(Exit::Reconnect);
+                    }
+                    if let Some(c) = node.child("conflict") {
+                        let ty = c.get_attr("type").unwrap_or_default();
+                        if ty == "device_removed" {
+                            return Ok(Exit::LoggedOut("device_removed".into()));
+                        }
+                        // "replaced": another connection with this session took
+                        // over. Fighting it would loop forever.
+                        tracing::warn!("connection replaced: {node}");
+                        return Ok(Exit::Stop);
+                    }
+                    if node.get_attr("code") == Some("401") {
+                        return Ok(Exit::LoggedOut("stream error 401".into()));
+                    }
+                    return Err(anyhow!("stream error: {node}"));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn upload_pre_keys(&self, conn: &mut Conn, session: &mut Session) -> Result<()> {
+        let pre_keys = session.signal.new_pre_keys(stanza::UPLOAD_PRE_KEYS);
+        // Keep the private keys before the server can hand them out.
+        self.save(session).await?;
+        let id = conn.id();
+        conn.iq(&stanza::pre_key_upload(&id, &session.keys, &pre_keys))
+            .await
+            .context("pre-key upload")?;
+        session.signal.pre_keys_uploaded = true;
+        self.save(session).await?;
+        tracing::info!(count = pre_keys.len(), "pre-keys uploaded");
+        Ok(())
+    }
+
+    async fn on_message(&self, conn: &mut Conn, session: &mut Session, node: &Node) -> Result<()> {
+        let results = e2e::decrypt_message(session, node);
+        self.save(session).await?;
+        let mut all_ok = !results.is_empty();
+        for d in &results {
+            match &d.result {
+                Ok(m) => {
+                    if let Some(msg) = incoming(session, node, &d.sender, m) {
+                        self.emit(Event::Message(msg));
+                    }
+                }
+                Err(e) => {
+                    all_ok = false;
+                    tracing::warn!(sender = %d.sender, kind = %d.kind, "decrypt failed: {e:#}");
+                }
+            }
+        }
+        if all_ok {
+            let ty = if node.get_attr("category") == Some("peer") {
+                ReceiptType::PeerMsg
+            } else {
+                ReceiptType::Delivery
+            };
+            conn.send(&stanza::receipt(node, ty)).await?;
+        } else {
+            // TODO: send our own retry receipts; for now ack so the server
+            // does not redeliver forever.
+            conn.send(&stanza::ack(node)).await?;
+        }
+        Ok(())
+    }
+
+    async fn on_retry(&self, conn: &mut Conn, session: &mut Session, node: &Node) {
+        let id = node.get_attr("id").unwrap_or_default();
+        let count: u32 = node
+            .child("retry")
+            .and_then(|r| r.get_attr("count"))
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(1);
+        let Some(dev) = node
+            .get_attr("participant")
+            .or(node.get_attr("from"))
+            .and_then(|f| f.parse::<Jid>().ok())
+        else {
+            return;
+        };
+        let Some(out) = self.outbox.iter().find(|o| o.id == id).cloned() else {
+            tracing::debug!(%id, "retry for a message we no longer have");
+            return;
+        };
+        tracing::info!(%id, device = %dev, count, "resending after retry receipt");
+        let r = send::resend(conn, session, &out, &dev, count).await;
+        if let Err(e) = r {
+            tracing::warn!(%id, device = %dev, "resend failed: {e:#}");
+        }
+        if let Err(e) = self.save(session).await {
+            tracing::error!("{e:#}");
+        }
+    }
+
+    async fn send_text(
+        &mut self,
+        conn: &mut Conn,
+        session: &mut Session,
+        to: &Jid,
+        text: String,
+    ) -> Result<String> {
+        let content = Message {
+            conversation: Some(text),
+            ..Default::default()
+        };
+        let out = send::send(conn, session, to, content).await;
+        // Sessions may have changed even if sending failed.
+        self.save(session).await?;
+        let out = out?;
+        let id = out.id.clone();
+        if self.outbox.len() >= OUTBOX_LEN {
+            self.outbox.pop_front();
+        }
+        self.outbox.push_back(out);
+        Ok(id)
+    }
+
+    async fn logout(&self, conn: &mut Conn, session: &Session) -> Result<()> {
+        let account = session.account.as_ref().context("not paired")?;
+        let own = account.lid.clone();
+        let id = conn.id();
+        conn.iq(&stanza::remove_companion_device(
+            &id,
+            &own,
+            "user_initiated",
+        ))
+        .await?;
+        Ok(())
+    }
+}
+
+fn iq_result(node: &Node) -> Node {
+    let mut a = Node::new("iq")
+        .attr("type", "result")
+        .attr("to", stanza::SERVER);
+    if let Some(id) = node.get_attr("id") {
+        a = a.attr("id", id);
+    }
+    a
+}
+
+async fn sleep_until_opt(until: Option<Instant>) {
+    match until {
+        Some(t) => tokio::time::sleep_until(t).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// 1, 2, 4 … seconds up to a minute, with up to 25% jitter.
+fn backoff(attempt: u32) -> Duration {
+    let base = Duration::from_secs(1u64 << attempt.saturating_sub(1).min(6)).min(MAX_BACKOFF);
+    let jitter = rand::random::<f64>() * 0.25;
+    base.mul_f64(1.0 + jitter)
+}
+
+fn receipt(node: &Node) -> Receipt {
+    let mut ids: Vec<String> = node.get_attr("id").map(str::to_owned).into_iter().collect();
+    if let Some(list) = node.child("list") {
+        ids.extend(
+            list.child_nodes()
+                .iter()
+                .filter_map(|i| i.get_attr("id").map(str::to_owned)),
+        );
+    }
+    Receipt {
+        ids,
+        from: node.get_attr("from").unwrap_or_default().to_owned(),
+        participant: node.get_attr("participant").map(str::to_owned),
+        kind: node.get_attr("type").unwrap_or("delivery").to_owned(),
+        timestamp: node
+            .get_attr("t")
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_default(),
+    }
+}
+
+/// The event for a decrypted user message; `None` for protocol traffic
+/// (key shares, history sync notices, sender keys alone).
+fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option<IncomingMessage> {
+    let own_user = session.account.as_ref().map(|a| a.lid.user.clone());
+    let sender_jid: Option<Jid> = sender.parse().ok();
+    let from_me = match (&own_user, &sender_jid) {
+        (Some(o), Some(s)) => &s.user == o,
+        _ => false,
+    };
+    let from = node.get_attr("from").unwrap_or_default();
+    let (chat, content) = match &m.device_sent_message {
+        Some(d) => (d.destination_jid.clone()?, d.message.as_deref()?),
+        None => (
+            from.parse::<Jid>()
+                .map(|j| j.to_non_device().to_string())
+                .unwrap_or_else(|_| from.to_owned()),
+            m,
+        ),
+    };
+    let (kind, text) = content_kind(content)?;
+    Some(IncomingMessage {
+        id: node.get_attr("id").unwrap_or_default().to_owned(),
+        chat,
+        sender: sender.to_owned(),
+        from_me,
+        timestamp: node
+            .get_attr("t")
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_default(),
+        push_name: node.get_attr("notify").map(str::to_owned),
+        kind,
+        text,
+    })
+}
+
+/// (kind, text) of user content, or `None` for protocol-only messages.
+fn content_kind(m: &Message) -> Option<(String, Option<String>)> {
+    if let Some(t) = &m.conversation {
+        return Some(("text".into(), Some(t.clone())));
+    }
+    if let Some(t) = m
+        .extended_text_message
+        .as_ref()
+        .and_then(|e| e.text.clone())
+    {
+        return Some(("text".into(), Some(t)));
+    }
+    if m.protocol_message.is_some() {
+        return None;
+    }
+    // The first content field that is set, by its protobuf name.
+    let field = set_fields(&format!("{m:?}")).into_iter().find(|k| {
+        !matches!(
+            k.as_str(),
+            "message_context_info" | "sender_key_distribution_message"
+        )
+    })?;
+    Some((to_camel(&field), None))
+}
+
+/// Names of the top-level fields shown as `Some(…)` in a struct's Debug text.
+fn set_fields(dbg: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut name = String::new();
+    let mut in_str = false;
+    let mut escaped = false;
+    for (i, c) in dbg.char_indices() {
+        if in_str {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ':' if depth == 1 && dbg[i..].starts_with(": Some(") => {
+                out.push(std::mem::take(&mut name))
+            }
+            ',' | ' ' | ':' if depth == 1 => {
+                if c == ',' {
+                    name.clear();
+                }
+            }
+            _ if depth == 1 => name.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn to_camel(s: &str) -> String {
+    let mut out = String::new();
+    let mut up = false;
+    for c in s.chars() {
+        if c == '_' {
+            up = true;
+        } else if up {
+            out.extend(c.to_uppercase());
+            up = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_grows_and_caps() {
+        assert!(backoff(1) >= Duration::from_secs(1) && backoff(1) < Duration::from_secs(2));
+        assert!(backoff(4) >= Duration::from_secs(8));
+        assert!(backoff(30) <= MAX_BACKOFF.mul_f64(1.25));
+    }
+
+    #[test]
+    fn content_kinds() {
+        let m = Message {
+            conversation: Some("hola".into()),
+            ..Default::default()
+        };
+        assert_eq!(content_kind(&m), Some(("text".into(), Some("hola".into()))));
+        let m = Message {
+            image_message: Some(Default::default()),
+            message_context_info: Some(Default::default()),
+            ..Default::default()
+        };
+        assert_eq!(content_kind(&m), Some(("imageMessage".into(), None)));
+        // Set fields nested in an earlier field are not top-level content.
+        let m = Message {
+            message_context_info: Some(wasape_proto::pb::e2e::MessageContextInfo {
+                message_secret: Some(vec![1]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(content_kind(&m), None);
+        let m = Message {
+            protocol_message: Some(Default::default()),
+            ..Default::default()
+        };
+        assert_eq!(content_kind(&m), None);
+    }
+
+    #[test]
+    fn top_level_fields() {
+        assert_eq!(
+            set_fields(r#"M { a: None, b_c: Some(X { d: Some(1) }), e: Some("x, f: Some(") }"#),
+            ["b_c", "e"]
+        );
+    }
+
+    #[test]
+    fn receipt_with_list() {
+        let n = Node::new("receipt")
+            .attr("from", "1@lid")
+            .attr("id", "A")
+            .attr("type", "read")
+            .attr("t", "5")
+            .children(vec![
+                Node::new("list").children(vec![Node::new("item").attr("id", "B")])
+            ]);
+        let r = receipt(&n);
+        assert_eq!(r.ids, ["A", "B"]);
+        assert_eq!(r.kind, "read");
+        assert_eq!(r.timestamp, 5);
+    }
+
+    #[test]
+    fn state_json() {
+        let s = serde_json::to_value(State::Reconnecting {
+            attempt: 2,
+            retry_in_secs: 3,
+            error: "x".into(),
+        })
+        .unwrap();
+        assert_eq!(s["status"], "reconnecting");
+        assert_eq!(s["retryInSecs"], 3);
+    }
+}

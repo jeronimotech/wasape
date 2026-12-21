@@ -376,6 +376,28 @@ pub fn parse_key_bundles(result: &Node) -> Result<Vec<(Jid, PreKeyBundle)>, Erro
     Ok(out)
 }
 
+/// Keepalive ping: `<iq id type="get" xmlns="w:p" to="s.whatsapp.net"/>`.
+pub fn ping(id: &str) -> Node {
+    Node::new("iq")
+        .attr("id", id)
+        .attr("type", "get")
+        .attr("xmlns", "w:p")
+        .attr("to", SERVER)
+}
+
+/// Unlinks this companion device (log out):
+/// `<iq type="set" xmlns="md"><remove-companion-device jid reason/></iq>`.
+pub fn remove_companion_device(id: &str, own_device: &Jid, reason: &str) -> Node {
+    Node::new("iq")
+        .attr("id", id)
+        .attr("type", "set")
+        .attr("xmlns", "md")
+        .attr("to", SERVER)
+        .children(vec![Node::new("remove-companion-device")
+            .attr("jid", own_device.to_string())
+            .attr("reason", reason)])
+}
+
 /// One `<message>` to a chat carrying a copy per device in `<participants>`:
 /// `<message id to=<chat> type><participants><to jid><enc/></to>…</participants>[<device-identity>]</message>`.
 /// `device_identity` is required when any copy is a `pkmsg`.

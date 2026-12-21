@@ -19,7 +19,8 @@ rand = "0.8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "time"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+tracing = "0.1"
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
 wasape-core = { version = "0.0.1", path = "../wasape-core" }
 wasape-proto = { version = "0.0.1", path = "../wasape-proto" }
@@ -27,3 +28,4 @@ wasape-proto = { version = "0.0.1", path = "../wasape-proto" }
 [dev-dependencies]
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 tempfile = "3"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

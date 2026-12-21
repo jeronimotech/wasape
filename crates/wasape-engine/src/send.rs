@@ -1,0 +1,206 @@
+//! Sending messages: device lists, sessions, per-device encryption and the
+//! fan-out stanza. See `specs/05-signal.md` (Sending).
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use wasape_core::devices::{self, DeviceList, Meta};
+use wasape_core::jid::Jid;
+use wasape_core::signal::MessageType;
+use wasape_core::stanza;
+use wasape_proto::pb::e2e::message::DeviceSentMessage;
+use wasape_proto::pb::e2e::{DeviceListMetadata, Message, MessageContextInfo};
+
+use crate::conn::Conn;
+use crate::e2e;
+use crate::session::Session;
+
+/// A message we sent, kept to answer retry receipts.
+#[derive(Debug, Clone)]
+pub struct Outgoing {
+    pub id: String,
+    /// The chat (user JID).
+    pub to: Jid,
+    /// What other accounts' devices get.
+    pub msg: Message,
+    /// What our own other devices get.
+    pub dsm: Message,
+}
+
+fn unix_now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+fn context_info(sender: &Meta, recipient: &Meta, secret: Option<Vec<u8>>) -> MessageContextInfo {
+    MessageContextInfo {
+        device_list_metadata: Some(DeviceListMetadata {
+            sender_key_hash: sender.key_hash.clone(),
+            sender_timestamp: sender.timestamp,
+            sender_key_indexes: sender.key_indexes.clone(),
+            recipient_key_hash: recipient.key_hash.clone(),
+            recipient_timestamp: recipient.timestamp,
+            recipient_key_indexes: recipient.key_indexes.clone(),
+            ..Default::default()
+        }),
+        device_list_metadata_version: Some(2),
+        message_secret: secret,
+        ..Default::default()
+    }
+}
+
+/// Fetches key bundles for `devices` and starts sessions with them.
+async fn start_sessions(conn: &mut Conn, session: &mut Session, devices: &[Jid]) -> Result<()> {
+    if devices.is_empty() {
+        return Ok(());
+    }
+    let id = conn.id();
+    let reply = conn.iq(&stanza::key_bundle_request(&id, devices)).await?;
+    for (jid, bundle) in stanza::parse_key_bundles(&reply)? {
+        e2e::start_session(session, &jid.to_string(), &bundle)?;
+        tracing::debug!(device = %jid, "new session");
+    }
+    Ok(())
+}
+
+/// Sends `content` to the user `to`, as one fan-out stanza covering the
+/// recipient's devices and our own other devices. Returns what is needed to
+/// answer retries; the caller saves the session.
+pub async fn send(
+    conn: &mut Conn,
+    session: &mut Session,
+    to: &Jid,
+    content: Message,
+) -> Result<Outgoing> {
+    let own = session.account.as_ref().context("not paired")?.lid.clone();
+    let to = to.to_non_device();
+
+    let users = [to.clone(), own.to_non_device()];
+    let (id, sid) = (conn.id(), conn.id());
+    let reply = conn
+        .iq(&stanza::usync_devices(&id, &sid, "message", &users))
+        .await?;
+    let lists = devices::parse_usync(&reply)?;
+    let targets: Vec<Jid> = lists
+        .iter()
+        .flat_map(DeviceList::jids)
+        .filter(|d| !(d.user == own.user && d.device == own.device))
+        .collect();
+    if !lists
+        .iter()
+        .any(|l| l.user.user == to.user && !l.devices.is_empty())
+    {
+        anyhow::bail!("{to} has no devices (not on WhatsApp?)");
+    }
+    let missing: Vec<Jid> = targets
+        .iter()
+        .filter(|d| {
+            !session
+                .signal
+                .sessions
+                .get(&d.to_string())
+                .is_some_and(|r| r.has_session())
+        })
+        .cloned()
+        .collect();
+    start_sessions(conn, session, &missing).await?;
+
+    let now = unix_now()?;
+    let identity_of = |j: &Jid| session.signal.identities.get(&j.to_string()).copied();
+    let own_identity = *session.keys.identity.public();
+    let meta_of = |user: &Jid, own_side: bool| {
+        lists
+            .iter()
+            .find(|l| l.user.user == user.user)
+            .map(|l| {
+                devices::meta(
+                    l,
+                    identity_of,
+                    own_side.then_some((&own, own_identity)),
+                    now,
+                )
+            })
+            .unwrap_or_default()
+    };
+    let sender = meta_of(&own, true);
+    let recipient = if to.user == own.user {
+        Meta::default()
+    } else {
+        meta_of(&to, false)
+    };
+
+    let secret: [u8; 32] = rand::random();
+    let msg = Message {
+        message_context_info: Some(context_info(&sender, &recipient, Some(secret.to_vec()))),
+        ..content
+    };
+    let dsm = Message {
+        device_sent_message: Some(Box::new(DeviceSentMessage {
+            destination_jid: Some(to.to_string()),
+            message: Some(Box::new(msg.clone())),
+            phash: None,
+        })),
+        message_context_info: Some(context_info(&sender, &recipient, None)),
+        ..Default::default()
+    };
+
+    let id = stanza::message_id(
+        now as i64,
+        &own.to_non_device().to_string(),
+        &rand::random(),
+    );
+    let identity = e2e::device_identity(session).context("no signed device identity")?;
+    let mut copies = Vec::new();
+    let mut any_pkmsg = false;
+    for dev in &targets {
+        let mine = dev.user == own.user;
+        match e2e::encrypt_for(session, &dev.to_string(), if mine { &dsm } else { &msg }) {
+            Ok((ty, ct)) => {
+                any_pkmsg |= ty == MessageType::PreKey;
+                copies.push((dev.clone(), ty.as_str(), ct));
+            }
+            Err(e) => tracing::warn!(device = %dev, "skipping device: {e:#}"),
+        }
+    }
+    let node = stanza::fanout_message(
+        &id,
+        &to,
+        "text",
+        copies,
+        any_pkmsg.then_some(identity.as_slice()),
+    );
+    conn.send(&node).await?;
+    Ok(Outgoing { id, to, msg, dsm })
+}
+
+/// Answers a retry receipt from `device`: a new session from fresh keys,
+/// then the message again to that device alone, with the retry count.
+pub async fn resend(
+    conn: &mut Conn,
+    session: &mut Session,
+    out: &Outgoing,
+    device: &Jid,
+    count: u32,
+) -> Result<()> {
+    start_sessions(conn, session, std::slice::from_ref(device)).await?;
+    let own = session.account.as_ref().context("not paired")?.lid.clone();
+    let mine = device.user == own.user;
+    let (ty, ct) = e2e::encrypt_for(
+        session,
+        &device.to_string(),
+        if mine { &out.dsm } else { &out.msg },
+    )?;
+    let identity = e2e::device_identity(session).context("no signed device identity")?;
+    let node = stanza::device_message(
+        &out.id,
+        device,
+        mine.then_some(&out.to),
+        "text",
+        stanza::Enc {
+            enc_type: ty.as_str(),
+            ciphertext: ct,
+            device_identity: (ty == MessageType::PreKey).then_some(identity.as_slice()),
+            retry_count: count,
+        },
+    );
+    conn.send(&node).await
+}

@@ -4,3 +4,11 @@
 pub mod session;
 
 pub mod e2e;
+
+pub mod client;
+pub mod conn;
+pub mod send;
+pub mod store;
+
+pub use client::{Client, Event, IncomingMessage, Receipt, State};
+pub use store::{FileStore, Store};
