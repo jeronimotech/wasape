@@ -34,6 +34,7 @@ pub fn event_type(e: &Event) -> &'static str {
         Event::Disconnected { .. } => "instance.disconnected",
         Event::LoggedOut { .. } => "instance.logged_out",
         Event::Message(_) => "message.received",
+        Event::Receipt(r) if r.from_own_account => "message.self_receipt",
         Event::Receipt(_) => "message.receipt",
     }
 }

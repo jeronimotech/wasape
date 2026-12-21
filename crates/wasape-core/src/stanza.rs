@@ -108,6 +108,29 @@ pub fn receipt(message: &Node, ty: ReceiptType) -> Node {
 #[allow(clippy::unwrap_used)]
 mod send_tests {
     use super::*;
+
+    #[test]
+    fn usync_lid_round_trip() {
+        let q = usync_lids("1", "2", &["57300@s.whatsapp.net".parse().unwrap()]);
+        let u = q.child("usync").unwrap();
+        assert_eq!(u.get_attr("context"), Some("interactive"));
+        assert!(u.child("query").unwrap().child("lid").is_some());
+        let r =
+            Node::new("iq").children(vec![Node::new("usync").children(vec![Node::new("list")
+                .children(vec![
+                    Node::new("user")
+                        .attr("jid", "57300@s.whatsapp.net")
+                        .children(vec![Node::new("lid").attr("val", "999@lid")]),
+                    Node::new("user")
+                        .attr("jid", "57301@s.whatsapp.net")
+                        .children(vec![
+                            Node::new("lid").children(vec![Node::new("error").attr("code", "404")])
+                        ]),
+                ])])]);
+        let got = parse_usync_lids(&r).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].1.to_string(), "999@lid");
+    }
     use crate::noise::KeyPair;
     use crate::signal::keys::sign_pre_key;
     use rand::rngs::OsRng;
@@ -289,6 +312,49 @@ pub fn usync_devices(id: &str, sid: &str, context: &str, users: &[Jid]) -> Node 
                         .collect(),
                 ),
             ])])
+}
+
+/// usync query for the LIDs of phone-number users
+/// (`<query><lid/></query>`, as WhatsApp Web's `WAWebUsyncLid`).
+pub fn usync_lids(id: &str, sid: &str, users: &[Jid]) -> Node {
+    Node::new("iq")
+        .attr("to", SERVER)
+        .attr("xmlns", "usync")
+        .attr("type", "get")
+        .attr("id", id)
+        .children(vec![Node::new("usync")
+            .attr("sid", sid)
+            .attr("index", "0")
+            .attr("last", "true")
+            .attr("mode", "query")
+            .attr("context", "interactive")
+            .children(vec![
+                Node::new("query").children(vec![Node::new("lid")]),
+                Node::new("list").children(
+                    users
+                        .iter()
+                        .map(|u| Node::new("user").attr("jid", u.to_non_device().to_string()))
+                        .collect(),
+                ),
+            ])])
+}
+
+/// (user, its LID) pairs from a usync `lid` result; users without a LID
+/// (or with an `<error>`) are left out.
+pub fn parse_usync_lids(result: &Node) -> Result<Vec<(Jid, Jid)>, Error> {
+    let list = result
+        .child("usync")
+        .and_then(|u| u.child("list"))
+        .ok_or(Error::InvalidStanza)?;
+    let mut out = Vec::new();
+    for user in list.child_nodes().iter().filter(|n| n.tag == "user") {
+        let jid: Jid = user.get_attr("jid").ok_or(Error::InvalidStanza)?.parse()?;
+        let Some(lid) = user.child("lid").and_then(|l| l.get_attr("val")) else {
+            continue;
+        };
+        out.push((jid.to_non_device(), lid.parse::<Jid>()?.to_non_device()));
+    }
+    Ok(out)
 }
 
 /// Device JIDs from a usync result.

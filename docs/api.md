@@ -87,6 +87,7 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `instance.disconnected` | Connection lost (it reconnects with backoff) |
 | `instance.logged_out` | The device was unlinked; the session is deleted |
 | `message.received` | A message in a 1:1 chat, including ones we sent from the phone (`fromMe`) |
-| `message.receipt` | Delivery, read, played or retry receipts (`kind`) for messages we sent |
+| `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |
+| `message.self_receipt` | Our own account's devices syncing what they did: e.g. the phone read an incoming message (`kind: read`), or `kind: sender` when our phone got a copy of a message we sent |
 
 `events` on the webhook limits deliveries to those types (`["*"]` or omitted: all).

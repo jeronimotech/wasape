@@ -39,6 +39,8 @@ pub struct SignalStore {
     pub sessions: BTreeMap<String, SessionRecord>,
     pub sender_keys: BTreeMap<String, SenderKeyRecord>,
     pub identities: BTreeMap<String, [u8; 32]>,
+    /// Phone-number user JID -> LID user JID, learned from usync.
+    pub pn_to_lid: BTreeMap<String, String>,
 }
 
 impl SignalStore {
@@ -85,6 +87,8 @@ struct SignalV1 {
     sender_keys: BTreeMap<String, String>,
     /// address -> identity public key (base64).
     identities: BTreeMap<String, String>,
+    #[serde(default)]
+    pn_to_lid: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -166,6 +170,7 @@ impl Session {
                     .iter()
                     .map(|(a, k)| (a.clone(), B64.encode(k)))
                     .collect(),
+                pn_to_lid: self.signal.pn_to_lid.clone(),
             },
         };
         // Serializing plain strings and numbers cannot fail.
@@ -242,6 +247,7 @@ impl Session {
                 .iter()
                 .map(|(a, k)| Ok((a.clone(), b64(k, "identity")?)))
                 .collect::<Result<_>>()?,
+            pn_to_lid: sg.pn_to_lid.clone(),
         };
         Ok(Self {
             keys,
@@ -316,6 +322,9 @@ mod tests {
         });
         s.signal.new_pre_keys(3);
         s.signal.identities.insert("1@lid".into(), [5; 32]);
+        s.signal
+            .pn_to_lid
+            .insert("57300@s.whatsapp.net".into(), "9@lid".into());
         s.save(&path).unwrap();
         let back = Session::load(&path).unwrap().unwrap();
         assert_eq!(back.to_json(), s.to_json());

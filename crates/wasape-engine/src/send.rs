@@ -48,6 +48,33 @@ fn context_info(sender: &Meta, recipient: &Meta, secret: Option<Vec<u8>>) -> Mes
     }
 }
 
+/// The LID of a phone-number user (cached in the session); other JIDs as
+/// they are. The server refuses key fetches for phone-number devices of
+/// accounts on LID addressing, so 1:1 messages go to the LID.
+pub async fn resolve_lid(conn: &mut Conn, session: &mut Session, user: &Jid) -> Result<Jid> {
+    if user.server != "s.whatsapp.net" {
+        return Ok(user.clone());
+    }
+    let key = user.to_string();
+    if let Some(lid) = session.signal.pn_to_lid.get(&key) {
+        return lid
+            .parse()
+            .map_err(|e| anyhow::anyhow!("stored LID {lid:?}: {e}"));
+    }
+    let (id, sid) = (conn.id(), conn.id());
+    let reply = conn
+        .iq(&stanza::usync_lids(&id, &sid, std::slice::from_ref(user)))
+        .await?;
+    let lid = stanza::parse_usync_lids(&reply)?
+        .into_iter()
+        .find(|(pn, _)| pn.user == user.user)
+        .map(|(_, lid)| lid)
+        .with_context(|| format!("{user} has no devices (not on WhatsApp?)"))?;
+    tracing::debug!(%user, %lid, "resolved LID");
+    session.signal.pn_to_lid.insert(key, lid.to_string());
+    Ok(lid)
+}
+
 /// Fetches key bundles for `devices` and starts sessions with them.
 async fn start_sessions(conn: &mut Conn, session: &mut Session, devices: &[Jid]) -> Result<()> {
     if devices.is_empty() {
@@ -72,7 +99,7 @@ pub async fn send(
     content: Message,
 ) -> Result<Outgoing> {
     let own = session.account.as_ref().context("not paired")?.lid.clone();
-    let to = to.to_non_device();
+    let to = resolve_lid(conn, session, &to.to_non_device()).await?;
 
     let users = [to.clone(), own.to_non_device()];
     let (id, sid) = (conn.id(), conn.id());

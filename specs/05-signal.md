@@ -124,3 +124,14 @@ Let `F = 0xFF × 32`.
    - Devices answer with `<receipt>` (delivered) or `<receipt type="retry"><registration/><retry count id t v/></receipt>`.
    - To answer a retry: fetch a new bundle, start a new session, and resend with `<enc count=N>`.
 5. **Message id:** `3EB0` followed by hex of the first 9 bytes of `SHA-256(unix time i64 BE ‖ own LID user ‖ 16 random bytes)`.
+
+## Phone numbers and LIDs (verified live 2026-12-21)
+- **Key fetch with phone-number devices fails.** Fetching key bundles for the phone-number (`@s.whatsapp.net`) devices of an account on LID addressing returned `<error code="400" text="bad-request"/>`.
+- **Resolve the LID first, then send to it.** The lookup is
+  `<iq xmlns="usync" type="get"><usync sid index="0" last="true" mode="query" context="interactive"><query><lid/></query><list><user jid=<pn user>/></list></usync></iq>`.
+  - Each `<user>` in the result carries `<lid val=<lid user>/>`, or `<lid><error code text/></lid>`.
+  - This is the shape of WhatsApp Web's `WAWebUsyncLid` protocol.
+  - A text sent to the resolved LID was delivered to both of the recipient's devices.
+- **Receipts from our own account's devices are syncs, not contact receipts:**
+  - `type="sender"` arrives when our primary got the copy of a message we sent.
+  - `type="read"` arrives when our phone read an incoming message.

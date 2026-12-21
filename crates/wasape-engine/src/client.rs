@@ -118,6 +118,9 @@ pub struct Receipt {
     /// `delivery`, `read`, `played`, `sender`, `retry`, …
     pub kind: String,
     pub timestamp: u64,
+    /// Sent by one of our own devices: a sync of what our account did (e.g.
+    /// the phone read an incoming message), not a contact's receipt.
+    pub from_own_account: bool,
 }
 
 enum Command {
@@ -443,7 +446,7 @@ impl<S: Store> Runner<S> {
                 ("message", _) => self.on_message(conn, session, &node).await?,
                 ("receipt", ty) => {
                     conn.send(&stanza::ack(&node)).await?;
-                    self.emit(Event::Receipt(receipt(&node)));
+                    self.emit(Event::Receipt(receipt(&node, own_users(session))));
                     if ty == Some("retry") {
                         self.on_retry(conn, session, &node).await;
                     }
@@ -626,7 +629,18 @@ fn backoff(attempt: u32) -> Duration {
     base.mul_f64(1.0 + jitter)
 }
 
-fn receipt(node: &Node) -> Receipt {
+/// The user parts of our account's JIDs (LID and phone number).
+fn own_users(session: &Session) -> Vec<String> {
+    session
+        .account
+        .iter()
+        .flat_map(|a| {
+            std::iter::once(a.lid.user.clone()).chain(a.jid.iter().map(|j| j.user.clone()))
+        })
+        .collect()
+}
+
+fn receipt(node: &Node, own_users: Vec<String>) -> Receipt {
     let mut ids: Vec<String> = node.get_attr("id").map(str::to_owned).into_iter().collect();
     if let Some(list) = node.child("list") {
         ids.extend(
@@ -635,9 +649,14 @@ fn receipt(node: &Node) -> Receipt {
                 .filter_map(|i| i.get_attr("id").map(str::to_owned)),
         );
     }
+    let from = node.get_attr("from").unwrap_or_default().to_owned();
+    let from_own_account = from
+        .parse::<Jid>()
+        .is_ok_and(|j| own_users.contains(&j.user));
     Receipt {
         ids,
-        from: node.get_attr("from").unwrap_or_default().to_owned(),
+        from_own_account,
+        from,
         participant: node.get_attr("participant").map(str::to_owned),
         kind: node.get_attr("type").unwrap_or("delivery").to_owned(),
         timestamp: node
@@ -818,7 +837,9 @@ mod tests {
             .children(vec![
                 Node::new("list").children(vec![Node::new("item").attr("id", "B")])
             ]);
-        let r = receipt(&n);
+        let r = receipt(&n, vec!["9".into()]);
+        assert!(!r.from_own_account);
+        assert!(receipt(&n, vec!["1".into()]).from_own_account);
         assert_eq!(r.ids, ["A", "B"]);
         assert_eq!(r.kind, "read");
         assert_eq!(r.timestamp, 5);
