@@ -166,6 +166,34 @@ pub fn encrypt_for(
         .map_err(|e| anyhow!("{e}"))
 }
 
+/// Encrypts `message` for a group with our sender key (created on first
+/// use). Returns the distribution message for devices that do not have the
+/// key yet (taken before encrypting, so it covers this message) and the
+/// `skmsg` ciphertext.
+pub fn group_encrypt(
+    session: &mut Session,
+    group: &str,
+    own_device: &str,
+    message: &Message,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let record = session
+        .signal
+        .sender_keys
+        .entry(sender_key_name(group, own_device))
+        .or_default();
+    if record.is_empty() {
+        *record = wasape_core::signal::SenderKeyRecord::create(&mut OsRng);
+    }
+    let distribution = record.distribution_message().map_err(|e| anyhow!("{e}"))?;
+    let ct = record
+        .encrypt(
+            &padding::pad(&message.encode_to_vec(), &mut OsRng),
+            &mut OsRng,
+        )
+        .map_err(|e| anyhow!("{e}"))?;
+    Ok((distribution, ct))
+}
+
 /// Our signed device identity as sent in `<device-identity>` with every
 /// `pkmsg`: the full stored form, including the account signature key, so
 /// devices that do not know our primary yet can verify us.

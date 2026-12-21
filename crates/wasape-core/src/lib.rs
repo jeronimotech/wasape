@@ -9,6 +9,7 @@ pub mod cert;
 pub mod consts;
 pub mod devices;
 pub mod frame;
+pub mod groups;
 pub mod jid;
 pub mod login;
 pub mod noise;

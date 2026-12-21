@@ -133,6 +133,10 @@ enum Command {
     Logout {
         reply: oneshot::Sender<Result<()>>,
     },
+    Iq {
+        node: Node,
+        reply: oneshot::Sender<Result<Node>>,
+    },
     Stop,
 }
 
@@ -201,6 +205,18 @@ impl Client {
                 id,
                 reply,
             })
+            .await
+            .map_err(|_| anyhow!("client stopped"))?;
+        rx.await.map_err(|_| anyhow!("client stopped"))?
+    }
+
+    /// Sends an `<iq>` (its `id` is set here) and returns the server's
+    /// reply; a `type="error"` reply is an error. For queries the client has
+    /// no method for yet, such as group metadata.
+    pub async fn iq(&self, node: Node) -> Result<Node> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Iq { node, reply })
             .await
             .map_err(|_| anyhow!("client stopped"))?;
         rx.await.map_err(|_| anyhow!("client stopped"))?
@@ -329,6 +345,9 @@ impl<S: Store> Runner<S> {
                 Some(Command::Logout { reply }) => {
                     let _ = reply.send(Err(anyhow!("not connected")));
                 }
+                Some(Command::Iq { reply, .. }) => {
+                    let _ = reply.send(Err(anyhow!("not connected")));
+                }
             }
         }
     }
@@ -387,6 +406,15 @@ impl<S: Store> Runner<S> {
                             if let Some(e) = failed_io.filter(|e| e.contains("websocket") || e.contains("stream ended")) {
                                 return Err(anyhow!("connection lost while sending: {e}"));
                             }
+                        }
+                        Some(Command::Iq { node, reply }) => {
+                            let r = if connected {
+                                let node = node.attr("id", conn.id());
+                                conn.iq(&node).await
+                            } else {
+                                Err(anyhow!("not connected"))
+                            };
+                            let _ = reply.send(r);
                         }
                         Some(Command::Logout { reply }) => {
                             let r = self.logout(conn, session).await;
@@ -594,7 +622,11 @@ impl<S: Store> Runner<S> {
             conversation: Some(text),
             ..Default::default()
         };
-        let out = send::send(conn, session, to, content, id).await;
+        let out = if to.is_group() {
+            send::send_group(conn, session, to, content, id).await
+        } else {
+            send::send(conn, session, to, content, id).await
+        };
         // Sessions may have changed even if sending failed.
         self.save(session).await?;
         let out = out?;
@@ -665,9 +697,9 @@ fn receipt(node: &Node, own_users: Vec<String>) -> Receipt {
         );
     }
     let from = node.get_attr("from").unwrap_or_default().to_owned();
-    let from_own_account = from
-        .parse::<Jid>()
-        .is_ok_and(|j| own_users.contains(&j.user));
+    // In groups the device that sent the receipt is `participant`.
+    let by = node.get_attr("participant").unwrap_or(&from);
+    let from_own_account = by.parse::<Jid>().is_ok_and(|j| own_users.contains(&j.user));
     Receipt {
         ids,
         from_own_account,
@@ -855,6 +887,12 @@ mod tests {
         let r = receipt(&n, vec!["9".into()]);
         assert!(!r.from_own_account);
         assert!(receipt(&n, vec!["1".into()]).from_own_account);
+        let g = Node::new("receipt")
+            .attr("from", "120@g.us")
+            .attr("participant", "1@lid")
+            .attr("id", "A")
+            .attr("type", "sender");
+        assert!(receipt(&g, vec!["1".into()]).from_own_account);
         assert_eq!(r.ids, ["A", "B"]);
         assert_eq!(r.kind, "read");
         assert_eq!(r.timestamp, 5);

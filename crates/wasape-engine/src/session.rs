@@ -41,6 +41,8 @@ pub struct SignalStore {
     pub identities: BTreeMap<String, [u8; 32]>,
     /// Phone-number user JID -> LID user JID, learned from usync.
     pub pn_to_lid: BTreeMap<String, String>,
+    /// Group JID -> devices that already have our sender key for it.
+    pub sender_key_shared: BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 
 impl SignalStore {
@@ -89,6 +91,8 @@ struct SignalV1 {
     identities: BTreeMap<String, String>,
     #[serde(default)]
     pn_to_lid: BTreeMap<String, String>,
+    #[serde(default)]
+    sender_key_shared: BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -171,6 +175,7 @@ impl Session {
                     .map(|(a, k)| (a.clone(), B64.encode(k)))
                     .collect(),
                 pn_to_lid: self.signal.pn_to_lid.clone(),
+                sender_key_shared: self.signal.sender_key_shared.clone(),
             },
         };
         // Serializing plain strings and numbers cannot fail.
@@ -248,6 +253,7 @@ impl Session {
                 .map(|(a, k)| Ok((a.clone(), b64(k, "identity")?)))
                 .collect::<Result<_>>()?,
             pn_to_lid: sg.pn_to_lid.clone(),
+            sender_key_shared: sg.sender_key_shared.clone(),
         };
         Ok(Self {
             keys,

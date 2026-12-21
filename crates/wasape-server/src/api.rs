@@ -46,6 +46,8 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(cancel_message),
         )
         .route("/instances/{id}/limits", get(get_limits).put(put_limits))
+        .route("/instances/{id}/groups", get(list_groups))
+        .route("/instances/{id}/groups/{group}", get(get_group))
         .route(
             "/instances/{id}/webhook",
             axum::routing::put(put_webhook).delete(delete_webhook),
@@ -434,13 +436,6 @@ async fn send_message(
     }
     let jid = parse_chat(&to)
         .ok_or_else(|| Problem::bad_request("to must be a JID or a phone number"))?;
-    if jid.is_group() {
-        return Err(Problem::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "capability_not_supported",
-            "group messages are not supported yet",
-        ));
-    }
     let (m, created) =
         queue::enqueue_text(&state.pool, &id, &jid, &text, idempotency_key.as_deref()).await?;
     let status = if created {
@@ -527,6 +522,92 @@ async fn put_limits(
         .execute(&state.pool)
         .await?;
     Ok(Json(limits))
+}
+
+// ---- groups -------------------------------------------------------------
+
+fn group_json(g: &wasape_core::groups::GroupInfo) -> serde_json::Value {
+    json!({
+        "id": g.jid.to_string(),
+        "subject": g.subject,
+        "description": g.description,
+        "creator": g.creator.as_ref().map(ToString::to_string),
+        "creation": g.creation,
+        "addressingMode": g.addressing_mode,
+        "participants": g.participants.iter().map(|p| json!({
+            "jid": p.jid.to_string(),
+            "phoneNumber": p.phone_number.as_ref().map(ToString::to_string),
+            "role": p.role,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+async fn connected_client(state: &AppState, id: &str) -> ApiResult<Arc<wasape_engine::Client>> {
+    state
+        .manager
+        .get(id)
+        .await
+        .filter(|c| matches!(c.state(), State::Connected { .. }))
+        .ok_or_else(|| {
+            Problem::new(
+                StatusCode::CONFLICT,
+                "instance_not_connected",
+                "instance is not connected",
+            )
+        })
+}
+
+async fn group_query(
+    client: &wasape_engine::Client,
+    node: wasape_core::binary::Node,
+) -> ApiResult<Vec<wasape_core::groups::GroupInfo>> {
+    let reply = client
+        .iq(node)
+        .await
+        .map_err(|e| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", format!("{e:#}")))?;
+    tracing::debug!("group query result: {reply}");
+    wasape_core::groups::parse_groups(&reply).map_err(|e| {
+        Problem::new(
+            StatusCode::BAD_GATEWAY,
+            "query_failed",
+            format!("unexpected reply: {e}"),
+        )
+    })
+}
+
+async fn list_groups(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let client = connected_client(&state, &id).await?;
+    let groups = group_query(&client, wasape_core::groups::participating()).await?;
+    Ok(Json(
+        json!({ "data": groups.iter().map(group_json).collect::<Vec<_>>() }),
+    ))
+}
+
+async fn get_group(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let jid: Jid = if group.contains('@') {
+        group
+            .parse()
+            .map_err(|_| Problem::bad_request("bad group id"))?
+    } else {
+        Jid::new(group, wasape_core::groups::GROUP_SERVER)
+    };
+    if !jid.is_group() {
+        return Err(Problem::bad_request("not a group id"));
+    }
+    let client = connected_client(&state, &id).await?;
+    let groups = group_query(&client, wasape_core::groups::group_info(&jid)).await?;
+    let g = groups
+        .first()
+        .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "not_found", "no such group"))?;
+    Ok(Json(group_json(g)))
 }
 
 // ---- webhook ------------------------------------------------------------

@@ -496,6 +496,55 @@ pub fn fanout_message(
         .children(children)
 }
 
+/// A group message: the sender-key distribution for devices that lack it
+/// in `<participants>`, then the content once as `skmsg`:
+/// `<message id to=<group> type [addressing_mode]><participants>…</participants><enc v="2" type="skmsg"/>[<device-identity>]</message>`.
+pub fn group_message(
+    id: &str,
+    group: &Jid,
+    msg_type: &str,
+    addressing_mode: Option<&str>,
+    copies: Vec<(Jid, &str, Vec<u8>)>,
+    skmsg: Vec<u8>,
+    device_identity: Option<&[u8]>,
+) -> Node {
+    let mut n = Node::new("message")
+        .attr("id", id)
+        .attr("to", group.to_non_device().to_string())
+        .attr("type", msg_type);
+    if let Some(m) = addressing_mode {
+        n = n.attr("addressing_mode", m);
+    }
+    let mut children = Vec::new();
+    if !copies.is_empty() {
+        children.push(
+            Node::new("participants").children(
+                copies
+                    .into_iter()
+                    .map(|(dev, enc_type, ct)| {
+                        Node::new("to")
+                            .attr("jid", dev.to_string())
+                            .children(vec![Node::new("enc")
+                                .attr("v", "2")
+                                .attr("type", enc_type)
+                                .bytes(ct)])
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    children.push(
+        Node::new("enc")
+            .attr("v", "2")
+            .attr("type", "skmsg")
+            .bytes(skmsg),
+    );
+    if let Some(di) = device_identity {
+        children.push(Node::new("device-identity").bytes(di.to_vec()));
+    }
+    n.children(children)
+}
+
 /// The encrypted part of a per-device `<message>`.
 #[derive(Debug, Clone)]
 pub struct Enc<'a> {

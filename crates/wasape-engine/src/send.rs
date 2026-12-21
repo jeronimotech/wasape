@@ -235,3 +235,144 @@ pub async fn resend(
     );
     conn.send(&node).await
 }
+
+/// Sends `content` to a group: our sender key goes (1:1 encrypted) to
+/// every member device that does not have it yet, and the content once,
+/// encrypted with the sender key. Returns the group's metadata as fetched.
+pub async fn send_group(
+    conn: &mut Conn,
+    session: &mut Session,
+    group: &Jid,
+    content: Message,
+    message_id: Option<String>,
+) -> Result<Outgoing> {
+    use wasape_core::groups;
+    use wasape_proto::pb::e2e::message::SenderKeyDistributionMessage;
+
+    let account = session.account.clone().context("not paired")?;
+    let group = group.to_non_device();
+    let qid = conn.id();
+    let reply = conn.iq(&groups::group_info(&group).attr("id", qid)).await?;
+    let info = groups::parse_groups(&reply)?
+        .into_iter()
+        .next()
+        .context("no group in reply")?;
+    let lid_mode = info.addressing_mode.as_deref() != Some("pn");
+    // Our address in this group, as members know us.
+    let own = if lid_mode {
+        account.lid.clone()
+    } else {
+        account
+            .jid
+            .clone()
+            .context("no phone-number JID for a pn group")?
+    };
+    let own_device = own.to_string();
+
+    let users: Vec<Jid> = info
+        .participants
+        .iter()
+        .map(|p| p.jid.to_non_device())
+        .collect();
+    anyhow::ensure!(
+        users.iter().any(|u| u.user == own.user),
+        "we are not a member of {group}"
+    );
+    let (id, sid) = (conn.id(), conn.id());
+    let reply = conn
+        .iq(&stanza::usync_devices(&id, &sid, "message", &users))
+        .await?;
+    let lists = devices::parse_usync(&reply)?;
+    let targets: Vec<Jid> = lists
+        .iter()
+        .flat_map(DeviceList::jids)
+        .filter(|d| !(d.user == own.user && d.device == own.device))
+        .collect();
+
+    let group_key = group.to_string();
+    let shared = session
+        .signal
+        .sender_key_shared
+        .get(&group_key)
+        .cloned()
+        .unwrap_or_default();
+    let need_key: Vec<Jid> = targets
+        .iter()
+        .filter(|d| !shared.contains(&d.to_string()))
+        .cloned()
+        .collect();
+    let missing: Vec<Jid> = need_key
+        .iter()
+        .filter(|d| {
+            !session
+                .signal
+                .sessions
+                .get(&d.to_string())
+                .is_some_and(|r| r.has_session())
+        })
+        .cloned()
+        .collect();
+    start_sessions(conn, session, &missing).await?;
+
+    let secret: [u8; 32] = rand::random();
+    let msg = Message {
+        message_context_info: Some(MessageContextInfo {
+            message_secret: Some(secret.to_vec()),
+            ..Default::default()
+        }),
+        ..content
+    };
+    let (distribution, skmsg) = e2e::group_encrypt(session, &group_key, &own_device, &msg)?;
+    let skdm = Message {
+        sender_key_distribution_message: Some(SenderKeyDistributionMessage {
+            group_id: Some(group_key.clone()),
+            axolotl_sender_key_distribution_message: Some(distribution),
+        }),
+        ..Default::default()
+    };
+
+    let mut copies = Vec::new();
+    let mut any_pkmsg = false;
+    let mut delivered_key = Vec::new();
+    for dev in &need_key {
+        match e2e::encrypt_for(session, &dev.to_string(), &skdm) {
+            Ok((ty, ct)) => {
+                any_pkmsg |= ty == MessageType::PreKey;
+                copies.push((dev.clone(), ty.as_str(), ct));
+                delivered_key.push(dev.to_string());
+            }
+            Err(e) => tracing::warn!(device = %dev, "no sender key for device: {e:#}"),
+        }
+    }
+    let id = match message_id {
+        Some(id) => id,
+        None => stanza::message_id(
+            unix_now()? as i64,
+            &own.to_non_device().to_string(),
+            &rand::random(),
+        ),
+    };
+    let identity = e2e::device_identity(session).context("no signed device identity")?;
+    let node = stanza::group_message(
+        &id,
+        &group,
+        "text",
+        info.addressing_mode.as_deref(),
+        copies,
+        skmsg,
+        any_pkmsg.then_some(identity.as_slice()),
+    );
+    conn.send(&node).await?;
+    session
+        .signal
+        .sender_key_shared
+        .entry(group_key)
+        .or_default()
+        .extend(delivered_key);
+    Ok(Outgoing {
+        id,
+        to: group,
+        dsm: msg.clone(),
+        msg,
+    })
+}

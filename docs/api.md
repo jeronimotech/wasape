@@ -57,12 +57,14 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | POST | `/v1/instances/{id}/logout` | Unlink the device |
 | GET | `/v1/instances/{id}/status` | Current state |
 | GET | `/v1/instances/{id}/qr?format=raw\|svg` | Current QR (409 when there is none) |
-| POST | `/v1/instances/{id}/messages` | Queue: `{"type": "text", "to": "+57 300 …" \| "…@lid" \| "…@s.whatsapp.net", "text": "…", "idempotencyKey"?: "…"}` |
+| POST | `/v1/instances/{id}/messages` | Queue: `{"type": "text", "to": "+57 300 …" \| "…@lid" \| "…@s.whatsapp.net" \| "…@g.us", "text": "…", "idempotencyKey"?: "…"}` |
 | GET | `/v1/instances/{id}/messages/{msg}` | A queued or sent message and its status |
 | GET | `/v1/instances/{id}/outbox?status=&limit=` | Recent outgoing messages, newest first |
 | DELETE | `/v1/instances/{id}/outbox/{msg}` | Cancel a queued message (409 once it is sending or sent) |
 | GET | `/v1/instances/{id}/limits` | Send limits and current usage |
 | PUT | `/v1/instances/{id}/limits` | Change send limits (omitted fields take the defaults) |
+| GET | `/v1/instances/{id}/groups` | Groups the account belongs to, with participants |
+| GET | `/v1/instances/{id}/groups/{group}` | One group (`…@g.us` or the bare id) |
 | PUT | `/v1/instances/{id}/webhook` | Set `{url, events?}` (keeps the secret; returns it) |
 | DELETE | `/v1/instances/{id}/webhook` | Remove the webhook |
 
@@ -113,7 +115,7 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `instance.connected` | Logged in and ready |
 | `instance.disconnected` | Connection lost (it reconnects with backoff) |
 | `instance.logged_out` | The device was unlinked; the session is deleted |
-| `message.received` | A message in a 1:1 chat, including ones we sent from the phone (`fromMe`) |
+| `message.received` | A message in a 1:1 chat or a group (`chat` is the group, `sender` the member), including ones we sent from the phone (`fromMe`) |
 | `message.sent` | A queued message reached the server (`id`, `chat`) |
 | `message.failed` | A queued message gave up (`id`, `chat`, `error`, `detail`) |
 | `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |
