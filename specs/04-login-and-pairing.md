@@ -59,7 +59,7 @@ Status: **draft**, partly verified against the live server on 2026-12-21 (client
 - Refs rotate on a timer *(confirm the interval)*.
 - The probe shows each ref for 20 s, in order.
 
-## Pair success (implemented; live check pending a phone scan)
+## Pair success (verified with an Android phone on 2026-12-21)
 The server sends `<iq type="set" xmlns="md" id=…>` with a `<pair-success>` child. Its children:
 - `jurisdiction` with attributes `iso` and `cc`;
 - `device-identity`, whose bytes are an `ADVSignedDeviceIdentityHMAC`;
@@ -86,7 +86,16 @@ The prefixes are `[6,0]` account, `[6,1]` device, `[6,5]` and `[6,6]` hosted, an
   - optionally `push_name`.
 - It carries no `device_pairing_data`.
 - The reference client can also log in by LID, setting `product = WHATSAPP_LID` and putting the LID user in `username`, and it falls back to the phone number when that is rejected.
-- After pairing, the server is expected to close with `stream:error code=515`, and the client reconnects with the login payload *(confirm)*.
+- After pairing, the server sends `<stream:error code="515"/>`. The client reconnects with the login payload. **Verified.**
+- A successful login answers `<success t=… lid=… creation=… companion_enc_static=… abprops=… location=…/>`. **Verified.**
+- Then come:
+  - `ib` stanzas: `edge_routing`, `dirty`, `offline count`;
+  - a `notification type="encrypt"` with the pre-key count;
+  - `account_sync` with the device list;
+  - `server_sync` app-state collections;
+  - `pkmsg` messages from the primary phone (history sync and app-state keys), which need Signal sessions.
+- Observed: `pair-success` also carried `encryption-metadata` and `client-props`, and `key-index` was 1.
+- A QR without the fifth field scanned fine.
 
 ## XEdDSA
 - XEdDSA is implemented from the Signal XEdDSA specification. Verification also accepts signatures that carry the Edwards sign bit in the top bit of byte 63.

@@ -103,6 +103,22 @@ fn show_qr(keys: &DeviceKeys, reference: &str) -> Result<()> {
         code.render::<unicode::Dense1x2>().quiet_zone(true).build()
     );
     println!("   scan with WhatsApp > Linked devices > Link a device");
+    // Optionally also write the QR as an auto-refreshing page.
+    if let Some(dir) = std::env::var_os("PROBE_QR_DIR").map(PathBuf::from) {
+        std::fs::create_dir_all(&dir)?;
+        let svg = code
+            .render::<qrcode::render::svg::Color>()
+            .min_dimensions(360, 360)
+            .build();
+        std::fs::write(dir.join("qr.svg"), svg)?;
+        std::fs::write(
+            dir.join("index.html"),
+            "<!doctype html><meta http-equiv=refresh content=3><title>wasape QR</title>\
+             <body style='display:grid;place-items:center;height:100vh;margin:0;font-family:sans-serif'>\
+             <div style='text-align:center'><img src='qr.svg' width=360 height=360>\
+             <p>WhatsApp &gt; Dispositivos vinculados &gt; Vincular un dispositivo</p></div>",
+        )?;
+    }
     Ok(())
 }
 
