@@ -1,0 +1,9 @@
+target
+.wasape
+.git
+site
+captures
+*.db
+*.db-*
+.env
+.env.*

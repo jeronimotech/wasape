@@ -26,6 +26,8 @@ pub enum MediaType {
     Sticker,
     /// A history sync chunk from our own phone.
     History,
+    /// An app state snapshot or mutations blob.
+    AppState,
 }
 
 impl MediaType {
@@ -37,6 +39,7 @@ impl MediaType {
             Self::Audio | Self::Ptt => b"WhatsApp Audio Keys",
             Self::Document => b"WhatsApp Document Keys",
             Self::History => b"WhatsApp History Keys",
+            Self::AppState => b"WhatsApp App State Keys",
         }
     }
 
@@ -50,6 +53,7 @@ impl MediaType {
             Self::Document => "/mms/document",
             Self::Sticker => "/mms/sticker",
             Self::History => "/mms/md-msg-hist",
+            Self::AppState => "/mms/md-app-state",
         }
     }
 
@@ -63,6 +67,7 @@ impl MediaType {
             "document" => Self::Document,
             "sticker" => Self::Sticker,
             "md-msg-hist" => Self::History,
+            "md-app-state" => Self::AppState,
             _ => return None,
         })
     }
@@ -76,6 +81,7 @@ impl MediaType {
             Self::Document => "document",
             Self::Sticker => "sticker",
             Self::History => "md-msg-hist",
+            Self::AppState => "md-app-state",
         }
     }
 }

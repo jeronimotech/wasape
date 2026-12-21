@@ -7,6 +7,7 @@
 pub mod binary;
 pub mod cert;
 pub mod consts;
+pub mod appstate;
 pub mod devices;
 pub mod frame;
 pub mod groups;
@@ -65,6 +66,8 @@ pub enum Error {
     InvalidStanza,
     #[error("invalid media: {0}")]
     InvalidMedia(&'static str),
+    #[error("invalid app state: {0}")]
+    InvalidAppState(&'static str),
     #[error("malformed pairing request")]
     InvalidPairing,
     #[error("pairing HMAC does not match the QR secret")]

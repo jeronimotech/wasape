@@ -266,7 +266,7 @@ async fn content(
             })),
             ..Default::default()
         },
-        MediaType::History => anyhow::bail!("history chunks are not sent"),
+        MediaType::History | MediaType::AppState => anyhow::bail!("not a message attachment"),
         MediaType::Document | MediaType::Sticker => Message {
             document_message: Some(Box::new(DocumentMessage {
                 jpeg_thumbnail: thumb,
