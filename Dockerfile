@@ -14,6 +14,5 @@ COPY --from=build /src/target/release/wasape-server /usr/local/bin/wasape-server
 ENV WASAPE_ADDR=0.0.0.0:8080 \
     WASAPE_DATABASE_URL=sqlite:///data/wasape.db \
     RUST_LOG=info
-VOLUME /data
 EXPOSE 8080
 CMD ["wasape-server"]
