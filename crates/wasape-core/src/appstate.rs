@@ -11,7 +11,13 @@ use crate::binary::Node;
 use crate::signal::kdf;
 use crate::Error;
 
-pub const COLLECTIONS: [&str; 5] = ["critical_block", "critical_unblock_low", "regular_high", "regular", "regular_low"];
+pub const COLLECTIONS: [&str; 5] = [
+    "critical_block",
+    "critical_unblock_low",
+    "regular_high",
+    "regular",
+    "regular_low",
+];
 const MUTATION_KEYS_INFO: &[u8] = b"WhatsApp Mutation Keys";
 const LT_HASH_INFO: &[u8] = b"WhatsApp Patch Integrity";
 pub const LT_HASH_LEN: usize = 128;
@@ -137,11 +143,25 @@ fn u64be(v: u64) -> [u8; 8] {
     b
 }
 
-pub fn snapshot_mac(keys: &MutationKeys, lt_hash: &LtHash, version: u64, collection: &str) -> [u8; 32] {
-    kdf::hmac(&keys.snapshot_mac, &[&lt_hash.0, &u64be(version), collection.as_bytes()])
+pub fn snapshot_mac(
+    keys: &MutationKeys,
+    lt_hash: &LtHash,
+    version: u64,
+    collection: &str,
+) -> [u8; 32] {
+    kdf::hmac(
+        &keys.snapshot_mac,
+        &[&lt_hash.0, &u64be(version), collection.as_bytes()],
+    )
 }
 
-pub fn patch_mac(keys: &MutationKeys, snapshot_mac: &[u8], value_macs: &[[u8; 32]], version: u64, collection: &str) -> [u8; 32] {
+pub fn patch_mac(
+    keys: &MutationKeys,
+    snapshot_mac: &[u8],
+    value_macs: &[[u8; 32]],
+    version: u64,
+    collection: &str,
+) -> [u8; 32] {
     let mut parts: Vec<&[u8]> = vec![snapshot_mac];
     parts.extend(value_macs.iter().map(|m| &m[..]));
     let v = u64be(version);
@@ -163,11 +183,27 @@ pub struct Mutation {
 }
 
 /// Checks and decrypts one record.
-pub fn decrypt_mutation(op: Op, record: &SyncdRecord, keys: &MutationKeys) -> Result<Mutation, Error> {
+pub fn decrypt_mutation(
+    op: Op,
+    record: &SyncdRecord,
+    keys: &MutationKeys,
+) -> Result<Mutation, Error> {
     let bad = Error::InvalidAppState;
-    let index_mac = record.index.as_ref().and_then(|i| i.blob.clone()).ok_or(bad("record without index"))?;
-    let blob = record.value.as_ref().and_then(|v| v.blob.as_deref()).ok_or(bad("record without value"))?;
-    let key_id = record.key_id.as_ref().and_then(|k| k.id.as_deref()).ok_or(bad("record without key id"))?;
+    let index_mac = record
+        .index
+        .as_ref()
+        .and_then(|i| i.blob.clone())
+        .ok_or(bad("record without index"))?;
+    let blob = record
+        .value
+        .as_ref()
+        .and_then(|v| v.blob.as_deref())
+        .ok_or(bad("record without value"))?;
+    let key_id = record
+        .key_id
+        .as_ref()
+        .and_then(|k| k.id.as_deref())
+        .ok_or(bad("record without key id"))?;
     if blob.len() < IV_LEN + MAC_LEN + 16 {
         return Err(bad("value too short"));
     }
@@ -178,13 +214,16 @@ pub fn decrypt_mutation(op: Op, record: &SyncdRecord, keys: &MutationKeys) -> Re
     }
     let (iv, ct) = iv_ct.split_at(IV_LEN);
     let iv: [u8; 16] = iv.try_into().map_err(|_| bad("iv"))?;
-    let plain = kdf::cbc_decrypt(&keys.value_encryption, &iv, ct).map_err(|_| bad("value decryption failed"))?;
-    let data = SyncActionData::decode(plain.as_slice()).map_err(|_| bad("value is not SyncActionData"))?;
+    let plain = kdf::cbc_decrypt(&keys.value_encryption, &iv, ct)
+        .map_err(|_| bad("value decryption failed"))?;
+    let data =
+        SyncActionData::decode(plain.as_slice()).map_err(|_| bad("value is not SyncActionData"))?;
     let index_bytes = data.index.clone().unwrap_or_default();
     if !kdf::ct_eq(&index_mac, &kdf::hmac(&keys.index, &[&index_bytes])) {
         return Err(bad("index MAC mismatch"));
     }
-    let index: Vec<String> = serde_json_lite(&index_bytes).ok_or(bad("index is not a JSON array of strings"))?;
+    let index: Vec<String> =
+        serde_json_lite(&index_bytes).ok_or(bad("index is not a JSON array of strings"))?;
     Ok(Mutation {
         op,
         index,
@@ -243,7 +282,11 @@ pub fn encrypt_mutation(
     use wasape_proto::pb::server_sync::{KeyId, SyncdIndex, SyncdValue};
     let index_json = format!(
         "[{}]",
-        index.iter().map(|s| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))).collect::<Vec<_>>().join(",")
+        index
+            .iter()
+            .map(|s| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")))
+            .collect::<Vec<_>>()
+            .join(",")
     );
     let data = SyncActionData {
         index: Some(index_json.as_bytes().to_vec()),
@@ -252,7 +295,11 @@ pub fn encrypt_mutation(
         version: Some(2),
     };
     let mut iv_ct = iv.to_vec();
-    iv_ct.extend(kdf::cbc_encrypt(&keys.value_encryption, &iv, &data.encode_to_vec()));
+    iv_ct.extend(kdf::cbc_encrypt(
+        &keys.value_encryption,
+        &iv,
+        &data.encode_to_vec(),
+    ));
     let mac = value_mac(op, key_id, &iv_ct, &keys.value_mac);
     iv_ct.extend_from_slice(&mac);
     SyncdRecord {
@@ -260,7 +307,9 @@ pub fn encrypt_mutation(
             blob: Some(kdf::hmac(&keys.index, &[index_json.as_bytes()]).to_vec()),
         }),
         value: Some(SyncdValue { blob: Some(iv_ct) }),
-        key_id: Some(KeyId { id: Some(key_id.to_vec()) }),
+        key_id: Some(KeyId {
+            id: Some(key_id.to_vec()),
+        }),
     }
 }
 
@@ -278,7 +327,10 @@ pub fn sync_request(collections: &[(&str, u64)]) -> Node {
                     Node::new("collection")
                         .attr("name", *name)
                         .attr("version", version.to_string())
-                        .attr("return_snapshot", if *version == 0 { "true" } else { "false" })
+                        .attr(
+                            "return_snapshot",
+                            if *version == 0 { "true" } else { "false" },
+                        )
                 })
                 .collect(),
         )])
@@ -297,7 +349,9 @@ pub struct CollectionReply {
 }
 
 pub fn parse_sync(iq: &Node) -> Result<Vec<CollectionReply>, Error> {
-    let sync = iq.child("sync").ok_or(Error::InvalidAppState("reply without sync"))?;
+    let sync = iq
+        .child("sync")
+        .ok_or(Error::InvalidAppState("reply without sync"))?;
     let mut out = Vec::new();
     for c in sync.child_nodes().iter().filter(|c| c.tag == "collection") {
         let mut r = CollectionReply {
@@ -307,16 +361,26 @@ pub fn parse_sync(iq: &Node) -> Result<Vec<CollectionReply>, Error> {
             ..Default::default()
         };
         if c.get_attr("type") == Some("error") {
-            r.error = Some(c.child("error").and_then(|e| e.get_attr("code")).unwrap_or("?").to_owned());
+            r.error = Some(
+                c.child("error")
+                    .and_then(|e| e.get_attr("code"))
+                    .unwrap_or("?")
+                    .to_owned(),
+            );
         }
         if let Some(p) = c.child("patches") {
             for patch in p.child_nodes().iter().filter(|n| n.tag == "patch") {
                 let bytes = patch.content_bytes().unwrap_or_default();
-                r.patches.push(SyncdPatch::decode(bytes).map_err(|_| Error::InvalidAppState("bad patch"))?);
+                r.patches.push(
+                    SyncdPatch::decode(bytes).map_err(|_| Error::InvalidAppState("bad patch"))?,
+                );
             }
         }
         if let Some(s) = c.child("snapshot").and_then(|s| s.content_bytes()) {
-            r.snapshot = Some(ExternalBlobReference::decode(s).map_err(|_| Error::InvalidAppState("bad snapshot reference"))?);
+            r.snapshot = Some(
+                ExternalBlobReference::decode(s)
+                    .map_err(|_| Error::InvalidAppState("bad snapshot reference"))?,
+            );
         }
         out.push(r);
     }
@@ -335,13 +399,26 @@ mod tests {
         let key_id = [0, 1, 0, 0, 0, 7];
         let value = SyncActionValue {
             timestamp: Some(1),
-            archive_chat_action: Some(ArchiveChatAction { archived: Some(true), ..Default::default() }),
+            archive_chat_action: Some(ArchiveChatAction {
+                archived: Some(true),
+                ..Default::default()
+            }),
             ..Default::default()
         };
-        let rec = encrypt_mutation(Op::Set, &["archive", "1@lid"], value, &key_id, &keys, [9; 16]);
+        let rec = encrypt_mutation(
+            Op::Set,
+            &["archive", "1@lid"],
+            value,
+            &key_id,
+            &keys,
+            [9; 16],
+        );
         let m = decrypt_mutation(Op::Set, &rec, &keys).unwrap();
         assert_eq!(m.index, vec!["archive", "1@lid"]);
-        assert_eq!(m.value.unwrap().archive_chat_action.unwrap().archived, Some(true));
+        assert_eq!(
+            m.value.unwrap().archive_chat_action.unwrap().archived,
+            Some(true)
+        );
         // The operation is authenticated.
         assert!(decrypt_mutation(Op::Remove, &rec, &keys).is_err());
         // So is every byte of the value.
@@ -369,8 +446,14 @@ mod tests {
 
     #[test]
     fn json_index() {
-        assert_eq!(serde_json_lite(br#"["contact","1@s.whatsapp.net"]"#).unwrap(), vec!["contact", "1@s.whatsapp.net"]);
-        assert_eq!(serde_json_lite(br#"["a\"b","\u00e9"]"#).unwrap(), vec!["a\"b", "é"]);
+        assert_eq!(
+            serde_json_lite(br#"["contact","1@s.whatsapp.net"]"#).unwrap(),
+            vec!["contact", "1@s.whatsapp.net"]
+        );
+        assert_eq!(
+            serde_json_lite(br#"["a\"b","\u00e9"]"#).unwrap(),
+            vec!["a\"b", "é"]
+        );
         assert!(serde_json_lite(b"{}").is_none());
     }
 

@@ -4,10 +4,10 @@
 //! This crate never touches the network or the disk, and must never panic on
 //! hostile input.
 
+pub mod appstate;
 pub mod binary;
 pub mod cert;
 pub mod consts;
-pub mod appstate;
 pub mod devices;
 pub mod frame;
 pub mod groups;

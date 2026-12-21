@@ -90,6 +90,53 @@ pub enum Event {
     /// A chunk of chat history from our own phone, to download and apply.
     /// Once applied, send [`HistoryNotice::receipt`] with [`Client::send_node`].
     HistorySync(Box<HistoryNotice>),
+    /// App state sync keys shared by our own phone.
+    AppStateKeys {
+        keys: Vec<AppStateKey>,
+    },
+    /// The server says these app state collections changed.
+    AppStateChanged {
+        collections: Vec<String>,
+    },
+}
+
+/// An app state sync key. The key itself never reaches serialized events.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStateKey {
+    /// Hex of the key id.
+    pub id: String,
+    #[serde(skip)]
+    pub data: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<i64>,
+}
+
+fn app_state_keys(session: &Session, sender: &str, m: &Message) -> Option<Vec<AppStateKey>> {
+    let share = m
+        .protocol_message
+        .as_ref()?
+        .app_state_sync_key_share
+        .as_ref()?;
+    let sender_user = sender.parse::<Jid>().ok()?.user;
+    if !own_users(session).contains(&sender_user) {
+        tracing::warn!(%sender, "app state keys from another account: ignored");
+        return None;
+    }
+    let keys: Vec<AppStateKey> = share
+        .keys
+        .iter()
+        .filter_map(|k| {
+            let id = k.key_id.as_ref()?.key_id.as_ref()?;
+            let data = k.key_data.as_ref()?;
+            Some(AppStateKey {
+                id: id.iter().map(|b| format!("{b:02x}")).collect(),
+                data: data.key_data.clone()?,
+                timestamp: data.timestamp,
+            })
+        })
+        .collect();
+    (!keys.is_empty()).then_some(keys)
 }
 
 /// A history sync notification. Only accepted from our own devices.
@@ -305,6 +352,10 @@ enum Command {
         node: Node,
         reply: oneshot::Sender<Result<()>>,
     },
+    Peer {
+        content: Box<Message>,
+        reply: oneshot::Sender<Result<String>>,
+    },
     Stop,
 }
 
@@ -411,6 +462,43 @@ impl Client {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Command::Node { node, reply })
+            .await
+            .map_err(|_| anyhow!("client stopped"))?;
+        rx.await.map_err(|_| anyhow!("client stopped"))?
+    }
+
+    /// Asks our own phone for app state sync keys (hex ids) we lack.
+    pub async fn request_app_state_keys(&self, ids: &[String]) -> Result<String> {
+        use wasape_proto::pb::e2e::message::{
+            protocol_message::Type, AppStateSyncKeyId, AppStateSyncKeyRequest, ProtocolMessage,
+        };
+        let key_ids = ids
+            .iter()
+            .map(|h| {
+                let bytes = (0..h.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(h.get(i..i + 2).unwrap_or("zz"), 16))
+                    .collect::<std::result::Result<Vec<u8>, _>>()
+                    .map_err(|_| anyhow!("bad key id {h}"))?;
+                Ok(AppStateSyncKeyId {
+                    key_id: Some(bytes),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let content = Message {
+            protocol_message: Some(Box::new(ProtocolMessage {
+                r#type: Some(Type::AppStateSyncKeyRequest as i32),
+                app_state_sync_key_request: Some(AppStateSyncKeyRequest { key_ids }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Peer {
+                content: Box::new(content),
+                reply,
+            })
             .await
             .map_err(|_| anyhow!("client stopped"))?;
         rx.await.map_err(|_| anyhow!("client stopped"))?
@@ -550,6 +638,9 @@ impl<S: Store> Runner<S> {
                 Some(Command::Node { reply, .. }) => {
                     let _ = reply.send(Err(anyhow!("not connected")));
                 }
+                Some(Command::Peer { reply, .. }) => {
+                    let _ = reply.send(Err(anyhow!("not connected")));
+                }
             }
         }
     }
@@ -621,6 +712,15 @@ impl<S: Store> Runner<S> {
                         Some(Command::Node { node, reply }) => {
                             let r = if connected {
                                 conn.send(&node).await
+                            } else {
+                                Err(anyhow!("not connected"))
+                            };
+                            let _ = reply.send(r);
+                        }
+                        Some(Command::Peer { content, reply }) => {
+                            let r = if connected {
+                                let r = send::send_peer(conn, session, &content).await;
+                                self.save(session).await.and(r)
                             } else {
                                 Err(anyhow!("not connected"))
                             };
@@ -709,6 +809,17 @@ impl<S: Store> Runner<S> {
                         .child("count")
                         .and_then(|c| c.get_attr("value"))
                         .and_then(|v| v.parse::<u32>().ok());
+                    if ty == Some("server_sync") {
+                        let collections: Vec<String> = node
+                            .child_nodes()
+                            .iter()
+                            .filter(|c| c.tag == "collection")
+                            .filter_map(|c| c.get_attr("name").map(str::to_owned))
+                            .collect();
+                        if !collections.is_empty() {
+                            self.emit(Event::AppStateChanged { collections });
+                        }
+                    }
                     if let (Some("encrypt"), Some(count)) = (ty, count) {
                         if count < MIN_PRE_KEYS {
                             self.upload_pre_keys(conn, session).await?;
@@ -770,6 +881,9 @@ impl<S: Store> Runner<S> {
                 Ok(m) => {
                     if let Some(msg) = incoming(session, node, &d.sender, m) {
                         self.emit(Event::Message(Box::new(msg)));
+                    } else if let Some(keys) = app_state_keys(session, &d.sender, m) {
+                        tracing::info!(count = keys.len(), "app state keys received");
+                        self.emit(Event::AppStateKeys { keys });
                     } else if let Some(h) = history_notice(session, node, &d.sender, m) {
                         tracing::info!(sync_type = %h.sync_type, chunk = ?h.chunk_order, progress = ?h.progress, "history sync notice");
                         self.emit(Event::HistorySync(Box::new(h)));

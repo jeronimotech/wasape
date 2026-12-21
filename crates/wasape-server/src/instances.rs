@@ -38,6 +38,8 @@ pub fn event_type(e: &Event) -> &'static str {
         Event::Receipt(r) if r.from_own_account => "message.self_receipt",
         Event::Receipt(_) => "message.receipt",
         Event::HistorySync(_) => "history.notice",
+        Event::AppStateKeys { .. } => "app_state.keys",
+        Event::AppStateChanged { .. } => "app_state.changed",
     }
 }
 
@@ -121,13 +123,74 @@ impl Manager {
                 }
             });
         }
+        // App state syncs run one at a time, triggered by connecting, by new
+        // keys and by the server's change notices.
+        let (sync_tx, mut sync_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
+        {
+            let (pool, instance, weak) = (pool.clone(), instance.clone(), weak.clone());
+            tokio::spawn(async move {
+                let Ok(http) = crate::media::http() else {
+                    return;
+                };
+                let mut asked: std::collections::BTreeSet<String> = Default::default();
+                let mut asked_at = std::time::Instant::now();
+                while let Some(mut only) = sync_rx.recv().await {
+                    // Coalesce triggers that queued up meanwhile.
+                    while let Ok(more) = sync_rx.try_recv() {
+                        if more.is_empty() || only.is_empty() {
+                            only.clear();
+                        } else {
+                            only.extend(more);
+                        }
+                    }
+                    let Some(client) = weak.upgrade() else { break };
+                    match crate::appstate::sync(&pool, &http, &client, &instance, &only).await {
+                        Ok(missing) if !missing.is_empty() => {
+                            let new: Vec<String> = missing.difference(&asked).cloned().collect();
+                            if !new.is_empty()
+                                || asked_at.elapsed() > std::time::Duration::from_secs(600)
+                            {
+                                let ids: Vec<String> = missing.iter().cloned().collect();
+                                tracing::info!(%instance, keys = ids.len(), "asking the phone for app state keys");
+                                if let Err(e) = client.request_app_state_keys(&ids).await {
+                                    tracing::warn!(%instance, "app state key request: {e:#}");
+                                }
+                                asked.extend(missing);
+                                asked_at = std::time::Instant::now();
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!(%instance, "app state sync: {e:#}"),
+                    }
+                }
+            });
+        }
         let forwarder = tokio::spawn(async move {
             loop {
                 match events.recv().await {
                     Ok(e) => {
-                        if let Event::HistorySync(n) = &e {
-                            let _ = hist_tx.send(n.clone());
-                            continue;
+                        match &e {
+                            Event::HistorySync(n) => {
+                                let _ = hist_tx.send(n.clone());
+                                continue;
+                            }
+                            Event::AppStateKeys { keys } => {
+                                if let Err(err) =
+                                    crate::appstate::store_keys(&pool, &instance, keys).await
+                                {
+                                    tracing::error!(%instance, "storing app state keys: {err:#}");
+                                }
+                                let _ = sync_tx.send(Vec::new());
+                                continue;
+                            }
+                            Event::AppStateChanged { collections } => {
+                                let _ = sync_tx.send(collections.clone());
+                                continue;
+                            }
+                            Event::Connected { .. } => {
+                                let _ = sync_tx.send(Vec::new());
+                            }
+                            _ => {}
                         }
                         let data = match &e {
                             Event::Message(m) => {

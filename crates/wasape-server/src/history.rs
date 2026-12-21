@@ -266,7 +266,7 @@ pub async fn list_chats(
     limit: i64,
 ) -> Result<Vec<serde_json::Value>> {
     let rows: Vec<ChatRow> = sqlx::query_as(
-        "SELECT c.id, c.name, c.unread_count, c.last_message_at, c.archived, c.pinned, k.push_name
+        "SELECT c.id, COALESCE(k.full_name, c.name), c.unread_count, c.last_message_at, c.archived, c.pinned, k.push_name
          FROM chats c LEFT JOIN contacts k ON k.instance_id = c.instance_id AND k.jid = c.id
          WHERE c.instance_id = ? ORDER BY c.pinned DESC, c.last_message_at DESC LIMIT ?",
     )
@@ -326,15 +326,15 @@ pub async fn chat_messages(
 
 /// Contact names (push names) learned from history and messages.
 pub async fn list_contacts(pool: &SqlitePool, instance_id: &str) -> Result<Vec<serde_json::Value>> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT jid, push_name FROM contacts WHERE instance_id = ? ORDER BY push_name",
+    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT jid, push_name, full_name FROM contacts WHERE instance_id = ? ORDER BY COALESCE(full_name, push_name)",
     )
     .bind(instance_id)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(jid, name)| json!({ "jid": jid, "pushName": name }))
+        .map(|(jid, push, full)| json!({ "jid": jid, "name": full, "pushName": push }))
         .collect())
 }
 

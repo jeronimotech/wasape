@@ -16,6 +16,68 @@ use crate::e2e;
 use crate::session::Session;
 
 /// A message we sent, kept to answer retry receipts.
+/// The `type` attribute of a message stanza: `media` for attachments,
+/// `reaction`, `poll`, else `text` (as WhatsApp Web's
+/// `typeAttributeFromProtobuf`).
+pub fn stanza_type(m: &Message) -> &'static str {
+    if m.image_message.is_some()
+        || m.video_message.is_some()
+        || m.audio_message.is_some()
+        || m.document_message.is_some()
+        || m.sticker_message.is_some()
+        || m.document_with_caption_message.is_some()
+    {
+        "media"
+    } else if m.reaction_message.is_some() {
+        "reaction"
+    } else if m.poll_creation_message.is_some() || m.poll_update_message.is_some() {
+        "poll"
+    } else {
+        "text"
+    }
+}
+
+/// Sends a protocol message to our own primary phone (device 0), such as
+/// a request for app state keys. Returns the message id.
+pub async fn send_peer(
+    conn: &mut Conn,
+    session: &mut Session,
+    content: &Message,
+) -> Result<String> {
+    let own = session.account.as_ref().context("not paired")?.lid.clone();
+    let primary = own.to_non_device();
+    let key = primary.to_string();
+    if !session.signal.sessions.contains_key(&key) {
+        start_sessions(conn, session, std::slice::from_ref(&primary)).await?;
+    }
+    let (ty, ct) = e2e::encrypt_for(session, &key, content)?;
+    let identity = e2e::device_identity(session).context("no signed device identity")?;
+    let id = wasape_core::stanza::message_id(now_secs(), &own.user, &rand::random());
+    let node = stanza::device_message(
+        &id,
+        &primary,
+        None,
+        "text",
+        stanza::Enc {
+            enc_type: ty.as_str(),
+            ciphertext: ct,
+            device_identity: (ty == MessageType::PreKey).then_some(identity.as_slice()),
+            retry_count: 0,
+        },
+    )
+    .attr("category", "peer")
+    .attr("push_priority", "high_force");
+    conn.send(&node).await?;
+    Ok(id)
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Clone)]
 pub struct Outgoing {
     pub id: String,
@@ -195,7 +257,7 @@ pub async fn send(
     let node = stanza::fanout_message(
         &id,
         &to,
-        "text",
+        stanza_type(&msg),
         copies,
         any_pkmsg.then_some(identity.as_slice()),
     );
@@ -225,7 +287,7 @@ pub async fn resend(
         &out.id,
         device,
         mine.then_some(&out.to),
-        "text",
+        stanza_type(&out.msg),
         stanza::Enc {
             enc_type: ty.as_str(),
             ciphertext: ct,
@@ -363,7 +425,7 @@ pub async fn send_group(
     let node = stanza::group_message(
         &id,
         &group,
-        "text",
+        stanza_type(&msg),
         info.addressing_mode.as_deref(),
         copies,
         skmsg,
