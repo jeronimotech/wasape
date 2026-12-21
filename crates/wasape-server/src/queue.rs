@@ -193,6 +193,19 @@ async fn content(
         .bind(&m.id)
         .fetch_one(pool)
         .await?;
+    // A client-given thumbnail (base64 JPEG), else one made from an image.
+    let given_thumb = s("thumbnail").and_then(|t| {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.decode(t).ok()
+    });
+    let preview = matches!(ty, MediaType::Image)
+        .then(|| crate::media::preview(&data))
+        .flatten();
+    let thumb = given_thumb.or_else(|| preview.as_ref().map(|p| p.jpeg.clone()));
+    let (width, height) = (
+        preview.as_ref().map(|p| p.width),
+        preview.as_ref().map(|p| p.height),
+    );
     let up = crate::media::upload(client, http, &data, ty).await?;
     let mimetype = s("mimetype");
     let (url, path) = (Some(up.url), Some(up.direct_path));
@@ -206,6 +219,9 @@ async fn content(
     Ok(match ty {
         MediaType::Image => Message {
             image_message: Some(Box::new(ImageMessage {
+                jpeg_thumbnail: thumb,
+                width,
+                height,
                 url,
                 mimetype,
                 caption: s("caption"),
@@ -221,6 +237,7 @@ async fn content(
         },
         MediaType::Video => Message {
             video_message: Some(Box::new(VideoMessage {
+                jpeg_thumbnail: thumb,
                 url,
                 mimetype,
                 caption: s("caption"),
@@ -251,6 +268,7 @@ async fn content(
         },
         MediaType::Document | MediaType::Sticker => Message {
             document_message: Some(Box::new(DocumentMessage {
+                jpeg_thumbnail: thumb,
                 url,
                 mimetype,
                 title: s("fileName"),

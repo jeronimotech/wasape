@@ -36,3 +36,9 @@ Facts from the WhatsApp Web bundle (data only) and verified live on 2026-12-21:
 - `GET https://mmg.whatsapp.net{directPath}` with `Origin: https://web.whatsapp.com`.
   - The `directPath` must stay on the host. WhatsApp Web refuses paths that resolve elsewhere, and so do we.
 - Check `fileEncSha256` and the MAC before decrypting, then check `fileSha256` on the result.
+
+## Thumbnails
+- `jpegThumbnail` is an inline preview, shown before the file is downloaded.
+  - WhatsApp Web's `WAWebInlineThumbnailValidation` only accepts a JPEG (`FF D8 FF` followed by a marker byte from `C0` to `FE`) or a PNG of at most 512 KB.
+  - We send a JPEG whose longest side is 100 px, at quality 60, together with the image's `width` and `height`.
+- Videos and documents get no automatic preview: it would need a decoder. The API accepts one from the client.

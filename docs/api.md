@@ -81,7 +81,8 @@ Send images, video, audio and documents with the same endpoint:
 
 `media` takes exactly one of `data` (base64) or `url` (fetched by the server when the
 message is queued). Files up to 16 MB. `mimetype` is optional (sniffed from the file);
-`fileName` names documents. The file is kept with the queued message and uploaded,
+`fileName` names documents. Images get a preview (`jpegThumbnail`) made automatically;
+for videos and documents pass `thumbnail` (base64 JPEG, at most 512 KB). The file is kept with the queued message and uploaded,
 encrypted, when it is sent. A voice note must be Ogg/Opus to play as one.
 
 Received media arrive in `message.received` with `kind` (`image`, `video`, `audio`, `ptt`,

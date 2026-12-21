@@ -413,6 +413,8 @@ struct MediaInput {
     mimetype: Option<String>,
     /// Audio only: send as a voice note.
     ptt: Option<bool>,
+    /// Base64 JPEG preview, for videos and documents (images get one made).
+    thumbnail: Option<String>,
     idempotency_key: Option<String>,
 }
 
@@ -555,7 +557,20 @@ async fn enqueue_media(
         .file_name
         .clone()
         .or_else(|| (kind == "document").then(|| "file".to_owned()));
-    let body = json!({ "caption": m.caption, "fileName": file_name, "mimetype": mimetype });
+    if let Some(t) = &m.thumbnail {
+        use base64::Engine as _;
+        let ok = base64::engine::general_purpose::STANDARD
+            .decode(t)
+            .is_ok_and(|b| {
+                b.starts_with(&[0xFF, 0xD8, 0xFF]) && b.len() <= crate::media::MAX_THUMB_BYTES
+            });
+        if !ok {
+            return Err(Problem::bad_request(
+                "thumbnail must be a base64 JPEG of at most 512 KB",
+            ));
+        }
+    }
+    let body = json!({ "caption": m.caption, "fileName": file_name, "mimetype": mimetype, "thumbnail": m.thumbnail });
     Ok(queue::enqueue(
         &state.pool,
         id,

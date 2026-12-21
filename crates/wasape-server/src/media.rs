@@ -194,6 +194,34 @@ pub async fn upload(
     Err(last)
 }
 
+/// Longest side of the thumbnail embedded in a message (our choice; the
+/// only limits WhatsApp Web checks are JPEG/PNG and 512 KB).
+pub const THUMB_SIDE: u32 = 100;
+pub const MAX_THUMB_BYTES: usize = 512 * 1024;
+
+/// An image's size and a small JPEG preview of it, for `jpegThumbnail`.
+pub struct Preview {
+    pub width: u32,
+    pub height: u32,
+    pub jpeg: Vec<u8>,
+}
+
+/// Decodes an image (JPEG, PNG, GIF, WebP) and makes its preview.
+pub fn preview(data: &[u8]) -> Option<Preview> {
+    let img = image::load_from_memory(data).ok()?;
+    let (width, height) = (img.width(), img.height());
+    let thumb = img.thumbnail(THUMB_SIDE, THUMB_SIDE).to_rgb8();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 60)
+        .encode_image(&thumb)
+        .ok()?;
+    (jpeg.len() <= MAX_THUMB_BYTES).then_some(Preview {
+        width,
+        height,
+        jpeg,
+    })
+}
+
 /// A best guess at a file's MIME type from its first bytes or its name.
 pub fn sniff_mimetype(data: &[u8], file_name: Option<&str>) -> &'static str {
     let starts = |p: &[u8]| data.starts_with(p);
@@ -239,6 +267,21 @@ pub fn sniff_mimetype(data: &[u8], file_name: Option<&str>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_images() {
+        let img = image::RgbImage::from_pixel(640, 320, image::Rgb([10, 200, 90]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        let p = preview(&png).expect("preview");
+        assert_eq!((p.width, p.height), (640, 320));
+        assert!(p.jpeg.starts_with(&[0xFF, 0xD8, 0xFF]));
+        let t = image::load_from_memory(&p.jpeg).expect("jpeg");
+        assert_eq!((t.width(), t.height()), (100, 50));
+        assert!(preview(b"not an image").is_none());
+    }
 
     #[test]
     fn sniffs() {
