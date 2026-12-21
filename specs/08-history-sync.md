@@ -1,7 +1,8 @@
 # 08 — History sync
 
-Facts from the WhatsApp Web bundle (data only). Not yet verified live: the phone sends the
-bulk of the history only right after pairing.
+Facts from the WhatsApp Web bundle (data only), verified live on 2026-12-21 after a fresh pairing.
+- Within 5 s of `pair-success`, the phone sent five notices: `NON_BLOCKING_DATA`, `INITIAL_BOOTSTRAP`, `PUSH_NAME`, `INITIAL_STATUS_V3` and then `RECENT` (progress 100).
+- All five were applied. Together they held 18 chats, 34 messages and a push name.
 
 ## The notice
 - The phone sends a `protocolMessage` with a `historySyncNotification`, as a peer message from one of our own devices.
@@ -12,9 +13,7 @@ bulk of the history only right after pairing.
 
 ## The chunk
 - The chunk is downloaded and decrypted like any media file (see 07). Its key-derivation info is `WhatsApp History Keys`, and its media type is `md-msg-hist`.
-- The decrypted bytes are compressed. WhatsApp Web decompresses them in a worker that we did not trace.
-  - We accept zlib or gzip, detected by their headers, or plain data.
-  - The format is to be confirmed with the first live chunk.
+- The decrypted bytes are **zlib** (header `78 01`), confirmed on every live chunk. We also accept gzip or plain data, detected by their headers.
 - The result is a `HistorySync` protobuf with these fields:
   - `conversations[]`: `id`, `name`, `unreadCount`, `lastMsgTimestamp`, `archived`, `pinned`, and `messages[]` of `WebMessageInfo` (key, message, timestamp, pushName).
   - `pushnames[]`: `id`, `pushname`.
