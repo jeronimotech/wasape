@@ -104,7 +104,18 @@ Let `F = 0xFF × 32`.
    for the recipient and for our own user. The result lists `<user jid><devices><device-list><device id [key-index]/>`.
 2. **Key bundles for devices without a session.** Send `<iq xmlns="encrypt" type="get"><key><user jid=<device>/>…</key></iq>`.
    - The result is a `<list>` of `<user jid>` entries. Each carries `registration`, `type`, `identity`, `skey{id,value,signature}`, an optional `key{id,value}` and a `device-identity`.
-3. **One stanza per device, all with the same message id:**
+3. **A normal send is ONE stanza to the chat** (verified live):
+   `<message id to=<chat user> type="text"><participants><to jid=<device>><enc v="2" type/></to>…</participants>[<device-identity>]</message>`.
+   - It carries one `<to>` per device, our own other devices included (they get the `DeviceSentMessage` copy).
+   - `<device-identity>` appears once, when any copy is a `pkmsg`.
+   - The server answers with a single ack from the chat, and our primary sends `<receipt type="sender">`.
+   - **Per-device stanzas are only for retries.** Sent as a normal send, the recipient's devices decrypted the message and showed it in the notification, but the iOS app kept it as "Waiting for this message" in the chat.
+   - Every message carries `messageContextInfo.deviceListMetadata` (version 2) and a 32-byte `messageSecret`:
+     - `keyHash`: SHA-256 of the account's device identity keys, sorted bytewise and concatenated, truncated to max(8, `md_icdc_hash_length`) bytes. Only when the account has companion devices.
+     - `keyIndexes`: listed only if some identities are missing.
+     - `timestamp`: the `key-index-list ts`, sent when the account has companions or the timestamp is younger than 720 h.
+   - Sender metadata uses our own account, with our identity key at our key index. Recipient metadata is left out when sending to our own account.
+   Per-device form, all copies sharing the message id:
    `<message id to=<device> type="text" [recipient=<chat user>]><enc v="2" type [count]>…</enc>[<device-identity>]</message>`.
    - Our own other devices get the message wrapped in `DeviceSentMessage{destination_jid}`, with `recipient` set to the chat.
    - Every `pkmsg` carries `<device-identity>`. It must be the **full** stored `ADVSignedDeviceIdentity`, including `account_signature_key`. Without that key, a companion device of the recipient answered with a retry receipt and could not show the message.

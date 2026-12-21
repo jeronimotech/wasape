@@ -376,6 +376,38 @@ pub fn parse_key_bundles(result: &Node) -> Result<Vec<(Jid, PreKeyBundle)>, Erro
     Ok(out)
 }
 
+/// One `<message>` to a chat carrying a copy per device in `<participants>`:
+/// `<message id to=<chat> type><participants><to jid><enc/></to>…</participants>[<device-identity>]</message>`.
+/// `device_identity` is required when any copy is a `pkmsg`.
+pub fn fanout_message(
+    id: &str,
+    chat: &Jid,
+    msg_type: &str,
+    copies: Vec<(Jid, &str, Vec<u8>)>,
+    device_identity: Option<&[u8]>,
+) -> Node {
+    let to = copies
+        .into_iter()
+        .map(|(dev, enc_type, ct)| {
+            Node::new("to")
+                .attr("jid", dev.to_string())
+                .children(vec![Node::new("enc")
+                    .attr("v", "2")
+                    .attr("type", enc_type)
+                    .bytes(ct)])
+        })
+        .collect();
+    let mut children = vec![Node::new("participants").children(to)];
+    if let Some(di) = device_identity {
+        children.push(Node::new("device-identity").bytes(di.to_vec()));
+    }
+    Node::new("message")
+        .attr("id", id)
+        .attr("to", chat.to_non_device().to_string())
+        .attr("type", msg_type)
+        .children(children)
+}
+
 /// The encrypted part of a per-device `<message>`.
 #[derive(Debug, Clone)]
 pub struct Enc<'a> {

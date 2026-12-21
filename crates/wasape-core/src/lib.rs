@@ -7,6 +7,7 @@
 pub mod binary;
 pub mod cert;
 pub mod consts;
+pub mod devices;
 pub mod frame;
 pub mod jid;
 pub mod login;

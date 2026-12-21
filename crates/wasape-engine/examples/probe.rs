@@ -457,8 +457,10 @@ async fn send_text(
             &users,
         ))
         .await?;
-    let devices: Vec<Jid> = stanza::parse_usync_devices(&reply)?
-        .into_iter()
+    let lists = wasape_core::devices::parse_usync(&reply)?;
+    let devices: Vec<Jid> = lists
+        .iter()
+        .flat_map(|l| l.jids())
         .filter(|d| !(d.user == own.user && d.device == own.device))
         .collect();
     println!(
@@ -473,11 +475,13 @@ async fn send_text(
     let missing: Vec<Jid> = devices
         .iter()
         .filter(|d| {
-            !session
-                .signal
-                .sessions
-                .get(&d.to_string())
-                .is_some_and(|r| r.has_session())
+            // NEW_SESSIONS=1 forces fresh sessions (pkmsg with our device identity).
+            std::env::var_os("NEW_SESSIONS").is_some()
+                || !session
+                    .signal
+                    .sessions
+                    .get(&d.to_string())
+                    .is_some_and(|r| r.has_session())
         })
         .cloned()
         .collect();
@@ -491,8 +495,41 @@ async fn send_text(
         }
     }
 
+    // Device-list metadata for both sides, as WhatsApp Web attaches it.
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let identity_of = |j: &Jid| session.signal.identities.get(&j.to_string()).copied();
+    let own_identity = *session.keys.identity.public();
+    let sender = lists
+        .iter()
+        .find(|l| l.user.user == own.user)
+        .map(|l| wasape_core::devices::meta(l, identity_of, Some((&own, own_identity)), now_secs))
+        .unwrap_or_default();
+    let recipient = lists
+        .iter()
+        .find(|l| l.user.user == to.user)
+        .map(|l| wasape_core::devices::meta(l, identity_of, None, now_secs))
+        .unwrap_or_default();
+    println!("   device-list metadata: sender {sender:?}, recipient {recipient:?}");
+    let context = |secret: Option<Vec<u8>>| wasape_proto::pb::e2e::MessageContextInfo {
+        device_list_metadata: Some(wasape_proto::pb::e2e::DeviceListMetadata {
+            sender_key_hash: sender.key_hash.clone(),
+            sender_timestamp: sender.timestamp,
+            sender_key_indexes: sender.key_indexes.clone(),
+            recipient_key_hash: recipient.key_hash.clone(),
+            recipient_timestamp: recipient.timestamp,
+            recipient_key_indexes: recipient.key_indexes.clone(),
+            ..Default::default()
+        }),
+        device_list_metadata_version: Some(2),
+        message_secret: secret,
+        ..Default::default()
+    };
+    let secret: [u8; 32] = rand::random();
     let msg = Message {
         conversation: Some(text.to_owned()),
+        message_context_info: Some(context(Some(secret.to_vec()))),
         ..Default::default()
     };
     let dsm = Message {
@@ -501,6 +538,7 @@ async fn send_text(
             message: Some(Box::new(msg.clone())),
             phash: None,
         })),
+        message_context_info: Some(context(None)),
         ..Default::default()
     };
     let now = std::time::SystemTime::now()
@@ -508,6 +546,11 @@ async fn send_text(
         .as_secs() as i64;
     let id = stanza::message_id(now, &own.to_non_device().to_string(), &rand::random());
     let identity = e2e::device_identity(session).context("no signed device identity")?;
+    // One stanza to the chat with a <participants> list, as clients expect;
+    // PER_DEVICE=1 sends the per-device form (used for retries) instead.
+    let fanout = std::env::var_os("PER_DEVICE").is_none();
+    let mut copies = Vec::new();
+    let mut any_pkmsg = false;
     for dev in &devices {
         let mine = dev.user == own.user;
         let (ty, ct) =
@@ -518,8 +561,23 @@ async fn send_text(
                     continue;
                 }
             };
+        if fanout {
+            any_pkmsg |= ty == wasape_core::signal::MessageType::PreKey;
+            copies.push((dev.clone(), ty.as_str(), ct));
+            continue;
+        }
         let pk = (ty == wasape_core::signal::MessageType::PreKey).then_some(identity.as_slice());
         let node = stanza::device_message(&id, dev, mine.then_some(to), "text", enc(ty, ct, pk, 0));
+        conn.send(&node).await?;
+    }
+    if fanout {
+        let node = stanza::fanout_message(
+            &id,
+            to,
+            "text",
+            copies,
+            any_pkmsg.then_some(identity.as_slice()),
+        );
         conn.send(&node).await?;
     }
     session.save(path)?;
