@@ -296,11 +296,18 @@ pub async fn send_group(
         .get(&group_key)
         .cloned()
         .unwrap_or_default();
-    let need_key: Vec<Jid> = targets
-        .iter()
-        .filter(|d| !shared.contains(&d.to_string()))
-        .cloned()
-        .collect();
+    let plan = sender_key_plan(&shared, &targets);
+    if plan.rotate {
+        // A device that had our key is gone: a new key, shared with the
+        // current members only, so it cannot read what follows.
+        tracing::info!(group = %group_key, "member devices left: rotating our sender key");
+        session
+            .signal
+            .sender_keys
+            .remove(&e2e::sender_key_name(&group_key, &own_device));
+        session.signal.sender_key_shared.remove(&group_key);
+    }
+    let need_key = plan.need_key;
     let missing: Vec<Jid> = need_key
         .iter()
         .filter(|d| {
@@ -375,4 +382,55 @@ pub async fn send_group(
         dsm: msg.clone(),
         msg,
     })
+}
+
+/// Who gets our sender key with the next group message.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SenderKeyPlan {
+    /// A device that has our current key is no longer in the group: the
+    /// key must be replaced and given to every current device.
+    pub rotate: bool,
+    pub need_key: Vec<Jid>,
+}
+
+pub fn sender_key_plan(
+    shared: &std::collections::BTreeSet<String>,
+    targets: &[Jid],
+) -> SenderKeyPlan {
+    let current: std::collections::BTreeSet<String> =
+        targets.iter().map(ToString::to_string).collect();
+    let rotate = shared.iter().any(|d| !current.contains(d));
+    let need_key = targets
+        .iter()
+        .filter(|d| rotate || !shared.contains(&d.to_string()))
+        .cloned()
+        .collect();
+    SenderKeyPlan { rotate, need_key }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn jids(v: &[&str]) -> Vec<Jid> {
+        v.iter().map(|s| s.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn sender_key_rotation() {
+        let shared: std::collections::BTreeSet<String> = ["1@lid", "2@lid", "2:3@lid"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // Same members: nothing to do.
+        let p = sender_key_plan(&shared, &jids(&["1@lid", "2@lid", "2:3@lid"]));
+        assert!(!p.rotate && p.need_key.is_empty());
+        // A new device joins: only it gets the key.
+        let p = sender_key_plan(&shared, &jids(&["1@lid", "2@lid", "2:3@lid", "4@lid"]));
+        assert_eq!((p.rotate, p.need_key), (false, jids(&["4@lid"])));
+        // A device leaves: new key for everyone still there.
+        let p = sender_key_plan(&shared, &jids(&["1@lid", "2@lid"]));
+        assert_eq!((p.rotate, p.need_key), (true, jids(&["1@lid", "2@lid"])));
+    }
 }

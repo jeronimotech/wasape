@@ -19,7 +19,7 @@ pub struct Decrypted {
     pub result: Result<Message>,
 }
 
-fn sender_key_name(group: &str, sender: &str) -> String {
+pub fn sender_key_name(group: &str, sender: &str) -> String {
     format!("{group}|{sender}")
 }
 

@@ -35,7 +35,15 @@ from what the server accepted and answered, not from the bundle.
    - `delivery` and `read` from members;
    - `sender` from our own primary.
 
+## Sender key rotation
+- Before each group send we compare the group's current devices with the devices that have our key.
+- If any device holding our key is gone (a member left, or a device was unlinked):
+  - we drop our sender key for the group and create a new one;
+  - we distribute the new key to every current device.
+- A removed device therefore cannot read anything sent after it left.
+- This relies only on the member list at send time, not on group notifications.
+- Tested with unit tests. Not exercised live yet: that needs someone to leave a group.
+
 ## Not done yet
-- Rotating our sender key when a member leaves or a device is removed. Until then, a removed device could read later messages. Rotation is required before production.
 - Answering retry receipts for group messages: we resend 1:1 only.
 - Admin actions: create, add or remove participants, change subject, invite links.
