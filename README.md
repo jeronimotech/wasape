@@ -2,7 +2,7 @@
 
 **Open-source, self-hostable, multi-tenant WhatsApp API — with its own protocol engine written from scratch in Rust.**
 
-> ⚠️ **Status: pre-alpha.** Works today: QR pairing, 1:1 text in and out (end-to-end encrypted with our own Signal implementation), a REST API and signed webhooks — see [docs/api.md](docs/api.md). Not ready for production.
+> ⚠️ **Status: pre-alpha.** Works today, verified live: QR pairing; 1:1 and group text (our own Signal implementation, sender-key rotation); sending to phone numbers; images, video, audio, voice notes and documents in and out; history sync; resend requests for undecryptable messages; logout and re-pairing; a REST API with a durable send queue, a send governor and signed webhooks. See [docs/api.md](docs/api.md) and [wasape.com](https://wasape.com). Not ready for production.
 
 wasape takes the best ideas of the existing ecosystem (Baileys, whatsmeow, Evolution API, WAHA, WPPConnect and others) and implements them as original code:
 

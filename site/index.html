@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wasape — open-source, self-hostable WhatsApp API in Rust</title>
+<meta name="description" content="wasape is an unofficial, open-source WhatsApp API with its own protocol engine written from scratch in Rust. Self-host it for free, many numbers per server. Not affiliated with WhatsApp or Meta.">
+<link rel="canonical" href="https://wasape.com/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#2A1F7A">
+<meta property="og:title" content="wasape — open-source WhatsApp API in Rust">
+<meta property="og:description" content="Own engine written from scratch in Rust. REST API, signed webhooks, many numbers per server. Unofficial; not affiliated with WhatsApp or Meta.">
+<meta property="og:url" content="https://wasape.com/">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="wasape home"><img src="assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="#features">Features</a>
+      <a class="sec" href="#quick-start">Quick start</a>
+      <a class="sec" href="#api">API</a>
+      <a class="sec" href="#hosting">Self-host or hosted</a>
+      <a class="sec" href="#faq">FAQ</a>
+      <a class="lang" href="es/index.html" hreflang="es" lang="es">Español</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap">
+    <div>
+      <span class="status">Pre-alpha: works today, not ready for production yet</span>
+      <h1 id="hero-title">A WhatsApp API you run yourself, engine included.</h1>
+      <p class="lede">wasape connects to WhatsApp as a linked device, the same way WhatsApp Web does, and gives you a REST API and signed webhooks for many numbers on one server. The protocol engine is our own, written from scratch in Rust. Open source, free to self-host.</p>
+      <div class="actions">
+        <a class="btn primary" href="#quick-start">Run it on your server</a>
+        <a class="btn" href="https://github.com/jeronimotech/wasape">View the source on GitHub</a>
+      </div>
+    </div>
+    <figure class="envelope" aria-labelledby="env-cap">
+      <div class="layer l-ws"><span class="tag">WebSocket</span>
+        <div class="layer l-noise"><span class="tag">Noise transport</span>
+          <div class="layer l-signal"><span class="tag">Signal, end-to-end</span>
+            <div class="l-msg">hola, ¿qué más?</div>
+          </div>
+        </div>
+      </div>
+      <figcaption id="env-cap">Every message you send is sealed with Signal end-to-end encryption, then carried over a Noise-encrypted connection. wasape implements each layer itself.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<aside class="notice" aria-label="Disclaimer">
+  <div class="wrap">
+    <span class="bang" aria-hidden="true">!</span>
+    <p><strong>Unofficial project.</strong> wasape is not affiliated with, endorsed by or sponsored by WhatsApp or Meta. "WhatsApp" is a trademark of WhatsApp LLC. Using unofficial clients may break WhatsApp's Terms of Service and can get numbers banned. Use it responsibly: no spam, no unsolicited bulk messages. You are responsible for how you use it.</p>
+  </div>
+</aside>
+
+<section class="block" id="what" aria-labelledby="what-title">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="what-title">What wasape is</h2>
+      <p class="lede">A server you install that pairs with your WhatsApp numbers by QR code and lets your own software send and receive messages over HTTP.</p>
+    </div>
+    <ul class="points">
+      <li><h3>Its own engine</h3><p>No wrapped browser and no third-party WhatsApp library. The transport, the binary protocol, pairing and Signal encryption are original Rust code, built from public specifications and our own clean-room notes.</p></li>
+      <li><h3>Many numbers, one server</h3><p>Each number is an instance with its own session, send queue, limits and webhook. Add as many as your server and your use case can sustain.</p></li>
+      <li><h3>Careful by default</h3><p>A send governor paces every number with random gaps and per-minute, hour and day limits. Messages wait in a durable queue instead of being dropped or fired off in bursts.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="block alt" id="features" aria-labelledby="features-title">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="features-title">What works today, and what's next</h2>
+      <p>Everything on the left has been verified against live WhatsApp accounts. Everything on the right is planned or in progress, not available yet.</p>
+    </div>
+    <div class="two ledger">
+      <div class="done">
+        <h3>Works today</h3>
+        <ul>
+          <li><b>QR pairing as a linked device</b><span>Scan once; paired numbers reconnect on their own when the server restarts.</span></li>
+          <li><b>Send and receive text</b><span>1:1 chats, to phone numbers or WhatsApp ids.</span></li>
+          <li><b>Groups</b><span>Read group metadata and participants, receive group messages, and send with sender keys, including key rotation when members leave.</span></li>
+          <li><b>Media, both ways</b><span>Images, video, audio and voice notes, and documents, with thumbnails. Received files are downloaded and decrypted through the API.</span></li>
+          <li><b>History sync</b><span>Recent chats, messages and contact names arrive from the phone right after pairing and are stored.</span></li>
+          <li><b>Resend requests</b><span>When a message can't be decrypted, wasape asks the sender's device to send it again.</span></li>
+          <li><b>Logout detection and re-pairing</b><span>If the device is unlinked from the phone you get a webhook, and you can pair again.</span></li>
+          <li><b>Receipts in</b><span>Delivery, read and played receipts for messages you sent arrive as webhooks.</span></li>
+        </ul>
+      </div>
+      <div class="next">
+        <h3>On the roadmap</h3>
+        <ul>
+          <li><b>App state sync</b><span>Contacts, archive, mute and pin.</span></li>
+          <li><b>Create and manage groups</b><span>Create groups, add and remove members, change settings.</span></li>
+          <li><b>Message actions</b><span>Reactions, replies, edits and deletes.</span></li>
+          <li><b>Presence</b><span>Sending read receipts and typing indicators.</span></li>
+          <li><b>Statuses and channels</b></li>
+          <li><b>Call detection</b><span>A webhook when someone calls a number. Calls themselves are not supported.</span></li>
+          <li><b>Postgres</b><span>As an alternative to SQLite for larger deployments.</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="how" aria-labelledby="how-title">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="how-title">How it's built</h2>
+      <p>Four Rust crates in one workspace, each sitting on the one below. The protocol core does no I/O at all, which keeps it testable and keeps network input from ever crashing it: the workspace forbids <code>unsafe</code>, <code>unwrap</code> and <code>panic!</code>.</p>
+    </div>
+    <ol class="stack" aria-label="Crates, from the top of the stack to the bottom">
+      <li><code>wasape-server</code><p>REST API on axum, instances, durable send queue and governor, signed webhooks with an outbox, SQLite storage.</p><span class="lic">Apache-2.0</span></li>
+      <li><code>wasape-engine</code><p>The async runtime around the core: WebSocket connection, sessions, encryption and sending, media transfer.</p><span class="lic">MIT or Apache-2.0</span></li>
+      <li><code>wasape-core</code><p>The sans-I/O protocol core: Noise handshake, binary nodes, pairing, Signal sessions and sender keys, media crypto.</p><span class="lic">MIT or Apache-2.0</span></li>
+      <li><code>wasape-proto</code><p>Protocol schemas and token dictionaries.</p><span class="lic">MIT or Apache-2.0</span></li>
+    </ol>
+    <p class="flow">Cryptography uses audited general-purpose crates (RustCrypto, dalek). Everything specific to WhatsApp is written from the notes in <a href="https://github.com/jeronimotech/wasape/tree/main/specs">specs/</a>.</p>
+  </div>
+</section>
+
+<section class="block alt" id="quick-start" aria-labelledby="qs-title">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="qs-title">Quick start</h2>
+      <p>You need Rust 1.85 or newer. The server keeps everything, including private keys, in one SQLite file.</p>
+    </div>
+    <ol class="steps">
+      <li><div>
+        <h3>Build</h3>
+<pre><code>git clone https://github.com/jeronimotech/wasape
+cd wasape
+cargo build --release -p wasape-server</code></pre>
+      </div></li>
+      <li><div>
+        <h3>Configure and run</h3>
+<pre><code><span class="k">export</span> WASAPE_API_KEY=$(openssl rand -hex 24)        <span class="c"># required on every /v1 call</span>
+<span class="k">export</span> WASAPE_ADDR=127.0.0.1:8080                   <span class="c"># default</span>
+<span class="k">export</span> WASAPE_DATABASE_URL=sqlite://.wasape/wasape.db <span class="c"># default; created with mode 0600</span>
+./target/release/wasape-server</code></pre>
+        <p>If you leave out <code>WASAPE_API_KEY</code>, a random one is printed at start. Set <code>RUST_LOG</code> for more detail, e.g. <code>wasape_engine=debug</code>.</p>
+      </div></li>
+      <li><div>
+        <h3>Create an instance and pair it</h3>
+<pre><code>H=<span class="s">"authorization: Bearer $WASAPE_API_KEY"</span>
+curl -s -X POST localhost:8080/v1/instances -H <span class="s">"$H"</span> \
+  -H <span class="s">'content-type: application/json'</span> \
+  -d <span class="s">'{"name": "sales", "webhook": {"url": "https://example.com/hook"}}'</span>
+
+curl -s -X POST localhost:8080/v1/instances/$ID/connect -H <span class="s">"$H"</span>
+curl -s <span class="s">"localhost:8080/v1/instances/$ID/qr?format=svg"</span> -H <span class="s">"$H"</span> &gt; qr.svg</code></pre>
+        <p>Open <code>qr.svg</code> and scan it from the phone in <em>Linked devices → Link a device</em>. The QR rotates every 20 seconds. The webhook secret is shown only in the create response, so keep it.</p>
+      </div></li>
+      <li><div>
+        <h3>Send a message</h3>
+<pre><code>curl -s -X POST localhost:8080/v1/instances/$ID/messages -H <span class="s">"$H"</span> \
+  -H <span class="s">'content-type: application/json'</span> \
+  -d <span class="s">'{"type": "text", "to": "+57 300 000 0000", "text": "hola", "idempotencyKey": "order-1042"}'</span></code></pre>
+        <p>The answer is <code>202</code> with <code>status: "queued"</code> and the message id. The result arrives as a <code>message.sent</code> or <code>message.failed</code> webhook.</p>
+      </div></li>
+    </ol>
+  </div>
+</section>
+
+<section class="block" id="api" aria-labelledby="api-title">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="api-title">The API at a glance</h2>
+      <p>JSON over HTTP under <code>/v1</code>. Authenticate with <code>Authorization: Bearer &lt;key&gt;</code> or <code>X-Api-Key</code>. Errors are <a href="https://www.rfc-editor.org/rfc/rfc9457">RFC 9457</a> problem documents with a stable <code>type</code>, such as <code>instance_not_connected</code> or <code>recipient_not_on_whatsapp</code>. The full reference is in <a href="https://github.com/jeronimotech/wasape/blob/main/docs/api.md">docs/api.md</a>.</p>
+    </div>
+    <div class="two">
+      <div>
+        <h3>Main endpoints</h3>
+        <p>Paths are relative to <code>/v1/instances</code>.</p>
+        <div class="scroll">
+        <table>
+          <thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Does</th></tr></thead>
+          <tbody>
+            <tr><td class="m">POST</td><td><code>/</code></td><td>Create an instance</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/connect</code></td><td>Start pairing or log in</td></tr>
+            <tr><td class="m">GET</td><td><code>/{id}/qr</code></td><td>Current QR, raw or SVG</td></tr>
+            <tr><td class="m">GET</td><td><code>/{id}/status</code></td><td>Connection state</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/messages</code></td><td>Queue text or media</td></tr>
+            <tr><td class="m">GET</td><td><code>/{id}/messages/{msg}/media</code></td><td>Download a received file, decrypted</td></tr>
+            <tr><td class="m">GET</td><td><code>/{id}/chats</code></td><td>Chats from history sync</td></tr>
+            <tr><td class="m">GET</td><td><code>/{id}/groups</code></td><td>Groups and participants</td></tr>
+            <tr><td class="m">GET PUT</td><td><code>/{id}/limits</code></td><td>Send governor limits</td></tr>
+            <tr><td class="m">PUT</td><td><code>/{id}/webhook</code></td><td>Set the webhook URL and events</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/logout</code></td><td>Unlink the device</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <h3>Sending media</h3>
+<pre><code>{<span class="s">"type"</span>: <span class="s">"image"</span>, <span class="s">"to"</span>: <span class="s">"+57 300 …"</span>, <span class="s">"caption"</span>: <span class="s">"…"</span>,
+ <span class="s">"media"</span>: {<span class="s">"url"</span>: <span class="s">"https://…"</span>}}
+{<span class="s">"type"</span>: <span class="s">"audio"</span>, <span class="s">"to"</span>: <span class="s">"…"</span>, <span class="s">"ptt"</span>: true,
+ <span class="s">"media"</span>: {<span class="s">"data"</span>: <span class="s">"&lt;base64 ogg/opus&gt;"</span>}}</code></pre>
+        <p>Files up to 16 MB, from a URL or base64. Images get a preview made for you.</p>
+      </div>
+      <div>
+        <h3>A webhook, as it arrives</h3>
+<pre><code><span class="c">POST /hook
+webhook-id: msg_2Kq…
+webhook-timestamp: 1797881019
+webhook-signature: v1,K5o…=</span>
+
+{<span class="s">"type"</span>: <span class="s">"message.received"</span>,
+ <span class="s">"timestamp"</span>: 1797881019,
+ <span class="s">"instanceId"</span>: <span class="s">"…"</span>,
+ <span class="s">"data"</span>: {<span class="s">"id"</span>: <span class="s">"3EB0…"</span>, <span class="s">"chat"</span>: <span class="s">"…@lid"</span>,
+          <span class="s">"sender"</span>: <span class="s">"…@lid"</span>, <span class="s">"fromMe"</span>: false,
+          <span class="s">"pushName"</span>: <span class="s">"Ana"</span>, <span class="s">"kind"</span>: <span class="s">"text"</span>,
+          <span class="s">"text"</span>: <span class="s">"hola"</span>}}</code></pre>
+        <p>Deliveries follow <a href="https://www.standardwebhooks.com/">Standard Webhooks</a>, so any Standard Webhooks library can verify them. Or check the signature yourself:</p>
+<pre><code><span class="k">import</span> base64, hashlib, hmac
+
+<span class="k">def</span> verify(secret, msg_id, ts, body, header):
+    key = base64.b64decode(secret.removeprefix(<span class="s">"whsec_"</span>))
+    mac = hmac.new(key, f<span class="s">"{msg_id}.{ts}.{body}"</span>.encode(), hashlib.sha256)
+    expected = <span class="s">"v1,"</span> + base64.b64encode(mac.digest()).decode()
+    <span class="k">return</span> any(hmac.compare_digest(expected, s) <span class="k">for</span> s <span class="k">in</span> header.split())</code></pre>
+        <p>Failed deliveries are retried for up to about 12 hours (5 s, 30 s, 2 min … 6 h) from an outbox in the database, so a restart loses nothing. Events include <code>instance.qr</code>, <code>instance.connected</code>, <code>instance.logged_out</code>, <code>message.received</code>, <code>message.sent</code>, <code>message.failed</code>, <code>message.receipt</code> and <code>history.sync</code>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="hosting" aria-labelledby="hosting-title">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="hosting-title">Self-host it, or let us run it</h2>
+      <p>The software is the same either way. Self-hosting is and will stay free.</p>
+    </div>
+    <div class="plans">
+      <article class="plan self" aria-labelledby="p-self">
+        <h3 id="p-self">Self-hosted</h3>
+        <p class="price">Free<small>Open source, on your own server</small></p>
+        <ul>
+          <li>Full source code, MIT or Apache-2.0 for the engine, Apache-2.0 for the server</li>
+          <li>As many numbers as your server can handle</li>
+          <li>Your data and session keys stay on your machine</li>
+          <li>No telemetry, no license server, no paid "pro" edition</li>
+          <li>You run updates, backups and monitoring</li>
+          <li>Community support through GitHub issues</li>
+        </ul>
+        <div class="actions"><a class="btn primary" href="#quick-start">Read the quick start</a></div>
+      </article>
+      <article class="plan cloud" aria-labelledby="p-cloud">
+        <h3 id="p-cloud">wasape cloud</h3>
+        <p class="price">Coming soon<small>Pricing isn't decided yet</small></p>
+        <ul>
+          <li>Managed wasape, run and updated by the maintainers</li>
+          <li>Multi-tenant: an account for your organization, many numbers inside it</li>
+          <li>Nothing to install, back up or keep online</li>
+          <li>Built on the same open-source server and API</li>
+        </ul>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/jeronimotech/wasape/issues/new?title=wasape%20cloud%20waitlist&amp;body=I%27d%20like%20to%20hear%20when%20wasape%20cloud%20opens.%0A%0AApprox.%20numbers%3A%20%0AUse%20case%3A%20">Join the waitlist on GitHub</a>
+        </div>
+        <p style="margin-top:1rem;font-size:.9rem">Joining opens a GitHub issue. Don't put phone numbers or private details in it: it's public.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="open-source" aria-labelledby="os-title">
+  <div class="wrap">
+    <div class="two">
+      <div>
+        <h2 id="os-title">Open source, with clean provenance</h2>
+        <p>wasape's WhatsApp-specific code is written from scratch. Contributors may not copy or translate code from any other WhatsApp implementation, may not read the source of copyleft Signal libraries, and may not decompile Meta's apps. What we learn about the protocol from our own test accounts goes into behavior notes, and the engine is written from those notes.</p>
+        <p>The notes are public: <a href="https://github.com/jeronimotech/wasape/tree/main/specs">read the protocol specs</a>, covering transport and Noise, binary nodes, pairing, Signal, groups, media, history sync and app state. Every commit is signed off under the <a href="https://developercertificate.org/">Developer Certificate of Origin</a>. Details are in <a href="https://github.com/jeronimotech/wasape/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
+      </div>
+      <div>
+        <h3>Licenses</h3>
+        <div class="scroll">
+        <table class="lic-table">
+          <thead><tr><th scope="col">Part</th><th scope="col">License</th></tr></thead>
+          <tbody>
+            <tr><td><code>wasape-proto</code>, <code>wasape-core</code>, <code>wasape-engine</code></td><td><a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-MIT">MIT</a> or <a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-APACHE">Apache-2.0</a>, your choice</td></tr>
+            <tr><td><code>wasape-server</code></td><td><a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-APACHE">Apache-2.0</a></td></tr>
+            <tr><td><code>specs/</code>, research docs</td><td><a href="https://creativecommons.org/licenses/by/4.0/">CC-BY-4.0</a></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/jeronimotech/wasape">Repository</a>
+          <a class="btn" href="https://github.com/jeronimotech/wasape/blob/main/CONTRIBUTING.md">How to contribute</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="faq" aria-labelledby="faq-title">
+  <div class="wrap">
+    <h2 id="faq-title">Questions</h2>
+    <div class="faq">
+      <details>
+        <summary>Can my number get banned?</summary>
+        <div><p>Yes. WhatsApp can restrict or ban numbers that use unofficial clients, and the risk goes up sharply with bulk or unsolicited messaging, brand-new numbers and sudden spikes in volume. wasape's send governor paces messages and caps new chats per day to lower that risk, but it can't remove it. Message people who expect to hear from you, warm new numbers up slowly, and don't use a number you can't afford to lose.</p></div>
+      </details>
+      <details>
+        <summary>Is this legal? Is it allowed by WhatsApp?</summary>
+        <div><p>wasape is independent software, not affiliated with WhatsApp or Meta. Using an unofficial client may violate WhatsApp's Terms of Service, and depending on where you are and what you do, laws on privacy, consent and marketing also apply. We can't give legal advice. If you need an officially sanctioned channel, use Meta's WhatsApp Business Platform.</p></div>
+      </details>
+      <details>
+        <summary>Can it make or answer calls?</summary>
+        <div><p>No. Voice and video calls are not supported. Detecting incoming calls and reporting them with a webhook is on the roadmap.</p></div>
+      </details>
+      <details>
+        <summary>Does it use the official WhatsApp Cloud API?</summary>
+        <div><p>No. wasape connects the way WhatsApp Web does, as a device linked to a phone that has WhatsApp installed. That's also why the ban risk above applies.</p></div>
+      </details>
+      <details>
+        <summary>Why write a new engine instead of using an existing library?</summary>
+        <div><p>To own every line: a single, memory-safe Rust codebase with a clear license and a documented, clean-room origin, designed from the start for many numbers per server.</p></div>
+      </details>
+      <details>
+        <summary>Can I read my messages? Where is my data?</summary>
+        <div><p>Messages are end-to-end encrypted between WhatsApp devices, and your wasape server is one of those devices, so it decrypts what it receives and stores it in its SQLite database, along with the session keys. On a self-hosted server that data never leaves your machine. Protect the database file like a password.</p></div>
+      </details>
+      <details>
+        <summary>Is it ready for production?</summary>
+        <div><p>Not yet. wasape is pre-alpha: the features listed above work against live accounts, but APIs may change and there are rough edges. Try it, report what breaks, and follow the repository for releases.</p></div>
+      </details>
+      <details>
+        <summary>When will wasape cloud open, and how much will it cost?</summary>
+        <div><p>There's no date or price yet. <a href="https://github.com/jeronimotech/wasape/issues/new?title=wasape%20cloud%20waitlist">Join the waitlist on GitHub</a> and we'll reply there when it opens.</p></div>
+      </details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/blob/main/docs/api.md">API reference</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-lic">
+        <h2 id="f-lic">License</h2>
+        <ul>
+          <li><a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-MIT">MIT license</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-APACHE">Apache License 2.0</a></li>
+          <li><a href="es/index.html" hreflang="es" lang="es">Leer en español</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software. Engine crates are MIT or Apache-2.0; the server is Apache-2.0.</p>
+  </div>
+</footer>
+</body>
+</html>
