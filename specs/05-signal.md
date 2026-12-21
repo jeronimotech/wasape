@@ -97,3 +97,19 @@ Let `F = 0xFF × 32`.
 - The server acked each `peer_msg` receipt with `<ack class="receipt" type="peer_msg">`.
 - The pre-key upload (812 keys) was answered with `<iq type="result">`.
 - Still unverified: `msg` after the first reply, `skmsg` from a real group, and sending.
+
+## Sending (verified live 2026-12-21)
+1. **Device lists.** Send
+   `<iq xmlns="usync" type="get"><usync sid index="0" last="true" mode="query" context="message"><query><devices version="2"/></query><list><user jid=…/></list></usync></iq>`
+   for the recipient and for our own user. The result lists `<user jid><devices><device-list><device id [key-index]/>`.
+2. **Key bundles for devices without a session.** Send `<iq xmlns="encrypt" type="get"><key><user jid=<device>/>…</key></iq>`.
+   - The result is a `<list>` of `<user jid>` entries. Each carries `registration`, `type`, `identity`, `skey{id,value,signature}`, an optional `key{id,value}` and a `device-identity`.
+3. **One stanza per device, all with the same message id:**
+   `<message id to=<device> type="text" [recipient=<chat user>]><enc v="2" type [count]>…</enc>[<device-identity>]</message>`.
+   - Our own other devices get the message wrapped in `DeviceSentMessage{destination_jid}`, with `recipient` set to the chat.
+   - Every `pkmsg` carries `<device-identity>`. It must be the **full** stored `ADVSignedDeviceIdentity`, including `account_signature_key`. Without that key, a companion device of the recipient answered with a retry receipt and could not show the message.
+4. **Server replies.**
+   - The server acks each stanza with `<ack class="message" id from [phash]>`.
+   - Devices answer with `<receipt>` (delivered) or `<receipt type="retry"><registration/><retry count id t v/></receipt>`.
+   - To answer a retry: fetch a new bundle, start a new session, and resend with `<enc count=N>`.
+5. **Message id:** `3EB0` followed by hex of the first 9 bytes of `SHA-256(unix time i64 BE ‖ own LID user ‖ 16 random bytes)`.

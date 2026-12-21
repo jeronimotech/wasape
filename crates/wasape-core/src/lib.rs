@@ -58,6 +58,8 @@ pub enum Error {
     InvalidCertificate,
     #[error("malformed handshake message")]
     InvalidHandshake,
+    #[error("malformed stanza")]
+    InvalidStanza,
     #[error("malformed pairing request")]
     InvalidPairing,
     #[error("pairing HMAC does not match the QR secret")]

@@ -2,8 +2,10 @@
 //! See `specs/05-signal.md`.
 
 use crate::binary::Node;
+use crate::jid::Jid;
 use crate::login::DeviceKeys;
-use crate::signal::PreKey;
+use crate::signal::{PreKey, PreKeyBundle};
+use crate::Error;
 
 /// The server domain.
 pub const SERVER: &str = "s.whatsapp.net";
@@ -104,6 +106,86 @@ pub fn receipt(message: &Node, ty: ReceiptType) -> Node {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
+mod send_tests {
+    use super::*;
+    use crate::noise::KeyPair;
+    use crate::signal::keys::sign_pre_key;
+    use rand::rngs::OsRng;
+
+    #[test]
+    fn message_id_format() {
+        let id = message_id(1_797_872_575, "202916602351691@lid", &[1; 16]);
+        assert!(id.starts_with("3EB0"));
+        assert_eq!(id.len(), 4 + 18);
+        assert_eq!(
+            id,
+            message_id(1_797_872_575, "202916602351691@lid", &[1; 16])
+        );
+        assert_ne!(
+            id,
+            message_id(1_797_872_575, "202916602351691@lid", &[2; 16])
+        );
+    }
+
+    #[test]
+    fn usync_roundtrip() {
+        let u: Jid = "10368101408810@lid".parse().unwrap();
+        let q = usync_devices("1", "s", "message", std::slice::from_ref(&u));
+        assert_eq!(
+            q.child("usync").unwrap().get_attr("context"),
+            Some("message")
+        );
+        let result =
+            Node::new("iq").children(vec![Node::new("usync").children(vec![Node::new("list")
+                .children(vec![Node::new("user")
+                    .attr("jid", "10368101408810@lid")
+                    .children(vec![Node::new("devices").children(vec![Node::new(
+                        "device-list",
+                    )
+                    .children(vec![
+                        Node::new("device").attr("id", "0"),
+                        Node::new("device").attr("id", "3").attr("key-index", "1"),
+                    ])])])])])]);
+        let d = parse_usync_devices(&result).unwrap();
+        assert_eq!(d, vec![u.clone(), u.with_device(3)]);
+        assert_eq!(d[1].to_string(), "10368101408810:3@lid");
+    }
+
+    #[test]
+    fn key_bundles() {
+        let id = KeyPair::generate(&mut OsRng);
+        let spk = KeyPair::generate(&mut OsRng);
+        let sig = sign_pre_key(&id, spk.public(), &mut OsRng);
+        let result = Node::new("iq").children(vec![Node::new("list").children(vec![
+            Node::new("user").attr("jid", "1@lid").children(vec![
+                Node::new("registration").bytes(vec![0, 0, 1, 2]),
+                Node::new("type").bytes(vec![5]),
+                Node::new("identity").bytes(id.public().to_vec()),
+                Node::new("skey").children(vec![
+                    Node::new("id").bytes(vec![0, 0, 9]),
+                    Node::new("value").bytes(spk.public().to_vec()),
+                    Node::new("signature").bytes(sig.to_vec()),
+                ]),
+                Node::new("key").children(vec![
+                    Node::new("id").bytes(vec![0, 1, 0]),
+                    Node::new("value").bytes(spk.public().to_vec()),
+                ]),
+            ]),
+            Node::new("user")
+                .attr("jid", "2@lid")
+                .children(vec![Node::new("error").attr("code", "404")]),
+        ])]);
+        let b = parse_key_bundles(&result).unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].1.registration_id, 258);
+        assert_eq!(b[0].1.signed_pre_key_id, 9);
+        assert_eq!(b[0].1.pre_key.unwrap().0, 256);
+        assert!(b[0].1.verify().is_ok());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::signal::keys::generate_pre_keys;
@@ -165,4 +247,171 @@ mod tests {
         assert_eq!(a.get_attr("class"), Some("message"));
         assert_eq!(a.get_attr("type"), Some("text"));
     }
+}
+
+// ---- Sending ------------------------------------------------------------
+
+/// A message id as WhatsApp Web makes them: `3EB0` and the first 9 bytes of
+/// SHA-256(unix time as i64 BE ‖ our LID user JID ‖ 16 random bytes), hex.
+pub fn message_id(unix_time: i64, own_lid_user: &str, random: &[u8; 16]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(unix_time.to_be_bytes());
+    h.update(own_lid_user.as_bytes());
+    h.update(random);
+    let d = h.finalize();
+    let mut id = String::from("3EB0");
+    for b in &d[..9] {
+        id.push_str(&format!("{b:02X}"));
+    }
+    id
+}
+
+/// `<iq xmlns="usync">` asking for the device lists of `users`.
+pub fn usync_devices(id: &str, sid: &str, context: &str, users: &[Jid]) -> Node {
+    Node::new("iq")
+        .attr("to", SERVER)
+        .attr("xmlns", "usync")
+        .attr("type", "get")
+        .attr("id", id)
+        .children(vec![Node::new("usync")
+            .attr("sid", sid)
+            .attr("index", "0")
+            .attr("last", "true")
+            .attr("mode", "query")
+            .attr("context", context)
+            .children(vec![
+                Node::new("query").children(vec![Node::new("devices").attr("version", "2")]),
+                Node::new("list").children(
+                    users
+                        .iter()
+                        .map(|u| Node::new("user").attr("jid", u.to_non_device().to_string()))
+                        .collect(),
+                ),
+            ])])
+}
+
+/// Device JIDs from a usync result.
+pub fn parse_usync_devices(result: &Node) -> Result<Vec<Jid>, Error> {
+    let list = result
+        .child("usync")
+        .and_then(|u| u.child("list"))
+        .ok_or(Error::InvalidStanza)?;
+    let mut out = Vec::new();
+    for user in list.child_nodes().iter().filter(|n| n.tag == "user") {
+        let jid: Jid = user.get_attr("jid").ok_or(Error::InvalidStanza)?.parse()?;
+        let Some(devices) = user.child("devices").and_then(|d| d.child("device-list")) else {
+            continue;
+        };
+        for d in devices.child_nodes().iter().filter(|n| n.tag == "device") {
+            let id: u16 = d
+                .get_attr("id")
+                .and_then(|v| v.parse().ok())
+                .ok_or(Error::InvalidStanza)?;
+            out.push(jid.clone().with_device(id));
+        }
+    }
+    Ok(out)
+}
+
+/// `<iq xmlns="encrypt" type="get"><key>` fetching key bundles of `devices`.
+pub fn key_bundle_request(id: &str, devices: &[Jid]) -> Node {
+    Node::new("iq")
+        .attr("id", id)
+        .attr("xmlns", "encrypt")
+        .attr("type", "get")
+        .attr("to", SERVER)
+        .children(vec![Node::new("key").children(
+            devices
+                .iter()
+                .map(|d| Node::new("user").attr("jid", d.to_string()))
+                .collect(),
+        )])
+}
+
+fn be_uint(bytes: &[u8]) -> Option<u32> {
+    (bytes.len() <= 4).then(|| bytes.iter().fold(0u32, |a, b| (a << 8) | u32::from(*b)))
+}
+
+fn child_bytes<'a>(n: &'a Node, tag: &str) -> Result<&'a [u8], Error> {
+    n.child(tag)
+        .and_then(Node::content_bytes)
+        .ok_or(Error::InvalidStanza)
+}
+
+fn arr32(b: &[u8]) -> Result<[u8; 32], Error> {
+    crate::signal::keys::deserialize_lenient(b).map_err(|_| Error::InvalidStanza)
+}
+
+/// Key bundles from a key-fetch result. Users with an `<error>` are skipped.
+pub fn parse_key_bundles(result: &Node) -> Result<Vec<(Jid, PreKeyBundle)>, Error> {
+    let list = result.child("list").ok_or(Error::InvalidStanza)?;
+    let mut out = Vec::new();
+    for user in list.child_nodes().iter().filter(|n| n.tag == "user") {
+        if user.child("error").is_some() {
+            continue;
+        }
+        let jid: Jid = user.get_attr("jid").ok_or(Error::InvalidStanza)?.parse()?;
+        let skey = user.child("skey").ok_or(Error::InvalidStanza)?;
+        let pre_key = match user.child("key") {
+            Some(k) => Some((
+                be_uint(child_bytes(k, "id")?).ok_or(Error::InvalidStanza)?,
+                arr32(child_bytes(k, "value")?)?,
+            )),
+            None => None,
+        };
+        let bundle = PreKeyBundle {
+            registration_id: be_uint(child_bytes(user, "registration")?)
+                .ok_or(Error::InvalidStanza)?,
+            identity: arr32(child_bytes(user, "identity")?)?,
+            signed_pre_key_id: be_uint(child_bytes(skey, "id")?).ok_or(Error::InvalidStanza)?,
+            signed_pre_key: arr32(child_bytes(skey, "value")?)?,
+            signed_pre_key_signature: child_bytes(skey, "signature")?
+                .try_into()
+                .map_err(|_| Error::InvalidStanza)?,
+            pre_key,
+        };
+        out.push((jid, bundle));
+    }
+    Ok(out)
+}
+
+/// The encrypted part of a per-device `<message>`.
+#[derive(Debug, Clone)]
+pub struct Enc<'a> {
+    /// `msg` or `pkmsg`.
+    pub enc_type: &'a str,
+    pub ciphertext: Vec<u8>,
+    /// Our signed device identity; required with every `pkmsg`.
+    pub device_identity: Option<&'a [u8]>,
+    /// Retry count when answering a retry receipt (0 for a first send).
+    pub retry_count: u32,
+}
+
+/// One `<message>` stanza for one device, as WhatsApp Web builds them.
+/// `recipient` is set when `to` is one of our own devices: the chat the
+/// message belongs to.
+pub fn device_message(
+    id: &str,
+    to: &Jid,
+    recipient: Option<&Jid>,
+    msg_type: &str,
+    enc: Enc<'_>,
+) -> Node {
+    let mut n = Node::new("message")
+        .attr("id", id)
+        .attr("to", to.to_string())
+        .attr("type", msg_type);
+    if let Some(r) = recipient {
+        n = n.attr("recipient", r.to_non_device().to_string());
+    }
+    let mut e = Node::new("enc").attr("v", "2").attr("type", enc.enc_type);
+    if enc.retry_count > 0 {
+        e = e.attr("count", enc.retry_count.to_string());
+    }
+    let mut children = vec![e.bytes(enc.ciphertext)];
+    if let Some(di) = enc.device_identity {
+        children.push(Node::new("device-identity").bytes(di.to_vec()));
+    }
+    n.children(children)
 }

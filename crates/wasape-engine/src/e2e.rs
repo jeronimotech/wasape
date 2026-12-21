@@ -4,7 +4,7 @@ use anyhow::{anyhow, Context, Result};
 use prost::Message as _;
 use rand::rngs::OsRng;
 use wasape_core::binary::Node;
-use wasape_core::signal::{padding, PreKeyMessage};
+use wasape_core::signal::{padding, MessageType, PreKeyBundle, PreKeyMessage};
 use wasape_proto::pb::e2e::Message;
 
 use crate::session::Session;
@@ -132,6 +132,47 @@ fn store_distribution(session: &mut Session, sender: &str, m: &Message) {
     }
 }
 
+/// Starts a session with `device` from its key bundle.
+pub fn start_session(session: &mut Session, device: &str, bundle: &PreKeyBundle) -> Result<()> {
+    let keys = &session.keys;
+    let store = &mut session.signal;
+    if let Some(old) = store.identities.insert(device.to_owned(), bundle.identity) {
+        if old != bundle.identity {
+            eprintln!("warning: identity of {device} changed");
+        }
+    }
+    store
+        .sessions
+        .entry(device.to_owned())
+        .or_default()
+        .initiate(&mut OsRng, &keys.identity, keys.registration_id, bundle)
+        .map_err(|e| anyhow!("{e}"))
+}
+
+/// Pads and encrypts `message` for `device`, which must have a session.
+pub fn encrypt_for(
+    session: &mut Session,
+    device: &str,
+    message: &Message,
+) -> Result<(MessageType, Vec<u8>)> {
+    let record = session
+        .signal
+        .sessions
+        .get_mut(device)
+        .filter(|r| r.has_session())
+        .ok_or_else(|| anyhow!("no session with {device}"))?;
+    record
+        .encrypt(&padding::pad(&message.encode_to_vec(), &mut OsRng))
+        .map_err(|e| anyhow!("{e}"))
+}
+
+/// Our signed device identity as sent in `<device-identity>` with every
+/// `pkmsg`: the full stored form, including the account signature key, so
+/// devices that do not know our primary yet can verify us.
+pub fn device_identity(session: &Session) -> Option<Vec<u8>> {
+    session.account.as_ref().map(|a| a.signed_identity.clone())
+}
+
 /// A one-line description of a decrypted message, for logs.
 pub fn describe(m: &Message) -> String {
     if let Some(t) = &m.conversation {
@@ -254,5 +295,37 @@ mod tests {
             me.signal.identities.get("57300:3@s.whatsapp.net"),
             Some(peer_id.public())
         );
+    }
+
+    /// We start a session from a bundle, send, and the peer decrypts it.
+    #[test]
+    fn outgoing_session() {
+        let mut me = Session::new(DeviceKeys::generate(&mut OsRng));
+        let mut peer = Session::new(DeviceKeys::generate(&mut OsRng));
+        let pk = &peer.keys;
+        let bundle = PreKeyBundle {
+            registration_id: pk.registration_id,
+            identity: *pk.identity.public(),
+            signed_pre_key_id: pk.signed_pre_key.id,
+            signed_pre_key: *pk.signed_pre_key.key.public(),
+            signed_pre_key_signature: pk.signed_pre_key.signature,
+            pre_key: None,
+        };
+        start_session(&mut me, "peer@lid", &bundle).unwrap();
+        let text = Message {
+            conversation: Some("Hola desde wasape".into()),
+            ..Default::default()
+        };
+        let (ty, ct) = encrypt_for(&mut me, "peer@lid", &text).unwrap();
+        assert_eq!(ty, MessageType::PreKey);
+        let node = Node::new("message")
+            .attr("from", "me@lid")
+            .children(vec![Node::new("enc").attr("type", ty.as_str()).bytes(ct)]);
+        let out = decrypt_message(&mut peer, &node);
+        assert_eq!(
+            describe(out[0].result.as_ref().unwrap()),
+            "text: \"Hola desde wasape\""
+        );
+        assert!(encrypt_for(&mut me, "nobody@lid", &text).is_err());
     }
 }

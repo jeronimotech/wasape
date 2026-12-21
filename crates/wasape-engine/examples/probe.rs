@@ -22,6 +22,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use wasape_core::binary::{self, Node};
 use wasape_core::consts::CONN_HEADER;
 use wasape_core::frame::{FrameDecoder, FrameEncoder};
+use wasape_core::jid::Jid;
 use wasape_core::login::{ClientConfig, ClientHandshake, DeviceKeys};
 use wasape_core::noise::{KeyPair, Transport};
 use wasape_core::pairing::{self, PairSuccess};
@@ -43,6 +44,8 @@ struct Conn {
     enc: FrameEncoder,
     dec: FrameDecoder,
     transport: Transport,
+    /// Stanzas read while waiting for an iq reply.
+    backlog: std::collections::VecDeque<Node>,
 }
 
 impl Conn {
@@ -79,10 +82,18 @@ impl Conn {
             enc,
             dec,
             transport,
+            backlog: Default::default(),
         })
     }
 
     async fn recv(&mut self) -> Result<Node> {
+        if let Some(n) = self.backlog.pop_front() {
+            return Ok(n);
+        }
+        self.recv_wire().await
+    }
+
+    async fn recv_wire(&mut self) -> Result<Node> {
         let frame = next_frame(&mut self.ws, &mut self.dec).await?;
         let plain = self.transport.decrypt(&frame).context("decrypt frame")?;
         binary::decode_frame(&plain).context("decode node")
@@ -92,6 +103,29 @@ impl Conn {
         self.send_quiet(node).await?;
         println!("-> {node}");
         Ok(())
+    }
+
+    /// Sends an iq and waits for the reply with the same id.
+    async fn iq(&mut self, node: &Node) -> Result<Node> {
+        let id = node.get_attr("id").unwrap_or_default().to_owned();
+        self.send(node).await?;
+        let wait = async {
+            loop {
+                let n = self.recv_wire().await?;
+                if n.tag == "iq" && n.get_attr("id") == Some(id.as_str()) {
+                    return Ok::<_, anyhow::Error>(n);
+                }
+                self.backlog.push_back(n);
+            }
+        };
+        let reply = tokio::time::timeout(Duration::from_secs(20), wait)
+            .await
+            .context("iq timed out")??;
+        println!("<- {reply}");
+        if reply.get_attr("type") == Some("error") {
+            bail!("iq {id} failed: {reply}");
+        }
+        Ok(reply)
     }
 
     async fn send_quiet(&mut self, node: &Node) -> Result<()> {
@@ -213,6 +247,8 @@ async fn run(
 
     let mut refs: Vec<String> = Vec::new();
     let mut upload_id: Option<String> = None;
+    let mut sent = false;
+    let mut outbox: Vec<Outgoing> = Vec::new();
     let mut next_ref = 0usize;
     let mut rotate = tokio::time::interval(QR_ROTATE);
     loop {
@@ -270,6 +306,16 @@ async fn run(
                 conn.send(&ack(&node)).await?;
             }
             ("success", _) => println!("\nLOGGED IN\n"),
+            ("ib", _) if node.child("offline").is_some() && !sent => {
+                // Offline messages are in: a good moment to send.
+                if let Some((to, text)) = send_request() {
+                    sent = true;
+                    match send_text(&mut conn, session, path, &to, &text).await {
+                        Ok(out) => outbox.push(out),
+                        Err(e) => println!("\nSEND FAILED: {e:#}\n"),
+                    }
+                }
+            }
             ("message", _) => {
                 let results = e2e::decrypt_message(session, &node);
                 let mut all_ok = !results.is_empty();
@@ -311,6 +357,25 @@ async fn run(
                         println!("-> uploaded {} pre-keys (iq {id})", pre_keys.len());
                         upload_id = Some(id);
                     }
+                }
+            }
+            ("receipt", Some("retry")) => {
+                conn.send(&stanza::ack(&node)).await?;
+                let id = node.get_attr("id").unwrap_or_default();
+                let count: u32 = node
+                    .child("retry")
+                    .and_then(|r| r.get_attr("count"))
+                    .and_then(|c| c.parse().ok())
+                    .unwrap_or(1);
+                let from: Option<Jid> = node.get_attr("from").and_then(|f| f.parse().ok());
+                match (outbox.iter().find(|o| o.id == id), from) {
+                    (Some(out), Some(dev)) => {
+                        let out = out.clone();
+                        if let Err(e) = resend(&mut conn, session, path, &out, &dev, count).await {
+                            println!("   RETRY FAILED for {dev}: {e:#}");
+                        }
+                    }
+                    _ => println!("   retry for unknown message {id}"),
                 }
             }
             ("receipt", _) => conn.send(&stanza::ack(&node)).await?,
@@ -358,4 +423,176 @@ where
             None => bail!("stream ended"),
         }
     }
+}
+
+/// `SEND_TO` (a user JID) and `SEND_TEXT` from the environment.
+fn send_request() -> Option<(Jid, String)> {
+    let to = std::env::var("SEND_TO").ok()?.parse().ok()?;
+    Some((to, std::env::var("SEND_TEXT").ok()?))
+}
+
+fn random_id() -> String {
+    format!("wasape-{}", rand::random::<u32>())
+}
+
+/// Sends a text: device lists, missing sessions, one stanza per device.
+async fn send_text(
+    conn: &mut Conn,
+    session: &mut Session,
+    path: &std::path::Path,
+    to: &Jid,
+    text: &str,
+) -> Result<Outgoing> {
+    use wasape_proto::pb::e2e::{message::DeviceSentMessage, Message};
+    let account = session.account.clone().context("not paired")?;
+    let own = account.lid.clone();
+    println!("\nsending {text:?} to {to}");
+
+    let users = [to.to_non_device(), own.to_non_device()];
+    let reply = conn
+        .iq(&stanza::usync_devices(
+            &random_id(),
+            &random_id(),
+            "message",
+            &users,
+        ))
+        .await?;
+    let devices: Vec<Jid> = stanza::parse_usync_devices(&reply)?
+        .into_iter()
+        .filter(|d| !(d.user == own.user && d.device == own.device))
+        .collect();
+    println!(
+        "   devices: {}",
+        devices
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+
+    let missing: Vec<Jid> = devices
+        .iter()
+        .filter(|d| {
+            !session
+                .signal
+                .sessions
+                .get(&d.to_string())
+                .is_some_and(|r| r.has_session())
+        })
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        let reply = conn
+            .iq(&stanza::key_bundle_request(&random_id(), &missing))
+            .await?;
+        for (jid, bundle) in stanza::parse_key_bundles(&reply)? {
+            e2e::start_session(session, &jid.to_string(), &bundle)?;
+            println!("   new session with {jid}");
+        }
+    }
+
+    let msg = Message {
+        conversation: Some(text.to_owned()),
+        ..Default::default()
+    };
+    let dsm = Message {
+        device_sent_message: Some(Box::new(DeviceSentMessage {
+            destination_jid: Some(to.to_non_device().to_string()),
+            message: Some(Box::new(msg.clone())),
+            phash: None,
+        })),
+        ..Default::default()
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs() as i64;
+    let id = stanza::message_id(now, &own.to_non_device().to_string(), &rand::random());
+    let identity = e2e::device_identity(session).context("no signed device identity")?;
+    for dev in &devices {
+        let mine = dev.user == own.user;
+        let (ty, ct) =
+            match e2e::encrypt_for(session, &dev.to_string(), if mine { &dsm } else { &msg }) {
+                Ok(x) => x,
+                Err(e) => {
+                    println!("   skipping {dev}: {e:#}");
+                    continue;
+                }
+            };
+        let pk = (ty == wasape_core::signal::MessageType::PreKey).then_some(identity.as_slice());
+        let node = stanza::device_message(&id, dev, mine.then_some(to), "text", enc(ty, ct, pk, 0));
+        conn.send(&node).await?;
+    }
+    session.save(path)?;
+    println!("   message {id} sent\n");
+    Ok(Outgoing {
+        id,
+        to: to.to_non_device(),
+        msg,
+        dsm,
+    })
+}
+
+fn enc<'a>(
+    ty: wasape_core::signal::MessageType,
+    ciphertext: Vec<u8>,
+    device_identity: Option<&'a [u8]>,
+    retry_count: u32,
+) -> stanza::Enc<'a> {
+    stanza::Enc {
+        enc_type: ty.as_str(),
+        ciphertext,
+        device_identity,
+        retry_count,
+    }
+}
+
+/// A message we sent, kept to answer retry receipts.
+#[derive(Clone)]
+struct Outgoing {
+    id: String,
+    to: Jid,
+    msg: wasape_proto::pb::e2e::Message,
+    dsm: wasape_proto::pb::e2e::Message,
+}
+
+/// Answers a retry receipt: new session from fresh keys, then resend.
+async fn resend(
+    conn: &mut Conn,
+    session: &mut Session,
+    path: &std::path::Path,
+    out: &Outgoing,
+    dev: &Jid,
+    count: u32,
+) -> Result<()> {
+    println!("   retry {count} from {dev}: new session and resend");
+    let reply = conn
+        .iq(&stanza::key_bundle_request(
+            &random_id(),
+            std::slice::from_ref(dev),
+        ))
+        .await?;
+    let (_, bundle) = stanza::parse_key_bundles(&reply)?
+        .into_iter()
+        .next()
+        .context("no key bundle in reply")?;
+    e2e::start_session(session, &dev.to_string(), &bundle)?;
+    let own = session.account.as_ref().context("not paired")?.lid.clone();
+    let mine = dev.user == own.user;
+    let (ty, ct) = e2e::encrypt_for(
+        session,
+        &dev.to_string(),
+        if mine { &out.dsm } else { &out.msg },
+    )?;
+    let identity = e2e::device_identity(session).context("no signed device identity")?;
+    let pk = (ty == wasape_core::signal::MessageType::PreKey).then_some(identity.as_slice());
+    let node = stanza::device_message(
+        &out.id,
+        dev,
+        mine.then_some(&out.to),
+        "text",
+        enc(ty, ct, pk, count),
+    );
+    conn.send(&node).await?;
+    session.save(path)?;
+    Ok(())
 }
