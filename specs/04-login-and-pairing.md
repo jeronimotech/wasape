@@ -57,7 +57,36 @@ Status: **draft**, partly verified against the live server on 2026-12-21 (client
 - Each ref becomes one QR code: `ref,base64(noise static),base64(identity key),base64(adv secret)`.
   - The reference client appends a fifth field, a device platform constant, whose value we have not yet seen *(confirm with a phone scan)*.
 - Refs rotate on a timer *(confirm the interval)*.
-- Next, *(pending)*: after the scan, the server sends `pair-success` with a signed device identity (ADV), which the client must verify with the ADV secret and answer.
+- The probe shows each ref for 20 s, in order.
+
+## Pair success (implemented; live check pending a phone scan)
+The server sends `<iq type="set" xmlns="md" id=…>` with a `<pair-success>` child. Its children:
+- `jurisdiction` with attributes `iso` and `cc`;
+- `device-identity`, whose bytes are an `ADVSignedDeviceIdentityHMAC`;
+- `device` with attribute `lid` and an optional `jid`;
+- `platform` with attribute `name`;
+- optionally `biz` (attribute `name`), `client-props` (`ClientPairingProps`) and `encryption-metadata`.
+
+The client then does the following:
+1. Compute HMAC-SHA256 with key = ADV secret over the container's `details`. For hosted accounts, `[6,5]` is prepended to the details. The result must equal `hmac`, or the client refuses.
+2. Decode `details` as an `ADVSignedDeviceIdentity`. Verify `account_signature` with `account_signature_key` (the phone's identity key) over `[6,0] || identity.details || our identity public key`. Hosted devices use `[6,5]`.
+3. Sign `[6,1] || identity.details || our identity public key || account_signature_key` with our identity key (XEdDSA) to get `device_signature`. Hosted devices use `[6,6]`.
+4. Keep the full signed identity. Reply with `account_signature_key` removed:
+   `<iq id=… to="s.whatsapp.net" type="result"><pair-device-sign><device-identity key-index=N>…</device-identity></pair-device-sign></iq>`,
+   where N is `key_index` from `ADVDeviceIdentity`.
+5. On failure, reply `<iq id=… to="s.whatsapp.net" type="error"><error code="401" text="not-authorized"/></iq>`.
+
+The prefixes are `[6,0]` account, `[6,1]` device, `[6,5]` and `[6,6]` hosted, and `[6,2]` key-index list.
+
+## Login of a paired device
+- The client payload is the base fields plus:
+  - `username`, the user part of the device JID as an integer;
+  - `device`, the device id;
+  - `pull`, which asks for queued offline stanzas;
+  - optionally `push_name`.
+- It carries no `device_pairing_data`.
+- The reference client can also log in by LID, setting `product = WHATSAPP_LID` and putting the LID user in `username`, and it falls back to the phone number when that is rejected.
+- After pairing, the server is expected to close with `stream:error code=515`, and the client reconnects with the login payload *(confirm)*.
 
 ## XEdDSA
 - XEdDSA is implemented from the Signal XEdDSA specification. Verification also accepts signatures that carry the Edwards sign bit in the top bit of byte 63.

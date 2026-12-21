@@ -163,6 +163,23 @@ impl ClientConfig {
         }
     }
 
+    /// Payload for logging in as an already paired device (by phone-number
+    /// JID). `pull` asks the server to deliver queued offline stanzas.
+    pub fn login_payload(
+        &self,
+        jid: &crate::jid::Jid,
+        push_name: Option<&str>,
+        pull: bool,
+    ) -> Result<Vec<u8>, Error> {
+        let username: u64 = jid.user.parse().map_err(|_| Error::InvalidJid)?;
+        let mut payload = self.base_payload();
+        payload.username = Some(username);
+        payload.device = Some(u32::from(jid.device));
+        payload.pull = Some(pull);
+        payload.push_name = push_name.filter(|n| !n.is_empty()).map(str::to_owned);
+        Ok(payload.encode_to_vec())
+    }
+
     /// Payload for registering a new linked device (before pairing).
     pub fn registration_payload(&self, keys: &DeviceKeys) -> Vec<u8> {
         let build_hash = Md5::digest(self.version_string().as_bytes()).to_vec();
@@ -314,6 +331,23 @@ mod tests {
         let ua = p.user_agent.unwrap();
         assert_eq!(ua.platform, Some(Platform::Web as i32));
         assert_eq!(ua.app_version.unwrap().secondary, Some(3000));
+    }
+
+    #[test]
+    fn login_payload_fields() {
+        let jid: crate::jid::Jid = "573001234567:9@s.whatsapp.net".parse().unwrap();
+        let p = ClientPayload::decode(
+            ClientConfig::default()
+                .login_payload(&jid, Some("x"), true)
+                .unwrap()
+                .as_slice(),
+        )
+        .unwrap();
+        assert_eq!(p.username, Some(573_001_234_567));
+        assert_eq!(p.device, Some(9));
+        assert_eq!(p.pull, Some(true));
+        assert_eq!(p.passive, Some(false));
+        assert!(p.device_pairing_data.is_none());
     }
 
     /// Full handshake against an in-process mock server.

@@ -11,6 +11,7 @@ pub mod frame;
 pub mod jid;
 pub mod login;
 pub mod noise;
+pub mod pairing;
 pub mod xeddsa;
 
 /// Errors from the protocol core.
@@ -55,4 +56,10 @@ pub enum Error {
     InvalidCertificate,
     #[error("malformed handshake message")]
     InvalidHandshake,
+    #[error("malformed pairing request")]
+    InvalidPairing,
+    #[error("pairing HMAC does not match the QR secret")]
+    PairingHmacMismatch,
+    #[error("invalid account signature on the device identity")]
+    PairingAccountSignature,
 }

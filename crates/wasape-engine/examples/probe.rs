@@ -1,11 +1,12 @@
-//! Phase 0 probe: connect to WhatsApp, run the handshake, verify the server
-//! certificate, register as a new device and print the nodes the server sends.
-//! If the server asks to pair, the pairing QR code is printed.
+//! Phase 0 probe: connect to WhatsApp, verify the server certificate and
+//! either pair a new device (QR code) or log in with a saved session.
 //!
 //! cargo run -p wasape-engine --example probe [seconds]
 //!
-//! Keys are generated per run and never stored: this only probes the protocol.
+//! The session (private keys!) is kept in `.wasape/session.json`, or in the
+//! file named by `WASAPE_SESSION`. Delete it to pair again. Use a test number.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -13,16 +14,113 @@ use futures_util::{SinkExt, StreamExt};
 use qrcode::render::unicode;
 use qrcode::QrCode;
 use rand::rngs::OsRng;
+use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use wasape_core::binary::{self, Node};
 use wasape_core::consts::CONN_HEADER;
 use wasape_core::frame::{FrameDecoder, FrameEncoder};
 use wasape_core::login::{ClientConfig, ClientHandshake, DeviceKeys};
-use wasape_core::noise::KeyPair;
+use wasape_core::noise::{KeyPair, Transport};
+use wasape_core::pairing::{self, PairSuccess};
+use wasape_engine::session::Session;
 
 const URL: &str = "wss://web.whatsapp.com/ws/chat";
+/// How long each pairing QR is shown before moving to the next ref.
+const QR_ROTATE: Duration = Duration::from_secs(20);
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct Conn {
+    ws: Ws,
+    enc: FrameEncoder,
+    dec: FrameDecoder,
+    transport: Transport,
+}
+
+impl Conn {
+    async fn open(keys: &DeviceKeys, payload: &[u8]) -> Result<Self> {
+        let mut req = URL.into_client_request()?;
+        req.headers_mut().insert(
+            "Origin",
+            HeaderValue::from_static("https://web.whatsapp.com"),
+        );
+        let (mut ws, resp) = tokio_tungstenite::connect_async(req)
+            .await
+            .context("websocket connect")?;
+        println!("connected: HTTP {}", resp.status());
+
+        let mut enc = FrameEncoder::new(CONN_HEADER.to_vec());
+        let mut dec = FrameDecoder::new();
+        let mut hs = ClientHandshake::new(keys.noise.clone(), KeyPair::generate(&mut OsRng));
+        let mut out = Vec::new();
+        enc.encode(&hs.client_hello()?, &mut out)?;
+        ws.send(WsMessage::Binary(out.into())).await?;
+
+        let hello = next_frame(&mut ws, &mut dec).await?;
+        let chain = hs.read_server_hello(&hello).context("server hello")?;
+        println!(
+            "server certificate OK: intermediate serial {}, leaf serial {}",
+            chain.intermediate.serial, chain.leaf.serial
+        );
+        let (finish, transport) = hs.client_finish(payload)?;
+        let mut out = Vec::new();
+        enc.encode(&finish, &mut out)?;
+        ws.send(WsMessage::Binary(out.into())).await?;
+        Ok(Self {
+            ws,
+            enc,
+            dec,
+            transport,
+        })
+    }
+
+    async fn recv(&mut self) -> Result<Node> {
+        let frame = next_frame(&mut self.ws, &mut self.dec).await?;
+        let plain = self.transport.decrypt(&frame).context("decrypt frame")?;
+        binary::decode_frame(&plain).context("decode node")
+    }
+
+    async fn send(&mut self, node: &Node) -> Result<()> {
+        let mut out = Vec::new();
+        self.enc.encode(
+            &self.transport.encrypt(&binary::encode_frame(node)?)?,
+            &mut out,
+        )?;
+        self.ws.send(WsMessage::Binary(out.into())).await?;
+        println!("-> {node}");
+        Ok(())
+    }
+}
+
+fn show_qr(keys: &DeviceKeys, reference: &str) -> Result<()> {
+    let code = QrCode::new(keys.qr_code(reference, None).as_bytes())
+        .map_err(|e| anyhow::anyhow!("qr: {e:?}"))?;
+    println!(
+        "{}",
+        code.render::<unicode::Dense1x2>().quiet_zone(true).build()
+    );
+    println!("   scan with WhatsApp > Linked devices > Link a device");
+    Ok(())
+}
+
+fn ack(node: &Node) -> Node {
+    let mut a = Node::new("iq")
+        .attr("type", "result")
+        .attr("to", "s.whatsapp.net");
+    if let Some(id) = node.get_attr("id") {
+        a = a.attr("id", id);
+    }
+    a
+}
+
+enum End {
+    /// The server asked us to reconnect (e.g. after pairing).
+    Reconnect,
+    Stop,
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -33,101 +131,132 @@ async fn main() -> Result<()> {
     let seconds: u64 = std::env::args()
         .nth(1)
         .and_then(|s| s.parse().ok())
-        .unwrap_or(30);
-    let cfg = ClientConfig::default();
-    let keys = DeviceKeys::generate(&mut OsRng);
-    println!("client version {}", cfg.version_string());
-
-    let mut req = URL.into_client_request()?;
-    req.headers_mut().insert(
-        "Origin",
-        HeaderValue::from_static("https://web.whatsapp.com"),
-    );
-    let (mut ws, resp) = tokio_tungstenite::connect_async(req)
-        .await
-        .context("websocket connect")?;
-    println!("connected: HTTP {}", resp.status());
-
-    let mut enc = FrameEncoder::new(CONN_HEADER.to_vec());
-    let mut dec = FrameDecoder::new();
-    let mut hs = ClientHandshake::new(keys.noise.clone(), KeyPair::generate(&mut OsRng));
-
-    let mut out = Vec::new();
-    enc.encode(&hs.client_hello()?, &mut out)?;
-    ws.send(WsMessage::Binary(out.into())).await?;
-
-    let hello = next_frame(&mut ws, &mut dec).await?;
-    if std::env::var_os("PROBE_DEBUG").is_some() {
-        use prost::Message;
-        let m = wasape_proto::pb::wa6::HandshakeMessage::decode(hello.as_slice())?;
-        if let Some(sh) = &m.server_hello {
-            let len = |v: &Option<Vec<u8>>| v.as_ref().map(|b| b.len());
-            println!(
-                "server hello: ephemeral {:?}, static {:?}, payload {:?}, extended_static {:?}, padding {:?}, extended_ciphertext {:?}",
-                len(&sh.ephemeral), len(&sh.r#static), len(&sh.payload),
-                len(&sh.extended_static), len(&sh.padding_bytes), len(&sh.extended_ciphertext)
-            );
-        }
+        .unwrap_or(60);
+    let path = std::env::var_os("WASAPE_SESSION")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".wasape/session.json"));
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
     }
-    let chain = hs.read_server_hello(&hello).context("server hello")?;
+    let mut session = match Session::load(&path)? {
+        Some(s) => s,
+        None => {
+            let s = Session::new(DeviceKeys::generate(&mut OsRng));
+            s.save(&path)?;
+            s
+        }
+    };
+    let cfg = ClientConfig::default();
     println!(
-        "server certificate OK: intermediate serial {}, leaf serial {} (not_after {:?})",
-        chain.intermediate.serial, chain.leaf.serial, chain.leaf.not_after
+        "client version {}, session {}",
+        cfg.version_string(),
+        path.display()
     );
 
-    let (finish, mut transport) = hs.client_finish(&cfg.registration_payload(&keys))?;
-    let mut out = Vec::new();
-    enc.encode(&finish, &mut out)?;
-    ws.send(WsMessage::Binary(out.into())).await?;
-    println!("handshake complete, registration sent\n");
-
-    let deadline = tokio::time::sleep(Duration::from_secs(seconds));
-    tokio::pin!(deadline);
-    loop {
-        let frame = tokio::select! {
-            _ = &mut deadline => { println!("\n(time limit reached)"); break; }
-            f = next_frame(&mut ws, &mut dec) => match f { Ok(f) => f, Err(e) => { println!("\nconnection ended: {e:#}"); break; } },
-        };
-        let plain = transport.decrypt(&frame).context("decrypt frame")?;
-        let node = binary::decode_frame(&plain).context("decode node")?;
-        println!("<- {node}");
-
-        if node.tag == "iq" && node.get_attr("type") == Some("set") {
-            if let Some(pair) = node.child("pair-device") {
-                let refs: Vec<_> = pair
-                    .child_nodes()
-                    .iter()
-                    .filter_map(|r| {
-                        r.content_bytes()
-                            .map(|b| String::from_utf8_lossy(b).into_owned())
-                    })
-                    .collect();
-                println!("   pair-device with {} refs", refs.len());
-                if let Some(first) = refs.first() {
-                    let qr = keys.qr_code(first, None);
-                    let code =
-                        QrCode::new(qr.as_bytes()).map_err(|e| anyhow::anyhow!("qr: {e:?}"))?;
-                    println!(
-                        "{}",
-                        code.render::<unicode::Dense1x2>().quiet_zone(true).build()
-                    );
-                    println!("   scan with WhatsApp > Linked devices > Link a device");
-                }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+    for _attempt in 0..3 {
+        match run(&cfg, &mut session, &path, deadline).await? {
+            End::Reconnect => {
+                println!("\nreconnecting…\n");
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            // Acknowledge the server's iq.
-            let mut ack = Node::new("iq")
-                .attr("type", "result")
-                .attr("to", "s.whatsapp.net");
-            if let Some(id) = node.get_attr("id") {
-                ack = ack.attr("id", id);
-            }
-            let mut out = Vec::new();
-            enc.encode(&transport.encrypt(&binary::encode_frame(&ack)?)?, &mut out)?;
-            ws.send(WsMessage::Binary(out.into())).await?;
-            println!("-> {ack}");
+            End::Stop => break,
         }
     }
     Ok(())
+}
+
+async fn run(
+    cfg: &ClientConfig,
+    session: &mut Session,
+    path: &std::path::Path,
+    deadline: tokio::time::Instant,
+) -> Result<End> {
+    let payload = match session.account.as_ref().and_then(|a| a.jid.as_ref()) {
+        Some(jid) => {
+            println!("logging in as {jid}");
+            cfg.login_payload(jid, None, true)?
+        }
+        None => {
+            println!("registering a new device");
+            cfg.registration_payload(&session.keys)
+        }
+    };
+    let mut conn = Conn::open(&session.keys, &payload).await?;
+    println!("handshake complete\n");
+
+    let mut refs: Vec<String> = Vec::new();
+    let mut next_ref = 0usize;
+    let mut rotate = tokio::time::interval(QR_ROTATE);
+    loop {
+        let node = tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => { println!("\n(time limit reached)"); return Ok(End::Stop); }
+            _ = rotate.tick(), if !refs.is_empty() => {
+                if next_ref < refs.len() { show_qr(&session.keys, &refs[next_ref])?; next_ref += 1; }
+                else { println!("   no more QR refs; the server will send new ones or close"); refs.clear(); }
+                continue;
+            }
+            n = conn.recv() => match n { Ok(n) => n, Err(e) => { println!("\nconnection ended: {e:#}"); return Ok(End::Stop); } },
+        };
+        println!("<- {node}");
+
+        if let Some(ps) = PairSuccess::parse(&node) {
+            let ps = ps.context("pair-success")?;
+            let outcome = pairing::complete(&session.keys, &ps);
+            conn.send(&outcome.reply).await?;
+            let account = outcome.result.context("pairing rejected")?;
+            println!(
+                "\nPAIRED: {} (lid {}), phone platform {:?}",
+                account
+                    .jid
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
+                account.lid,
+                account.platform
+            );
+            session.account = Some(account);
+            session.save(path)?;
+            println!("session saved to {}\n", path.display());
+            refs.clear();
+            continue;
+        }
+
+        match (node.tag.as_str(), node.get_attr("type")) {
+            ("iq", Some("set")) => {
+                if let Some(pair) = node.child("pair-device") {
+                    refs = pair
+                        .child_nodes()
+                        .iter()
+                        .filter_map(|r| {
+                            r.content_bytes()
+                                .map(|b| String::from_utf8_lossy(b).into_owned())
+                        })
+                        .collect();
+                    next_ref = 0;
+                    rotate.reset_immediately();
+                    println!("   pair-device with {} refs", refs.len());
+                }
+                conn.send(&ack(&node)).await?;
+            }
+            ("iq", Some("get")) if node.get_attr("xmlns") == Some("urn:xmpp:ping") => {
+                conn.send(&ack(&node)).await?;
+            }
+            ("success", _) => println!("\nLOGGED IN\n"),
+            ("failure", _) => {
+                println!("\nlogin failure: {node}");
+                return Ok(End::Stop);
+            }
+            ("stream:error", _) => {
+                return Ok(if node.get_attr("code") == Some("515") {
+                    End::Reconnect
+                } else {
+                    End::Stop
+                });
+            }
+            _ => {}
+        }
+    }
 }
 
 async fn next_frame<S>(ws: &mut S, dec: &mut FrameDecoder) -> Result<Vec<u8>>

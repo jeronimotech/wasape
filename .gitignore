@@ -13,3 +13,6 @@
 /captures/
 __pycache__/
 *.pyc
+
+# Local sessions (private keys)
+/.wasape/
