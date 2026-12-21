@@ -43,8 +43,8 @@ fn media_json(m: &IncomingMedia) -> serde_json::Value {
 }
 
 /// Stores an incoming message (ignoring duplicates).
-pub async fn store_incoming(
-    pool: &SqlitePool,
+pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
     instance_id: &str,
     m: &IncomingMessage,
 ) -> Result<()> {
@@ -62,7 +62,7 @@ pub async fn store_incoming(
     .bind(m.media.as_ref().map(|x| media_json(x).to_string()))
     .bind(m.timestamp as i64)
     .bind(now())
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(())
 }
@@ -119,7 +119,33 @@ pub async fn download(
         .context("unknown media kind")?;
     let path = meta["directPath"].as_str().context("no direct path")?;
     let key = b64_field(&meta, "mediaKey").context("no media key")?;
-    let url = media::download_url(path, None)?;
+    let data = fetch_decrypt(
+        http,
+        path,
+        &key,
+        ty,
+        b64_field(&meta, "fileEncSha256").as_deref(),
+        b64_field(&meta, "fileSha256").as_deref(),
+    )
+    .await?;
+    Ok(Some(File {
+        data,
+        mimetype: meta["mimetype"].as_str().map(str::to_owned),
+        file_name: meta["fileName"].as_str().map(str::to_owned),
+    }))
+}
+
+/// Downloads an encrypted file from the media host and decrypts it,
+/// checking its MAC and, when given, both hashes.
+pub async fn fetch_decrypt(
+    http: &reqwest::Client,
+    direct_path: &str,
+    key: &[u8],
+    ty: MediaType,
+    enc_sha256: Option<&[u8]>,
+    sha256: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let url = media::download_url(direct_path, None)?;
     let resp = http.get(&url).header("Origin", ORIGIN).send().await?;
     if !resp.status().is_success() {
         bail!("media host answered HTTP {}", resp.status());
@@ -131,18 +157,10 @@ pub async fn download(
         bail!("file too large");
     }
     let blob = resp.bytes().await?;
-    let data = media::decrypt(
-        &blob,
-        &key,
-        ty,
-        b64_field(&meta, "fileEncSha256").as_deref(),
-        b64_field(&meta, "fileSha256").as_deref(),
-    )?;
-    Ok(Some(File {
-        data,
-        mimetype: meta["mimetype"].as_str().map(str::to_owned),
-        file_name: meta["fileName"].as_str().map(str::to_owned),
-    }))
+    if blob.len() > MAX_DOWNLOAD_BYTES {
+        bail!("file too large");
+    }
+    Ok(media::decrypt(&blob, key, ty, enc_sha256, sha256)?)
 }
 
 /// Where an uploaded file lives.

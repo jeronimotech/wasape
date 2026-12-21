@@ -24,6 +24,8 @@ pub enum MediaType {
     Ptt,
     Document,
     Sticker,
+    /// A history sync chunk from our own phone.
+    History,
 }
 
 impl MediaType {
@@ -34,6 +36,7 @@ impl MediaType {
             Self::Video => b"WhatsApp Video Keys",
             Self::Audio | Self::Ptt => b"WhatsApp Audio Keys",
             Self::Document => b"WhatsApp Document Keys",
+            Self::History => b"WhatsApp History Keys",
         }
     }
 
@@ -46,6 +49,7 @@ impl MediaType {
             Self::Ptt => "/mms/ptt",
             Self::Document => "/mms/document",
             Self::Sticker => "/mms/sticker",
+            Self::History => "/mms/md-msg-hist",
         }
     }
 
@@ -58,6 +62,7 @@ impl MediaType {
             "ptt" => Self::Ptt,
             "document" => Self::Document,
             "sticker" => Self::Sticker,
+            "md-msg-hist" => Self::History,
             _ => return None,
         })
     }
@@ -70,6 +75,7 @@ impl MediaType {
             Self::Ptt => "ptt",
             Self::Document => "document",
             Self::Sticker => "sticker",
+            Self::History => "md-msg-hist",
         }
     }
 }

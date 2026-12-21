@@ -37,6 +37,7 @@ pub fn event_type(e: &Event) -> &'static str {
         Event::Message(_) => "message.received",
         Event::Receipt(r) if r.from_own_account => "message.self_receipt",
         Event::Receipt(_) => "message.receipt",
+        Event::HistorySync(_) => "history.notice",
     }
 }
 
@@ -100,10 +101,34 @@ impl Manager {
         let mut events = client.subscribe();
         let pool = self.pool.clone();
         let instance = id.to_owned();
+        let weak = Arc::downgrade(&client);
+        // History chunks are applied one at a time, in order, off the event loop.
+        let (hist_tx, mut hist_rx) =
+            tokio::sync::mpsc::unbounded_channel::<Box<wasape_engine::HistoryNotice>>();
+        {
+            let (pool, instance, weak) = (pool.clone(), instance.clone(), weak.clone());
+            tokio::spawn(async move {
+                let Ok(http) = crate::media::http() else {
+                    return;
+                };
+                while let Some(n) = hist_rx.recv().await {
+                    let Some(client) = weak.upgrade() else { break };
+                    if let Err(e) =
+                        crate::history::apply(&pool, &http, &client, &instance, &n).await
+                    {
+                        tracing::warn!(%instance, id = %n.id, "history chunk: {e:#}");
+                    }
+                }
+            });
+        }
         let forwarder = tokio::spawn(async move {
             loop {
                 match events.recv().await {
                     Ok(e) => {
+                        if let Event::HistorySync(n) = &e {
+                            let _ = hist_tx.send(n.clone());
+                            continue;
+                        }
                         let data = match &e {
                             Event::Message(m) => {
                                 if let Err(err) =

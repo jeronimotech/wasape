@@ -4,6 +4,7 @@
 pub mod api;
 pub mod db;
 pub mod governor;
+pub mod history;
 pub mod instances;
 pub mod media;
 pub mod queue;

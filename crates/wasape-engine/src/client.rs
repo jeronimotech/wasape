@@ -87,6 +87,89 @@ pub enum Event {
     },
     Message(Box<IncomingMessage>),
     Receipt(Receipt),
+    /// A chunk of chat history from our own phone, to download and apply.
+    /// Once applied, send [`HistoryNotice::receipt`] with [`Client::send_node`].
+    HistorySync(Box<HistoryNotice>),
+}
+
+/// A history sync notification. Only accepted from our own devices.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryNotice {
+    pub id: String,
+    /// `INITIAL_BOOTSTRAP`, `RECENT`, `PUSH_NAME`, `FULL`, `ON_DEMAND`, …
+    pub sync_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chunk_order: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u32>,
+    #[serde(skip)]
+    pub direct_path: Option<String>,
+    #[serde(skip)]
+    pub media_key: Vec<u8>,
+    #[serde(skip)]
+    pub file_enc_sha256: Option<Vec<u8>>,
+    #[serde(skip)]
+    pub file_sha256: Option<Vec<u8>>,
+    /// The (compressed) chunk itself, when the phone sent it inline.
+    #[serde(skip)]
+    pub inline_payload: Option<Vec<u8>>,
+    /// The `hist_sync` receipt that tells the phone this chunk is applied.
+    #[serde(skip)]
+    pub receipt: Option<Node>,
+}
+
+/// `InitialStatusV3` → `INITIAL_STATUS_V3`, as the protobuf names them.
+fn screaming_snake(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_uppercase());
+    }
+    out
+}
+
+fn history_notice(
+    session: &Session,
+    node: &Node,
+    sender: &str,
+    m: &Message,
+) -> Option<HistoryNotice> {
+    use wasape_proto::pb::history_sync::history_sync::HistorySyncType;
+    let n = m
+        .protocol_message
+        .as_ref()?
+        .history_sync_notification
+        .as_ref()?;
+    let sender_user = sender.parse::<Jid>().ok()?.user;
+    if !own_users(session).contains(&sender_user) {
+        tracing::warn!(%sender, "history sync notice from another account: ignored");
+        return None;
+    }
+    let sync_type = n
+        .sync_type
+        .and_then(|t| HistorySyncType::try_from(t).ok())
+        .map(|t| screaming_snake(&format!("{t:?}")))
+        .unwrap_or_else(|| "UNKNOWN".into());
+    let receipt =
+        (sync_type != "INITIAL_STATUS_V3").then(|| stanza::receipt(node, ReceiptType::HistSync));
+    Some(HistoryNotice {
+        id: node.get_attr("id").unwrap_or_default().to_owned(),
+        sync_type,
+        chunk_order: n.chunk_order,
+        progress: n.progress,
+        direct_path: n.direct_path.clone(),
+        media_key: n.media_key.clone().unwrap_or_default(),
+        file_enc_sha256: n.file_enc_sha256.clone(),
+        file_sha256: n.file_sha256.clone(),
+        inline_payload: n
+            .initial_hist_bootstrap_inline_payload
+            .clone()
+            .filter(|p| !p.is_empty()),
+        receipt,
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -218,6 +301,10 @@ enum Command {
         node: Node,
         reply: oneshot::Sender<Result<Node>>,
     },
+    Node {
+        node: Node,
+        reply: oneshot::Sender<Result<()>>,
+    },
     Stop,
 }
 
@@ -313,6 +400,16 @@ impl Client {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Command::Iq { node, reply })
+            .await
+            .map_err(|_| anyhow!("client stopped"))?;
+        rx.await.map_err(|_| anyhow!("client stopped"))?
+    }
+
+    /// Sends a stanza as is (no reply expected), such as a receipt.
+    pub async fn send_node(&self, node: Node) -> Result<()> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Node { node, reply })
             .await
             .map_err(|_| anyhow!("client stopped"))?;
         rx.await.map_err(|_| anyhow!("client stopped"))?
@@ -444,6 +541,9 @@ impl<S: Store> Runner<S> {
                 Some(Command::Iq { reply, .. }) => {
                     let _ = reply.send(Err(anyhow!("not connected")));
                 }
+                Some(Command::Node { reply, .. }) => {
+                    let _ = reply.send(Err(anyhow!("not connected")));
+                }
             }
         }
     }
@@ -507,6 +607,14 @@ impl<S: Store> Runner<S> {
                             let r = if connected {
                                 let node = node.attr("id", conn.id());
                                 conn.iq(&node).await
+                            } else {
+                                Err(anyhow!("not connected"))
+                            };
+                            let _ = reply.send(r);
+                        }
+                        Some(Command::Node { node, reply }) => {
+                            let r = if connected {
+                                conn.send(&node).await
                             } else {
                                 Err(anyhow!("not connected"))
                             };
@@ -655,6 +763,9 @@ impl<S: Store> Runner<S> {
                 Ok(m) => {
                     if let Some(msg) = incoming(session, node, &d.sender, m) {
                         self.emit(Event::Message(Box::new(msg)));
+                    } else if let Some(h) = history_notice(session, node, &d.sender, m) {
+                        tracing::info!(sync_type = %h.sync_type, chunk = ?h.chunk_order, progress = ?h.progress, "history sync notice");
+                        self.emit(Event::HistorySync(Box::new(h)));
                     }
                 }
                 Err(e) => {
@@ -845,6 +956,16 @@ fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option
     })
 }
 
+/// The kind, text (or caption) and attachment of user content; `None` for
+/// protocol-only messages.
+pub fn describe_content(m: &Message) -> Option<(String, Option<String>, Option<IncomingMedia>)> {
+    if let Some((media, caption)) = media_of(m) {
+        return Some((media.kind.clone(), caption, Some(media)));
+    }
+    let (kind, text) = content_kind(m)?;
+    Some((kind, text, None))
+}
+
 /// (kind, text) of user content, or `None` for protocol-only messages.
 fn content_kind(m: &Message) -> Option<(String, Option<String>)> {
     if let Some(t) = &m.conversation {
@@ -926,6 +1047,16 @@ fn to_camel(s: &str) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_type_names() {
+        assert_eq!(screaming_snake("InitialStatusV3"), "INITIAL_STATUS_V3");
+        assert_eq!(
+            screaming_snake("RecentConversationsOnDemand"),
+            "RECENT_CONVERSATIONS_ON_DEMAND"
+        );
+        assert_eq!(screaming_snake("PushName"), "PUSH_NAME");
+    }
 
     #[test]
     fn backoff_grows_and_caps() {

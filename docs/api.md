@@ -60,6 +60,9 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | POST | `/v1/instances/{id}/messages` | Queue: `{"type": "text", "to": "+57 300 …" \| "…@lid" \| "…@s.whatsapp.net" \| "…@g.us", "text": "…", "idempotencyKey"?: "…"}` |
 | GET | `/v1/instances/{id}/messages/{msg}` | A queued or sent message and its status |
 | GET | `/v1/instances/{id}/messages/{msg}/media` | Download a received attachment, decrypted |
+| GET | `/v1/instances/{id}/chats` | Chats from history sync, pinned and most recent first |
+| GET | `/v1/instances/{id}/chats/{chat}/messages?before=&limit=` | Stored messages of a chat, newest first |
+| GET | `/v1/instances/{id}/contacts` | Contact names learned from history |
 | GET | `/v1/instances/{id}/outbox?status=&limit=` | Recent outgoing messages, newest first |
 | DELETE | `/v1/instances/{id}/outbox/{msg}` | Cancel a queued message (409 once it is sending or sent) |
 | GET | `/v1/instances/{id}/limits` | Send limits and current usage |
@@ -88,6 +91,14 @@ encrypted, when it is sent. A voice note must be Ogg/Opus to play as one.
 Received media arrive in `message.received` with `kind` (`image`, `video`, `audio`, `ptt`,
 `document`, `sticker`), `text` (the caption) and `media` (`mimetype`, `fileName`,
 `fileLength`, `seconds`, and `url`, the API path that downloads and decrypts it).
+
+## History
+
+Right after pairing, the phone sends the recent chat history in chunks. Each chunk is
+downloaded, decrypted and stored (chats, messages, contact names), and reported with a
+`history.sync` webhook: `syncType`, `chunkOrder`, `progress` (%), `status` (`applied` or
+`failed`), and the number of `chats`, `messages` and `pushNames`. Then read it with
+`GET …/chats` and `GET …/chats/{chat}/messages`. Messages received live are stored too.
 
 ## Sending: queue and governor
 
@@ -141,5 +152,6 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `message.failed` | A queued message gave up (`id`, `chat`, `error`, `detail`) |
 | `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |
 | `message.self_receipt` | Our own account's devices syncing what they did: e.g. the phone read an incoming message (`kind: read`), or `kind: sender` when our phone got a copy of a message we sent |
+| `history.sync` | A chunk of chat history from the phone was applied (or failed); see History |
 
 `events` on the webhook limits deliveries to those types (`["*"]` or omitted: all).

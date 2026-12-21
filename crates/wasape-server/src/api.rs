@@ -41,6 +41,9 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/messages", post(send_message))
         .route("/instances/{id}/messages/{msg}", get(get_message))
         .route("/instances/{id}/messages/{msg}/media", get(get_media))
+        .route("/instances/{id}/chats", get(list_chats))
+        .route("/instances/{id}/chats/{chat}/messages", get(chat_messages))
+        .route("/instances/{id}/contacts", get(list_contacts))
         .route("/instances/{id}/outbox", get(list_outbox))
         .route(
             "/instances/{id}/outbox/{msg}",
@@ -638,6 +641,48 @@ async fn get_message(
 struct OutboxQuery {
     status: Option<String>,
     limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PageQuery {
+    limit: Option<i64>,
+    before: Option<i64>,
+}
+
+async fn list_chats(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+    Ok(Json(
+        json!({ "data": crate::history::list_chats(&state.pool, &id, limit).await? }),
+    ))
+}
+
+async fn chat_messages(
+    AxState(state): AxState<AppState>,
+    Path((id, chat)): Path<(String, String)>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let jid = parse_chat(&chat)
+        .ok_or_else(|| Problem::bad_request("chat must be a JID or a phone number"))?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let data =
+        crate::history::chat_messages(&state.pool, &id, &jid.to_string(), q.before, limit).await?;
+    Ok(Json(json!({ "data": data })))
+}
+
+async fn list_contacts(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    Ok(Json(
+        json!({ "data": crate::history::list_contacts(&state.pool, &id).await? }),
+    ))
 }
 
 async fn list_outbox(
