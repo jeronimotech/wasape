@@ -1,0 +1,13 @@
+/target
+*.db
+*.sqlite
+.env
+.env.*
+# Never commit captures, dumps or third-party binaries (see CONTRIBUTING.md)
+*.pcap
+*.pcapng
+*.dmg
+*.apk
+*.ipa
+*.exe
+/captures/
