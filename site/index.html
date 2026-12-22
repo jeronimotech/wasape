@@ -39,6 +39,7 @@
     <a class="brand" href="index.html" aria-label="wasape home"><img src="assets/mark.svg" alt="" width="30" height="30">wasape</a>
     <nav class="nav" aria-label="Main">
       <a class="sec" href="#features">Features</a>
+      <a class="sec" href="/guides/claude-code/">Claude Code</a>
       <a class="sec" href="/docs/">Documentation</a>
       <a class="sec" href="/guides/">Deploy</a>
       <a class="sec" href="/pricing/">Pricing</a>
@@ -94,6 +95,36 @@
       <li><h3>Many numbers, one server</h3><p>Each number is an instance with its own session, send queue, limits and webhook. Add as many as your server and your use case can sustain.</p></li>
       <li><h3>Careful by default</h3><p>A send governor paces every number with random gaps and per-minute, hour and day limits. Messages wait in a durable queue instead of being dropped or fired off in bursts.</p></li>
     </ul>
+  </div>
+</section>
+
+<section class="code-wa" id="claude-code" aria-labelledby="cc-title">
+  <div class="wrap">
+    <div class="say">
+      <h2 id="cc-title">Claude Code, on your WhatsApp</h2>
+      <p class="lede">It works on your computer; you talk to it from your phone. Ask, approve and get the result in a chat, wherever you are.</p>
+      <ul>
+        <li><h3>A group for each project</h3><p>Three folders open, three groups, three agents. They do not get mixed up.</p></li>
+        <li><h3>Permissions with a thumb</h3><p>It asks before running something, and you react with 👍 or 👎.</p></li>
+        <li><h3>It obeys only you</h3><p>The server checks who writes. What others say never reaches your computer.</p></li>
+      </ul>
+      <div class="actions"><a class="btn primary" href="https://app.wasape.com/panel#dev">Open a free account</a><a class="btn" href="/guides/claude-code/">How to set it up</a></div>
+      <p class="fine">The Dev plan is free and needs no invitation. The plugin is <a href="https://github.com/jeronimotech/wasape-claude">open source</a>, and neither it nor wasape is affiliated with Anthropic.</p>
+    </div>
+    <figure aria-label="Example: three WhatsApp groups, one for each project. In one, Claude asks for permission to run the tests and gets a thumbs up.">
+      <ul class="groups">
+        <li class="on"><b>Claude · store-api</b><span>All 48 tests pass</span></li>
+        <li><b>Claude · website</b><span>I changed the header. Shall I commit it?</span></li>
+        <li><b>Claude · mobile-app</b><span>Closed on your computer</span></li>
+      </ul>
+      <div class="scr chat">
+        <p class="bar">Claude · store-api</p>
+        <p class="b me">Why do the payment tests fail?</p>
+        <p class="b them">The tax is rounded twice. I fixed it in <i>total.ts</i>.</p>
+        <p class="b them ask">🔐 Claude wants to use <b>Bash</b><code>npm test</code><span class="re">👍</span></p>
+        <p class="b them">Done: all 48 tests pass.</p>
+      </div>
+    </figure>
   </div>
 </section>
 

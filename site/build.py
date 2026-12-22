@@ -30,7 +30,7 @@ UI = {
     "en": {
         "home": "", "docs": "docs/", "guides": "guides/", "pricing": "pricing/", "api": "docs/api/", "agents": "docs/agents/", "terms": "terms/", "privacy": "privacy/",
         "skip": "Skip to content", "homelabel": "wasape home", "main": "Main", "other": "Español", "otherlang": "es",
-        "nav": [("Features", "#features"), ("Documentation", "docs/"), ("Deploy", "guides/"), ("Pricing", "pricing/")],
+        "nav": [("Features", "#features"), ("Claude Code", "guides/claude-code/"), ("Documentation", "docs/"), ("Deploy", "guides/"), ("Pricing", "pricing/")],
         "signin": "Sign in", "on": "On this page", "all": "All the guides", "crumb": "You are here", "docsname": "Documentation", "guidesname": "Deploy wasape",
         "checked": "How we checked this", "updated": "Updated", "md": "Read as Markdown", "edit": "Suggest a change", "copy": "Copy", "copied": "Copied",
         "legal": 'wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp\'s Terms of Service and can get numbers banned; you are responsible for how you use this software.',
@@ -39,7 +39,7 @@ UI = {
     "es": {
         "home": "es/", "docs": "es/docs/", "guides": "es/guias/", "pricing": "es/precios/", "api": "docs/api/", "agents": "es/docs/agentes/", "terms": "es/terminos/", "privacy": "es/privacidad/",
         "skip": "Saltar al contenido", "homelabel": "Inicio de wasape", "main": "Principal", "other": "English", "otherlang": "en",
-        "nav": [("Funciones", "es/#funciones"), ("Documentación", "es/docs/"), ("Desplegar", "es/guias/"), ("Precios", "es/precios/")],
+        "nav": [("Funciones", "es/#funciones"), ("Claude Code", "es/guias/claude-code/"), ("Documentación", "es/docs/"), ("Desplegar", "es/guias/"), ("Precios", "es/precios/")],
         "signin": "Entrar", "on": "En esta página", "all": "Todas las guías", "crumb": "Estás aquí", "docsname": "Documentación", "guidesname": "Desplegar wasape",
         "checked": "Cómo comprobamos esto", "updated": "Actualizada", "md": "Leer en Markdown", "edit": "Sugerir un cambio", "copy": "Copiar", "copied": "Copiado",
         "legal": 'wasape es un proyecto no oficial. No tiene relación con WhatsApp LLC ni con Meta Platforms, Inc., ni cuenta con su respaldo o patrocinio. "WhatsApp" es una marca registrada de WhatsApp LLC, usada aquí solo para describir compatibilidad. Usar clientes no oficiales puede violar los Términos de Servicio de WhatsApp y hacer que bloqueen tus números; tú respondes por el uso que le des.',
@@ -134,8 +134,10 @@ def head(lang: str, path: str, title: str, description: str, pair: str | None, l
 
 def shell(lang: str, path: str, pair: str | None, head_html: str, main: str) -> str:
     u = UI[lang]
+    # The longest that fits: a guide with an entry of its own is not "Deploy".
+    here = max((h for _, h in u["nav"] if path.startswith(h)), key=len, default="")
     nav = "\n".join(
-        f'      <a class="sec" href="/{h}"{" aria-current=page" if path.startswith(h) and not h.startswith("#") else ""}>{t}</a>' for t, h in u["nav"]
+        f'      <a class="sec" href="/{h}"{" aria-current=page" if h == here else ""}>{t}</a>' for t, h in u["nav"]
     )
     back = "/" + (pair if pair is not None else UI[u["otherlang"]]["docs"])
     return f"""<!DOCTYPE html>

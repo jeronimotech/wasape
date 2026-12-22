@@ -39,6 +39,7 @@
     <a class="brand" href="index.html" aria-label="Inicio de wasape"><img src="../assets/mark.svg" alt="" width="30" height="30">wasape</a>
     <nav class="nav" aria-label="Principal">
       <a class="sec" href="#funciones">Funciones</a>
+      <a class="sec" href="/es/guias/claude-code/">Claude Code</a>
       <a class="sec" href="/es/docs/">Documentación</a>
       <a class="sec" href="/es/guias/">Desplegar</a>
       <a class="sec" href="/es/precios/">Precios</a>
@@ -94,6 +95,36 @@
       <li><h3>Muchos números, un servidor</h3><p>Cada número es una instancia con su sesión, su cola de envío, sus límites y su webhook. Agrega todos los que tu servidor y tu caso de uso aguanten.</p></li>
       <li><h3>Prudente por defecto</h3><p>Un regulador de envíos marca el ritmo de cada número con pausas aleatorias y límites por minuto, hora y día. Los mensajes esperan en una cola persistente en vez de perderse o salir en ráfagas.</p></li>
     </ul>
+  </div>
+</section>
+
+<section class="code-wa" id="claude-code" aria-labelledby="cc-title">
+  <div class="wrap">
+    <div class="say">
+      <h2 id="cc-title">Claude Code, en tu WhatsApp</h2>
+      <p class="lede">Trabaja en tu computador y tú le hablas desde el teléfono. Pídele, aprueba y recibe el resultado en un chat, estés donde estés.</p>
+      <ul>
+        <li><h3>Un grupo por proyecto</h3><p>Tres carpetas abiertas, tres grupos, tres agentes. No se mezclan.</p></li>
+        <li><h3>Permisos con un pulgar</h3><p>Pregunta antes de ejecutar algo, y reaccionas con 👍 o 👎.</p></li>
+        <li><h3>Solo te obedece a ti</h3><p>El servidor comprueba quién escribe. Lo que digan otros nunca llega a tu computador.</p></li>
+      </ul>
+      <div class="actions"><a class="btn primary" href="https://app.wasape.com/panel#dev">Abrir cuenta gratis</a><a class="btn" href="/es/guias/claude-code/">Cómo configurarlo</a></div>
+      <p class="fine">El plan Dev es gratis y no necesita invitación. El plugin es de <a href="https://github.com/jeronimotech/wasape-claude">código abierto</a>, y ni él ni wasape tienen relación con Anthropic.</p>
+    </div>
+    <figure aria-label="Ejemplo: tres grupos de WhatsApp, uno por proyecto. En uno, Claude pide permiso para correr las pruebas y recibe un pulgar arriba.">
+      <ul class="groups">
+        <li class="on"><b>Claude · api-tienda</b><span>Las 48 pruebas pasan</span></li>
+        <li><b>Claude · sitio-web</b><span>Cambié el encabezado. ¿Lo guardo?</span></li>
+        <li><b>Claude · app-movil</b><span>Cerrado en tu computador</span></li>
+      </ul>
+      <div class="scr chat">
+        <p class="bar">Claude · api-tienda</p>
+        <p class="b me">¿Por qué fallan las pruebas de pagos?</p>
+        <p class="b them">El impuesto se redondea dos veces. Lo corregí en <i>total.ts</i>.</p>
+        <p class="b them ask">🔐 Claude quiere usar <b>Bash</b><code>npm test</code><span class="re">👍</span></p>
+        <p class="b them">Listo: las 48 pruebas pasan.</p>
+      </div>
+    </figure>
   </div>
 </section>
 
