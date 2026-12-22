@@ -247,6 +247,7 @@ impl Billing {
         };
         // The link fixes the amount; Bold may report it converted to pesos.
         let paid = &data["amount"];
+        tracing::info!(%reference, ?outcome, asked = amount, %currency, reported = %paid["total"], in_currency = %paid["currency"], "news from Bold");
         if outcome == Outcome::Approved
             && paid["currency"].as_str() == Some(currency.as_str())
             && paid["total"].as_f64().is_some_and(|t| t < amount as f64)

@@ -2709,6 +2709,7 @@ async fn bold_webhook(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     if !billing.signed(&body, signature) {
+        tracing::warn!("a webhook for Bold came with a wrong signature");
         return Err(Problem::new(
             StatusCode::UNAUTHORIZED,
             "bad_signature",
