@@ -49,6 +49,13 @@ const ES = {
   keyHint: 'Por ejemplo, el sistema que la usará', revoke: 'Revocar', revokeSure: 'Sí, revocar', revoked: 'Llave revocada',
   current: 'La que usas ahora', net: 'No hay conexión con wasape. Revisa tu internet e inténtalo de nuevo.',
   operator: 'Esta es la llave del servidor: ves los números de todas las cuentas.',
+  dvLink: '¿Usas Claude Code? Abre una cuenta gratis para manejarlo desde WhatsApp', dvTitle: 'Claude Code en tu WhatsApp, gratis',
+  dvText: 'El plan Dev incluye un número, un computador, tres proyectos y 1.500 mensajes al mes. Solo sirve para hablar con tu agente.',
+  dvPrivate: 'Si vinculas tu propio número, no miramos ni guardamos tus otros chats.', dvSend: 'Enviarme el enlace', dvEmail: 'Te enviamos un enlace para entrar. Sirve también si perdiste tu llave.',
+  dvSent: 'Revisa tu correo', dvSentText: (e) => `Si todo está bien, en un minuto te llega un enlace a ${e}. Mira también en spam.`,
+  dvFull: 'Ya no hay cupos', dvFullText: 'Quedaste en la lista de espera: te escribimos cuando se abra uno. Mientras tanto puedes correr wasape en tu computador, gratis y sin límites.', dvSelf: 'Cómo correrlo',
+  dvOpen: 'Abrir mi cuenta', dvOpenText: 'Vas a recibir tu llave. Si ya tenías una, dejará de servir.', dvPlan: 'Plan Dev, gratis: un número para hablar con tu agente. Se desconecta si pasas un mes sin usarlo.',
+  dvStats: (d) => `Plan Dev: ${d.accounts} de ${d.seats} cupos, ${d.connected} números en línea, ${d.agentsToday} agentes hoy, ${d.waiting} en espera.`, agForget: 'Quitar', agForgetSure: 'Sí, quitar', agForgotten: 'Proyecto quitado',
   agTitle: 'Claude Code por WhatsApp', agText: 'Escríbele a Claude Code desde tu teléfono. Cada proyecto tiene su propio grupo, y solo obedece a los teléfonos que autorices.',
   agNone: 'Todavía no hay computadores conectados.', agGuide: 'Cómo conectarlo', agObeys: (p) => `Obedece a ${p}`, agPerm: 'puede aprobar permisos', agNoPerm: 'los permisos se aprueban en el computador',
   agOpen: 'abierto', agShut: 'cerrado', agExposed: 'en pausa: hay alguien más en el grupo', agCut: 'Desconectar', agCutSure: 'Sí, desconectar', agCutDone: 'Computador desconectado',
@@ -119,6 +126,13 @@ const EN = {
   keyHint: 'For example, the system that will use it', revoke: 'Revoke', revokeSure: 'Yes, revoke', revoked: 'Key revoked',
   current: 'The one you are using', net: 'Cannot reach wasape. Check your internet and try again.',
   operator: 'This is the server’s key: you see the numbers of every account.',
+  dvLink: 'Do you use Claude Code? Open a free account to control it from WhatsApp', dvTitle: 'Claude Code on your WhatsApp, free',
+  dvText: 'The Dev plan includes one number, one computer, three projects and 1,500 messages a month. It is only for talking with your agent.',
+  dvPrivate: 'If you link your own number, we do not look at or keep your other chats.', dvSend: 'Send me the link', dvEmail: 'We send you a link to sign in. It also works if you lost your key.',
+  dvSent: 'Check your email', dvSentText: (e) => `If all is well, a link will reach ${e} in a minute. Look in spam too.`,
+  dvFull: 'There are no seats left', dvFullText: 'You are on the waiting list: we will write to you when one opens. Meanwhile you can run wasape on your computer, free and without limits.', dvSelf: 'How to run it',
+  dvOpen: 'Open my account', dvOpenText: 'You will get your key. If you already had one, it will stop working.', dvPlan: 'Dev plan, free: one number to talk with your agent. It disconnects if you go a month without using it.',
+  dvStats: (d) => `Dev plan: ${d.accounts} of ${d.seats} seats, ${d.connected} numbers online, ${d.agentsToday} agents today, ${d.waiting} waiting.`, agForget: 'Remove', agForgetSure: 'Yes, remove', agForgotten: 'Project removed',
   agTitle: 'Claude Code on WhatsApp', agText: 'Write to Claude Code from your phone. Each project has a group of its own, and it only obeys the phones you authorize.',
   agNone: 'No computers are connected yet.', agGuide: 'How to connect one', agObeys: (p) => `Obeys ${p}`, agPerm: 'can approve permissions', agNoPerm: 'permissions are approved on the computer',
   agOpen: 'open', agShut: 'closed', agExposed: 'paused: someone else is in the group', agCut: 'Disconnect', agCutSure: 'Yes, disconnect', agCutDone: 'Computer disconnected',
@@ -300,6 +314,7 @@ function signOut() {
 // ---- before signing in ---------------------------------------------------
 
 function enterPage() {
+  const free = el('p');
   const input = el('input', { type: 'password', autocomplete: 'current-password', required: true, spellcheck: 'false' });
   const keep = el('input', { type: 'checkbox' });
   gate(el('div', {}, el('h1', {}, T.enterTitle), el('p', { class: 'soft' }, T.enterText)),
@@ -315,7 +330,44 @@ function enterPage() {
       (keep.checked ? localStorage : sessionStorage).setItem('key', key);
       route();
     }, field(T.key, null, input), el('label', { class: 'check' }, keep, T.remember)),
-    el('p', { class: 'soft' }, T.noInvite));
+    el('p', { class: 'soft' }, T.noInvite), free);
+  request('GET', '/dev').then((d) => { if (d.open) free.append(el('a', { href: '#dev' }, T.dvLink)); }).catch(() => {});
+}
+
+/** The key of a new account: shown now and never again. */
+function savedPage(fresh) {
+  gate(el('div', {}, el('h1', {}, T.savedTitle), el('p', { class: 'soft' }, T.savedText)), copyBox(fresh),
+    el('div', {}, el('button', { class: 'main', onclick: () => {
+      key = fresh;
+      sessionStorage.setItem('key', key);
+      location.hash = '#/';
+      route();
+    } }, T.saved)));
+}
+
+const termsBox = (agree, url) => el('label', { class: 'check' }, agree, el('span', {}, T.terms, el('a', { href: url, target: '_blank', rel: 'noopener' }, T.termsLink)));
+
+/** The free plan for agents: asking for it, and the link that opens it. */
+async function devPage() {
+  const plan = await request('GET', '/dev').catch(() => ({}));
+  if (!plan.open) { location.hash = '#/'; return; }
+  const email = el('input', { type: 'email', autocomplete: 'email', required: true, maxlength: 100 });
+  const agree = el('input', { type: 'checkbox', required: true });
+  gate(el('div', {}, el('h1', {}, T.dvTitle), el('p', { class: 'soft' }, T.dvText)), el('p', { class: 'soft' }, T.dvPrivate),
+    form(T.dvSend, async () => {
+      const { status } = await request('POST', '/dev', { email: email.value, acceptTerms: true, lang });
+      if (status === 'full') {
+        gate(el('div', {}, el('h1', {}, T.dvFull), el('p', {}, T.dvFullText)),
+          el('div', {}, el('a', { class: 'button', href: `https://wasape.com/${lang === 'es' ? 'es/guias' : 'guides'}/docker/` }, T.dvSelf)));
+      } else gate(el('div', {}, el('h1', {}, T.dvSent), el('p', {}, T.dvSentText(email.value))));
+    }, field(T.email, T.dvEmail, email), plan.termsUrl && termsBox(agree, plan.termsUrl)));
+}
+function devOpenPage(token) {
+  gate(el('div', {}, el('h1', {}, T.dvTitle), el('p', { class: 'soft' }, T.dvOpenText)), form(T.dvOpen, async () => {
+    const a = await request('POST', '/dev/confirm', { token });
+    history.replaceState(null, '', location.pathname);
+    savedPage(a.key);
+  }));
 }
 
 function joinPage(code) {
@@ -327,22 +379,14 @@ function joinPage(code) {
   request('GET', '/signup').then(({ termsUrl }) => {
     if (!termsUrl) return;
     agree.disabled = false;
-    terms.append(agree, el('span', {}, T.terms, el('a', { href: termsUrl, target: '_blank', rel: 'noopener' }, T.termsLink)));
-    terms.hidden = false;
+    terms.replaceWith(termsBox(agree, termsUrl));
   }).catch((e) => toast(e.message));
   gate(el('div', {}, el('h1', {}, T.joinTitle), el('p', { class: 'soft' }, T.joinText)),
     form(T.join, async () => {
       const a = await request('POST', '/signup', { code, name: name.value, email: email.value, acceptTerms: agree.checked, lang });
       // The code is spent: keep it out of the address bar and history.
       history.replaceState(null, '', location.pathname);
-      gate(el('div', {}, el('h1', {}, T.savedTitle), el('p', { class: 'soft' }, T.savedText)),
-        copyBox(a.key),
-        el('div', {}, el('button', { class: 'main', onclick: () => {
-          key = a.key;
-          sessionStorage.setItem('key', key);
-          location.hash = '#/';
-          route();
-        } }, T.saved)));
+      savedPage(a.key);
     }, field(T.yourName, null, name), field(T.email, T.emailHint, email), terms));
 }
 
@@ -576,12 +620,13 @@ const guide = () => `https://wasape.com/${lang === 'es' ? 'es/guias' : 'guides'}
 /** Computers whose Claude Code uses this number. */
 function claudeView(base) {
   const list = el('ul', { class: 'keys' });
-  const talk = (s) => el('li', { class: s.exposed ? 'bad' : s.open ? 'on' : null }, `${s.name}, ${s.exposed ? T.agExposed : s.open ? T.agOpen : T.agShut}`);
   const load = async () => {
     const { data } = await api('GET', `${base}/agents`);
+    const talk = (a) => (s) => el('li', { class: s.exposed ? 'bad' : s.open ? 'on' : null }, `${s.name}, ${s.exposed ? T.agExposed : s.open ? T.agOpen : T.agShut} `,
+      !s.open && el('span', { class: 'forget' }, sure(T.agForget, T.agForgetSure, async () => { await api('DELETE', `${base}/agents/${a.id}/sessions/${s.id}`); toast(T.agForgotten); await load(); })));
     list.replaceChildren(...data.map((a) => el('li', {},
       el('div', {}, el('b', {}, a.name), el('div', { class: 'soft' }, `${T.agObeys(a.owners.join(', '))}; ${a.permissions ? T.agPerm : T.agNoPerm}`),
-        a.sessions.length > 0 && el('ul', { class: 'talks' }, a.sessions.map(talk))),
+        a.sessions.length > 0 && el('ul', { class: 'talks' }, a.sessions.map(talk(a)))),
       sure(T.agCut, T.agCutSure, async () => { await api('DELETE', `${base}/agents/${a.id}`); toast(T.agCutDone); await load(); }))));
     if (!data.length) list.replaceChildren(el('li', { class: 'soft' }, T.agNone));
   };
@@ -611,6 +656,8 @@ async function connectPage(me, code) {
   el('div', {}, el('label', { class: 'check' }, perm, T.coPerm), el('p', { class: 'soft' }, T.coPermText)), el('p', { class: 'risk' }, T.coRisk))));
 }
 
+const isDev = () => rail.account?.plan === 'dev';
+
 function moreView(base, state) {
   const on = el('input', { type: 'checkbox' });
   const text = el('textarea', { rows: 2, maxlength: 1000 });
@@ -621,13 +668,13 @@ function moreView(base, state) {
   }, el('label', { class: 'check' }, on, T.callsOn), message);
   message.hidden = true;
   on.addEventListener('change', () => { message.hidden = !on.checked; });
-  api('GET', `${base}/call-settings`).then((c) => {
+  if (!isDev()) api('GET', `${base}/call-settings`).then((c) => {
     on.checked = c.autoReject;
     text.value = c.message ?? '';
     message.hidden = !on.checked;
   }).catch(() => {});
   const linked = ['connected', 'reconnecting'].includes(state.status);
-  return el('div', { class: 'panel' }, el('h2', {}, T.callsTitle), el('p', { class: 'soft' }, T.callsText), calls, el('hr'),
+  return el('div', { class: 'panel' }, !isDev() && [el('h2', {}, T.callsTitle), el('p', { class: 'soft' }, T.callsText), calls, el('hr')],
     el('h2', {}, T.offTitle), el('p', { class: 'soft' }, T.offText),
     el('div', { class: 'row' },
       linked && sure(T.unlink, T.unlinkSure, async () => { await api('POST', `${base}/logout`); toast(T.unlinked); }),
@@ -658,11 +705,12 @@ async function numberPage(me, id) {
     link = name === 'link' ? linkView(base, state) : null;
     body.replaceChildren(link ? link.node
       : { try: () => tryView(base), claude: () => claudeView(base), hook: () => hookView(base, i), api: () => apiView(i), more: () => moreView(base, state) }[name]());
-    const names = [linked() ? 'try' : 'link', 'claude', 'hook', 'api', 'more'];
+    const names = isDev() ? [...(linked() ? [] : ['link']), 'claude', 'more'] : [linked() ? 'try' : 'link', 'claude', 'hook', 'api', 'more'];
     tabs.replaceChildren(...names.map((n) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(n === tab),
       onclick: () => { open(n); tabs.querySelector('[aria-selected=true]').focus(); } }, T.tabs[n])));
   };
-  open(linked() ? 'try' : 'link');
+  const start = () => (linked() ? (isDev() ? 'claude' : 'try') : 'link');
+  open(start());
 
   while (me.alive) {
     const was = linked();
@@ -677,7 +725,7 @@ async function numberPage(me, id) {
     if (was !== linked()) {
       // Linked or unlinked just now: show what comes next.
       rail.load().catch(() => {});
-      open(linked() ? 'try' : 'link');
+      open(start());
     }
   }
 }
@@ -714,16 +762,16 @@ async function planPage(me) {
     const { data } = await api('GET', '/account/payments');
     const a = rail.account;
     if (!me.alive) return data;
-    status.textContent = dueText(a) ?? (a.paidUntil ? (a.plan ? T.until : T.trial)(day(a.paidUntil)) : T.forever);
+    status.textContent = isDev() ? T.dvPlan : dueText(a) ?? (a.paidUntil ? (a.plan ? T.until : T.trial)(day(a.paidUntil)) : T.forever);
     status.className = dueText(a) ? 'error' : 'soft';
     plans.replaceChildren(...rail.plans.map((p) => {
       const mine = p.id === a.plan;
       const error = el('p', { class: 'error', role: 'alert' });
-      const b = el('button', { class: a.plan && !mine ? null : 'main', onclick: async () => {
+      const b = el('button', { class: a.plan && !isDev() && !mine ? null : 'main', onclick: async () => {
         b.disabled = true;
         error.textContent = '';
         try { location.assign((await api('POST', '/account/checkout', { plan: p.id })).url); } catch (e) { error.textContent = e.message; b.disabled = false; }
-      } }, mine ? T.paySame : a.plan ? T.payChange : T.pay);
+      } }, mine ? T.paySame : a.plan && !isDev() ? T.payChange : T.pay);
       return el('li', { class: mine ? 'mine' : null }, el('div', {}, el('h2', {}, p.name), mine && el('span', { class: 'soft' }, T.yours)),
         el('p', { class: 'price' }, el('b', {}, money(p.price, p.currency)), ` ${T.month}`),
         el('p', { class: 'soft' }, T.has(p.maxInstances, p.monthlyMessages)), error, el('div', {}, b));
@@ -759,7 +807,9 @@ async function planPage(me) {
 async function leadsPage(me) {
   const { data } = await api('GET', '/admin/leads');
   if (!me.alive) return;
-  sheet(back(), el('h1', {}, T.leads), data.length ? el('ul', { class: 'keys leads' }, data.map((l) => el('li', {},
+  const dev = await api('GET', '/admin/dev');
+  if (!me.alive) return;
+  sheet(back(), el('h1', {}, T.leads), dev.seats > 0 && el('p', { class: 'soft' }, T.dvStats(dev)), data.length ? el('ul', { class: 'keys leads' }, data.map((l) => el('li', {},
     el('div', {}, el('b', {}, l.name), l.company && `, ${l.company}`, ' ', el('span', { class: 'soft' }, day(l.createdAt)),
       el('div', {}, el('a', { href: `mailto:${encodeURIComponent(l.email).replace('%40', '@')}` }, l.email), l.numbers && `, ${l.numbers}`),
       l.message && el('p', { class: 'said' }, l.message)))))
@@ -778,10 +828,11 @@ async function route() {
   document.documentElement.lang = lang;
   const hash = location.hash.slice(1);
   const join = hash.match(/^join=([\w-]+)$/);
-  if (join || !key) {
+  const dev = hash.match(/^dev(?:=([\w-]+))?$/);
+  if (join || dev || !key) {
     rail.alive = false;
     railFor = null;
-    if (join) { key = null; joinPage(join[1]); } else enterPage();
+    if (join) { key = null; joinPage(join[1]); } else if (dev) { key = null; if (dev[1]) devOpenPage(dev[1]); else await devPage(); } else enterPage();
     return;
   }
   // Pages survive a lost connection; any other error ends them.

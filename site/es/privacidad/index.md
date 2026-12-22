@@ -23,6 +23,8 @@ Vigente desde el 22 de diciembre de 2026. Aplica a wasape.com y a wasape cloud. 
 | Números de teléfono, identificadores de chat, nombres de contactos y fechas | Sin cifrado propio |
 | Registro de llamadas entrantes: quién, cuándo y resultado | Sin cifrado propio |
 
+**En el plan Dev** solo tratamos lo que se dice en los grupos de tu agente. Los demás chats, contactos, llamadas e historial del número no se leen ni se guardan.
+
 No copiamos los archivos que recibe el cliente: se descargan de WhatsApp cuando los pide.
 
 ## 4. Para qué los usamos

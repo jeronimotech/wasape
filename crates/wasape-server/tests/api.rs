@@ -25,6 +25,7 @@ fn app_with(pool: db::Pool, billing: Option<Arc<Billing>>) -> axum::Router {
             .as_ref()
             .map(|_| Arc::new("https://site.example/terms".into())),
         billing,
+        dev_seats: 0,
         site_url: Some(Arc::new("https://site.example".into())),
         manager: Manager::new(pool.clone(), wasape_server::nodes::Node::new(None)),
         pool,
@@ -829,10 +830,11 @@ fn the_specification_is_complete() {
         let path = part.split('"').nth(1).unwrap();
         let prefix = match path {
             p if p.starts_with("/accounts") || p == "/invites" || p == "/leads" => "/v1/admin",
+            "/dev" if part.contains("admin_dev") => "/v1/admin",
             p if p.starts_with("/instances") || p.starts_with("/account") => "/v1",
             p if p.starts_with("/sessions") || p == "/me" => "/v1/agent",
             "/connect/{code}" => "/v1",
-            "/health" | "/signup" | "/connect" | "/connect/key" => "",
+            "/health" | "/signup" | "/connect" | "/connect/key" | "/dev" | "/dev/confirm" => "",
             // Pages, and what only browsers and Bold call.
             _ => continue,
         };

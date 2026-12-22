@@ -327,6 +327,14 @@ cargo run -p wasape-server</code></pre>
 <li>Only messages from <code>owners</code>, in the agent's own groups, are delivered. If anyone else is in a group, nothing goes in or out.</li>
 <li><code>GET</code>, <code>DELETE /v1/instances/{id}/agents</code> list and revoke them.</li>
 </ul>
+<h3 id="a-free-plan-for-agents">A free plan for agents</h3>
+<p><code>WASAPE_DEV_SEATS=100</code> lets that many people open an account without an invitation, only to talk with their coding agent. It needs <a href="#emails">emails</a>, because the way in is a link sent to an address.</p>
+<ul>
+<li>They get one number, one computer, one phone, three projects and 1,500 messages a month. Every other route answers <code>403 plan_feature</code>.</li>
+<li>For their numbers, only what is said in their agent's groups is stored: not their other chats, contacts, calls or history.</li>
+<li>After 30 days without use the number disconnects, and after 60 the account is deleted. An email says so first.</li>
+<li><code>POST /dev</code> asks for a link, <code>POST /dev/confirm</code> opens the account, and <code>GET /v1/admin/dev</code> (operator's key) says how many there are.</li>
+</ul>
 <h3 id="emails">Emails</h3>
 <p>wasape can write to the owners of accounts through <a href="https://resend.com">Resend</a>: on opening the account, five days before the plan ends, when it ends, when the numbers disconnect, a week before they are erased, on each payment, and when WhatsApp unlinks a number. Emails are in Spanish or English, wait in the database until they go out, and are retried for about 11 hours.</p>
 <div class="scroll"><table>

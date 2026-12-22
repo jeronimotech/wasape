@@ -157,6 +157,9 @@ hr { border: 0; border-top: 1px solid var(--line); margin: .8rem 0; width: 100%;
 .talks .on::before { background: var(--amber); box-shadow: none; }
 .talks .bad { color: var(--danger) !important; }
 
+.forget button { border: 0; padding: .3rem .2rem; font-size: .95rem; font-weight: 400; text-decoration: underline; text-underline-offset: .2em; }
+.forget button:hover { background: none; color: var(--ink); }
+
 /* Before signing in: the mark, opening up. */
 .enter main { display: grid; min-height: 100dvh; grid-template-rows: minmax(150px, 26dvh) 1fr; }
 .cover { background: var(--indigo); color: #fff; position: relative; overflow: hidden; }

@@ -52,7 +52,7 @@
 <main id="main">
 <div class="wrap doc">
   <aside>
-    <details><summary>En esta página</summary><ul><li><a href="#que-necesitas">Qué necesitas</a></li><li><a href="#instala-el-plugin">Instala el plugin</a></li><li><a href="#conecta-tu-computador">Conecta tu computador</a></li><li><a href="#abre-claude-code-con-whatsapp">Abre Claude Code con WhatsApp</a></li><li><a href="#para-que-no-pregunte-antes-de-cada-respuesta">Para que no pregunte antes de cada respuesta</a></li><li><a href="#varios-proyectos-al-tiempo">Varios proyectos al tiempo</a></li><li><a href="#como-te-protege">Cómo te protege</a></li><li><a href="#si-algo-no-funciona">Si algo no funciona</a></li></ul></details>
+    <details><summary>En esta página</summary><ul><li><a href="#que-necesitas">Qué necesitas</a></li><li><a href="#instala-el-plugin">Instala el plugin</a></li><li><a href="#conecta-tu-computador">Conecta tu computador</a></li><li><a href="#abre-claude-code-con-whatsapp">Abre Claude Code con WhatsApp</a></li><li><a href="#para-que-no-pregunte-antes-de-cada-respuesta">Para que no pregunte antes de cada respuesta</a></li><li><a href="#varios-proyectos-al-tiempo">Varios proyectos al tiempo</a></li><li><a href="#como-te-protege">Cómo te protege</a></li><li><a href="#que-incluye-el-plan-gratis">Qué incluye el plan gratis</a></li><li><a href="#si-algo-no-funciona">Si algo no funciona</a></li></ul></details>
   </aside>
   <article>
     <nav class="crumbs" aria-label="Estás aquí"><ol><li><a href="/es/">wasape</a></li><li><a href="/es/guias/">Desplegar wasape</a></li></ol></nav>
@@ -68,7 +68,8 @@
 <h2 id="que-necesitas">Qué necesitas</h2>
 <ul>
 <li><a href="https://code.claude.com/docs/en/quickstart">Claude Code</a> 2.1.234 o más nuevo, y <a href="https://nodejs.org">Node</a> 20 o más nuevo.</li>
-<li><strong>Un número de WhatsApp para Claude</strong>, conectado a <a href="/es/precios/">wasape cloud</a> o a <a href="/es/guias/">tu propio wasape</a>. Mejor si no es el tuyo: así el teléfono te avisa cuando Claude escribe. WhatsApp puede bloquear números que usan clientes no oficiales, así que usa uno que puedas perder.</li>
+<li><strong>Una cuenta de wasape.</strong> El <a href="https://app.wasape.com/panel#dev">plan Dev es gratis</a> y no necesita invitación. También sirve <a href="/es/precios/">otro plan</a> o <a href="/es/guias/">tu propio wasape</a>.</li>
+<li><strong>Un número de WhatsApp para Claude</strong>, conectado a ella. Mejor si no es el tuyo: así el teléfono te avisa cuando Claude escribe. WhatsApp puede bloquear números que usan clientes no oficiales, así que usa uno que puedas perder.</li>
 <li>En un plan Team o Enterprise, un administrador tiene que <a href="https://code.claude.com/docs/en/channels#enterprise-controls">activar los canales</a> primero.</li>
 </ul>
 <h2 id="instala-el-plugin">1. Instala el plugin</h2>
@@ -110,9 +111,12 @@
 <li><strong>Cada permiso vale una vez</strong>, para una petición, durante una hora.</li>
 </ul>
 <p><strong>Lo que no cubre:</strong> quien tenga tu WhatsApp desbloqueado puede darle órdenes a Claude. Activa la verificación en dos pasos de WhatsApp y, si trabajas con algo delicado, conéctate sin permisos desde el teléfono. El servidor de wasape también lee estas conversaciones para entregarlas: si prefieres no confiar en nadie, <a href="/es/guias/">córrelo tú</a>.</p>
+<h2 id="que-incluye-el-plan-gratis">Qué incluye el plan gratis</h2>
+<p>Un número, un computador, un teléfono, tres proyectos y 1.500 mensajes al mes. Solo sirve para hablar con tu agente: no puede escribirle a nadie más ni usar la API. Si el número que vinculas es el tuyo, wasape no mira ni guarda tus otros chats. Hay 100 cupos, y los números que pasan un mes sin usarse se desconectan.</p>
 <h2 id="si-algo-no-funciona">Si algo no funciona</h2>
 <ul>
 <li><strong>No aparece el grupo:</strong> escribe <code>/wasape:status</code>. Si WhatsApp no nos dejó agregarte, te da un enlace para entrar.</li>
+<li><strong>«the Dev plan is for 3 projects»:</strong> quita uno en el panel, en la pestaña Claude Code del número.</li>
 <li><strong>«blocked by org policy»:</strong> un administrador tiene que activar los canales.</li>
 <li><strong>«hay alguien más en el grupo de WhatsApp»:</strong> saca a esa persona desde el teléfono del número de Claude.</li>
 <li><strong>Dice que nadie está escuchando:</strong> Claude Code no está abierto en esa carpeta, o lo abriste sin la opción del paso 3.</li>

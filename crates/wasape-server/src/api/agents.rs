@@ -178,6 +178,20 @@ pub(super) async fn approve_agent(
             "owners must have 1 to 5 phone numbers",
         ));
     }
+    if dev::is_dev(&state.pool, &id).await? {
+        let (have,): (i64,) =
+            crate::db::query_as("SELECT COUNT(*) FROM agents WHERE instance_id = ?")
+                .bind(&id)
+                .fetch_one(&state.pool)
+                .await?;
+        if have > 0 || input.owners.len() > 1 {
+            return Err(Problem::new(
+                StatusCode::PAYMENT_REQUIRED,
+                "plan_limit",
+                "the Dev plan is for one computer and one phone: disconnect the other first",
+            ));
+        }
+    }
     let client = connected_client(&state, &id).await?;
     let mut owners: Vec<Owner> = Vec::new();
     for phone in &input.owners {
@@ -256,8 +270,8 @@ pub(super) async fn list_agents(
     let mut data = Vec::new();
     for (agent, name, owners, permissions, created, seen) in rows {
         let owners: Vec<Owner> = serde_json::from_str(&owners).unwrap_or_default();
-        let sessions: Vec<(String, i64, crate::db::Flag)> = crate::db::query_as(
-            "SELECT name, held_until, exposed FROM agent_sessions WHERE agent_id = ? ORDER BY name",
+        let sessions: Vec<(String, String, i64, crate::db::Flag)> = crate::db::query_as(
+            "SELECT id, name, held_until, exposed FROM agent_sessions WHERE agent_id = ? ORDER BY name",
         )
         .bind(&agent)
         .fetch_all(&state.pool)
@@ -269,8 +283,8 @@ pub(super) async fn list_agents(
             "permissions": permissions.0,
             "createdAt": created,
             "lastSeenAt": seen,
-            "sessions": sessions.iter().map(|(n, until, exposed)| json!({
-                "name": n, "open": *until >= now(), "exposed": exposed.0,
+            "sessions": sessions.iter().map(|(sid, n, until, exposed)| json!({
+                "id": sid, "name": n, "open": *until >= now(), "exposed": exposed.0,
             })).collect::<Vec<_>>(),
         }));
     }
@@ -291,6 +305,29 @@ pub(super) async fn delete_agent(
         return Err(Problem::not_found());
     }
     tracing::info!(instance = %id, %agent, "agent revoked");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Forgets a project, and leaves its group.
+pub(super) async fn delete_session(
+    AxState(state): AxState<AppState>,
+    Path((id, agent, session)): Path<(String, String, String)>,
+) -> ApiResult<StatusCode> {
+    let gone: Option<(String,)> = crate::db::query_as(
+        "DELETE FROM agent_sessions WHERE id = ? AND agent_id IN (SELECT id FROM agents WHERE id = ? AND instance_id = ?) RETURNING chat",
+    )
+    .bind(&session)
+    .bind(&agent)
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (chat,) = gone.ok_or_else(Problem::not_found)?;
+    // Without us, the group is of no use; if WhatsApp does not let us out
+    // now, it is not worth failing for.
+    let left = leave_group(AxState(state), Path((id, chat))).await;
+    if let Err(e) = left {
+        tracing::info!("agent: leaving a group: {}", e.detail);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -477,6 +514,13 @@ pub(super) async fn open_session(
     .bind(&agent.id)
     .fetch_one(&state.pool)
     .await?;
+    if all >= dev::MAX_PROJECTS && dev::is_dev(&state.pool, &agent.instance).await? {
+        return Err(Problem::new(
+            StatusCode::PAYMENT_REQUIRED,
+            "plan_limit",
+            format!("the Dev plan is for {} projects: remove one in the panel, in the number's Claude Code tab", dev::MAX_PROJECTS),
+        ));
+    }
     if all >= MAX_SESSIONS || today >= MAX_NEW_A_DAY {
         return Err(Problem::new(
             StatusCode::TOO_MANY_REQUESTS,

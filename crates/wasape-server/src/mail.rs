@@ -231,6 +231,25 @@ pub async fn to_account(
     enqueue(pool, &email, None, lang, letter).await
 }
 
+/// Whether emails go out at all.
+pub fn is_on() -> bool {
+    MAIL.get().is_some()
+}
+
+/// Writes to someone who has no account yet.
+pub async fn to_person(
+    pool: &Pool,
+    email: &str,
+    lang: &str,
+    letter: impl FnOnce(bool, &str) -> Letter,
+) -> Result<()> {
+    let Some(mail) = MAIL.get() else {
+        return Ok(());
+    };
+    let letter = letter(lang != "en", &format!("{}/panel", mail.public_url));
+    enqueue(pool, email, None, lang, letter).await
+}
+
 /// Writes to the operator, with answers going to `reply_to`.
 pub async fn to_operator(pool: &Pool, reply_to: &str, letter: Letter) -> Result<()> {
     match MAIL.get().and_then(|m| m.operator.as_deref()) {
@@ -383,6 +402,37 @@ pub fn welcome(es: bool, panel: &str) -> Letter {
             "To keep it safe, we do not send the key by email. If you lost it, answer this message.".into(),
             "wasape is not part of WhatsApp or Meta, and WhatsApp may ban numbers that use unofficial services. Start with one you can afford to lose, and write only to people who expect it.".into(),
         ], "Open the panel", panel.to_owned())
+    }
+}
+
+/// The link that opens a free account, or gets back into one.
+pub fn dev_link(es: bool, panel: &str, token: &str) -> Letter {
+    let url = format!("{panel}#dev={token}");
+    if es {
+        letter("Entra a wasape", [
+            "Con este botón abres tu cuenta del plan Dev de wasape y recibes tu llave. Si ya tenías cuenta, te da una llave nueva y la anterior deja de servir.".into(),
+            "Funciona una vez, durante una hora. Si no lo pediste, no hagas nada.".into(),
+        ], "Abrir mi cuenta", url)
+    } else {
+        letter("Sign in to wasape", [
+            "This button opens your wasape account, on the Dev plan, and gives you your key. If you already had an account, it gives you a new key and the old one stops working.".into(),
+            "It works once, for an hour. If you did not ask for it, do nothing.".into(),
+        ], "Open my account", url)
+    }
+}
+
+pub fn dev_idle(es: bool, panel: &str, gone: i64) -> Letter {
+    let d = day(gone, es);
+    if es {
+        letter("Desconectamos tu número de wasape", [
+            "Llevas un mes sin usar wasape con tu agente. El plan Dev es gratis y tiene cupos limitados, así que desconectamos los números que no se usan.".into(),
+            format!("Para seguir, entra al panel, conecta tu número y abre una sesión con tu agente. Si no lo haces antes del {d}, cerramos la cuenta para darle el cupo a otra persona."),
+        ], "Volver a conectarlo", panel.to_owned())
+    } else {
+        letter("We disconnected your wasape number", [
+            "You have not used wasape with your agent for a month. The Dev plan is free and has limited seats, so we disconnect numbers that are not used.".into(),
+            format!("To go on, sign in to the panel, connect your number and open a session with your agent. If you do not do it before {d}, we close the account to give the seat to someone else."),
+        ], "Connect it again", panel.to_owned())
     }
 }
 

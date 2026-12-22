@@ -47,6 +47,10 @@ Podemos suspender de inmediato una cuenta que incumpla el punto 4. Te diremos el
 - Los pagos no se devuelven, salvo cuando la ley lo ordene. Si eres consumidor, puedes retractarte dentro de los 5 días hábiles siguientes a la compra si no has empezado a usar el servicio, y pedir la reversión del pago en los casos que prevé la Ley 1480 de 2011.
 - Si cambian los precios, avisamos con 30 días de anticipación. El cambio no afecta los días ya pagados.
 
+### Plan Dev
+
+El plan Dev es gratis y sirve solo para que hables con tu agente de programación. Permite una cuenta por persona. No garantiza un cupo: podemos cambiar sus límites o cerrarlo avisando con 30 días. Si pasas 30 días sin usarlo desconectamos tu número, y a los 60 cerramos la cuenta y borramos sus datos; te avisamos por correo antes.
+
 ## 7. Qué pasa si no pagas
 
 | Momento | Qué ocurre |

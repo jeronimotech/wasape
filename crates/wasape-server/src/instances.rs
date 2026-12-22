@@ -272,6 +272,15 @@ impl Manager {
             loop {
                 match events.recv().await {
                     Ok(e) => {
+                        match skipped(&pool, &instance, &e).await {
+                            Ok(false) => {}
+                            Ok(true) => continue,
+                            Err(err) => {
+                                // In doubt, better not to keep it.
+                                tracing::error!(%instance, "{err:#}");
+                                continue;
+                            }
+                        }
                         match &e {
                             Event::HistorySync(n) => {
                                 let _ = hist_tx.send(n.clone());
@@ -486,4 +495,39 @@ async fn tell_unlinked(pool: &Pool, instance: &str) -> Result<()> {
         crate::mail::unlinked(es, panel, &name, instance)
     })
     .await
+}
+
+/// Numbers of the free plan are often people's own. All they need is what
+/// is said to their agent: the rest of their chats, contacts, calls and
+/// history are not looked at nor kept.
+async fn skipped(pool: &Pool, instance: &str, e: &Event) -> Result<bool> {
+    let private = match e {
+        Event::HistorySync(_)
+        | Event::AppStateKeys { .. }
+        | Event::AppStateChanged { .. }
+        | Event::TrustToken { .. }
+        | Event::Call(_)
+        | Event::Presence { .. }
+        | Event::Typing { .. }
+        | Event::Receipt(_)
+        | Event::Message(_)
+        | Event::Connected { .. } => crate::dev::is_dev(pool, instance).await?,
+        _ => false,
+    };
+    if !private {
+        return Ok(false);
+    }
+    match e {
+        Event::Message(m) => {
+            let ours: Option<(i64,)> = crate::db::query_as(
+                "SELECT 1 FROM agent_sessions s JOIN agents g ON g.id = s.agent_id WHERE g.instance_id = ? AND s.chat = ?",
+            )
+            .bind(instance)
+            .bind(&m.chat)
+            .fetch_optional(pool)
+            .await?;
+            Ok(ours.is_none())
+        }
+        _ => Ok(true),
+    }
 }

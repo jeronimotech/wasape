@@ -4646,6 +4646,281 @@
      }
     }
    }
+  },
+  "/dev": {
+   "get": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "See whether the free plan for agents is open",
+    "operationId": "getDevPlan",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "open": {
+           "type": "boolean"
+          },
+          "full": {
+           "type": "boolean"
+          },
+          "termsUrl": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Ask for an account of the free plan",
+    "operationId": "askForDevAccount",
+    "description": "Sends a link to that address, to open an account or get back into one. `full` puts it on the waiting list.",
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "email"
+        ],
+        "properties": {
+         "email": {
+          "type": "string"
+         },
+         "acceptTerms": {
+          "type": "boolean"
+         },
+         "lang": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "status": {
+           "type": "string",
+           "enum": [
+            "sent",
+            "full"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/dev/confirm": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Open an account of the free plan",
+    "operationId": "confirmDevAccount",
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "token"
+        ],
+        "properties": {
+         "token": {
+          "type": "string",
+          "description": "From the link."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string",
+           "description": "Shown once."
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/dev": {
+   "get": {
+    "tags": [
+     "Operator"
+    ],
+    "summary": "See how the free plan is going",
+    "operationId": "getDevStats",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "seats": {
+           "type": "integer"
+          },
+          "accounts": {
+           "type": "integer"
+          },
+          "numbers": {
+           "type": "integer"
+          },
+          "connected": {
+           "type": "integer"
+          },
+          "agentsToday": {
+           "type": "integer"
+          },
+          "messagesThisMonth": {
+           "type": "integer"
+          },
+          "waiting": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/agents/{agent}/sessions/{session}": {
+   "delete": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Remove a project of an agent",
+    "operationId": "removeAgentProject",
+    "description": "Leaves its group.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "agent",
+      "in": "path",
+      "required": true,
+      "description": "An agent id.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of that agent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "webhooks": {

@@ -19,6 +19,7 @@ use wasape_engine::State;
 use crate::accounts::{self, Principal};
 use crate::billing::{self, Billing};
 use crate::db::now;
+use crate::dev;
 use crate::governor::Limits;
 use crate::instances::{Manager, Webhook};
 use crate::queue;
@@ -36,6 +37,8 @@ pub struct AppState {
     pub site_url: Option<Arc<String>>,
     /// The terms of service, which new accounts must accept.
     pub terms_url: Option<Arc<String>>,
+    /// Seats of the free plan for agents; none if it is closed.
+    pub dev_seats: i64,
 }
 
 mod agents;
@@ -52,6 +55,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/invites", post(admin_invite))
         .route("/leads", get(admin_leads))
+        .route("/dev", get(admin_dev))
         .layer(middleware::from_fn(operator_only));
     let v1 = Router::new()
         .nest("/admin", admin)
@@ -75,6 +79,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/instances/{id}/agents/{agent}",
             axum::routing::delete(agents::delete_agent),
+        )
+        .route(
+            "/instances/{id}/agents/{agent}/sessions/{session}",
+            axum::routing::delete(agents::delete_session),
         )
         .route("/connect/{code}", get(agents::get_link))
         .route("/instances/{id}/messages", post(send_message))
@@ -204,6 +212,8 @@ pub fn router(state: AppState) -> Router {
             }),
         )
         .route("/signup", get(sign_up_terms).post(sign_up))
+        .route("/dev", get(dev_open).post(dev_ask))
+        .route("/dev/confirm", post(dev_confirm))
         .route("/webhooks/bold", post(bold_webhook))
         .route("/contact", post(contact))
         // Not a redirect: some load balancers check that this answers 200.
@@ -300,7 +310,13 @@ async fn auth(
         .get::<axum::extract::OriginalUri>()
         .map_or(req.uri().path(), |u| u.0.path());
     let about_itself = path == "/v1/account" || path.starts_with("/v1/account/");
-    match principal(&state, given, &params, about_itself).await {
+    // The route as written in the router; without one, nothing is allowed.
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or("", |p| p.as_str());
+    let asked = (req.method().as_str(), route);
+    match principal(&state, given, &params, about_itself, asked).await {
         Ok(p) => {
             // The instance may run on another node: that one answers. The
             // hop header only stops a request from going around in circles.
@@ -390,6 +406,7 @@ async fn principal(
     key: Option<&str>,
     params: &axum::extract::RawPathParams,
     about_itself: bool,
+    asked: (&str, &str),
 ) -> ApiResult<Principal> {
     let denied = || {
         Problem::new(
@@ -419,6 +436,13 @@ async fn principal(
             StatusCode::FORBIDDEN,
             "account_suspended",
             "this account is suspended",
+        ));
+    }
+    if account.plan.as_deref() == Some(dev::PLAN) && !dev::allowed(asked.0, asked.1) {
+        return Err(Problem::new(
+            StatusCode::FORBIDDEN,
+            "plan_feature",
+            "the Dev plan is only for talking with your coding agent",
         ));
     }
     if let Some((_, id)) = params.iter().find(|(k, _)| *k == "id") {
@@ -512,6 +536,16 @@ async fn create_instance(
     }
     if let Some(w) = &input.webhook {
         check_webhook(w)?;
+        if let Principal::Account(a) = &who {
+            let account = accounts::get(&state.pool, a).await?;
+            if account.is_some_and(|a| a.plan.as_deref() == Some(dev::PLAN)) {
+                return Err(Problem::new(
+                    StatusCode::FORBIDDEN,
+                    "plan_feature",
+                    "the Dev plan has no webhooks",
+                ));
+            }
+        }
     }
     let id = uuid::Uuid::new_v4().to_string();
     let secret = input.webhook.as_ref().map(|_| webhooks::new_secret());
@@ -2578,6 +2612,123 @@ async fn sign_up(
     let mut v = account_json(&state.pool, &a).await?;
     v["key"] = json!(key);
     Ok((StatusCode::CREATED, Json(v)))
+}
+
+// ---- the free plan for agents --------------------------------------------
+
+fn dev_on(state: &AppState) -> bool {
+    state.dev_seats > 0 && crate::mail::is_on()
+}
+
+async fn dev_open(AxState(state): AxState<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    let open = dev_on(&state);
+    let free = open && dev::used(&state.pool).await? < state.dev_seats;
+    Ok(Json(json!({
+        "open": open, "full": open && !free, "termsUrl": state.terms_url.as_deref(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DevAsk {
+    email: String,
+    #[serde(default)]
+    accept_terms: bool,
+    #[serde(default)]
+    lang: String,
+}
+
+/// Asks for an account of the free plan, or to get back into one: the link
+/// goes to that address.
+async fn dev_ask(
+    AxState(state): AxState<AppState>,
+    Json(input): Json<DevAsk>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    if !dev_on(&state) {
+        return Err(Problem::not_found());
+    }
+    let email = short("email", &input.email)?;
+    let looks_right = email.split_once('@').is_some_and(|(a, b)| {
+        !a.is_empty() && b.contains('.') && !b.contains('@') && !email.contains(char::is_whitespace)
+    });
+    if !looks_right {
+        return Err(Problem::bad_request("that email address is not valid"));
+    }
+    if state.terms_url.is_some() && !input.accept_terms {
+        return Err(Problem::new(
+            StatusCode::BAD_REQUEST,
+            "terms_not_accepted",
+            "the terms of service must be accepted to open an account",
+        ));
+    }
+    let lang = if input.lang == "en" { "en" } else { "es" };
+    match dev::ask(&state.pool, &email, lang, state.dev_seats).await? {
+        dev::Asked::Sent => Ok((StatusCode::ACCEPTED, Json(json!({ "status": "sent" })))),
+        dev::Asked::Full => Ok((StatusCode::ACCEPTED, Json(json!({ "status": "full" })))),
+        dev::Asked::TooMany => Err(Problem::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "too many people are signing up right now; try again in an hour",
+        )),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DevConfirm {
+    token: String,
+}
+
+/// Opens the account; the reply has its key.
+async fn dev_confirm(
+    AxState(state): AxState<AppState>,
+    Json(input): Json<DevConfirm>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    if !dev_on(&state) {
+        return Err(Problem::not_found());
+    }
+    let (_, key) = dev::come_in(&state.pool, &input.token, state.dev_seats)
+        .await?
+        .ok_or_else(|| {
+            Problem::new(
+                StatusCode::FORBIDDEN,
+                "bad_link",
+                "this link was used or has expired: ask for another",
+            )
+        })?;
+    Ok((StatusCode::CREATED, Json(json!({ "key": key }))))
+}
+
+/// How the free plan is going.
+async fn admin_dev(AxState(state): AxState<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    let (numbers, running, agents, messages): (i64, i64, i64, i64) = crate::db::query_as(
+        "SELECT
+            (SELECT COUNT(*) FROM instances i JOIN accounts a ON a.id = i.account_id WHERE a.plan = ?1),
+            (SELECT COUNT(*) FROM leases l JOIN instances i ON i.id = l.instance_id JOIN accounts a ON a.id = i.account_id
+                WHERE a.plan = ?1 AND l.expires_at >= ?2 AND l.state LIKE '%\"connected\"%'),
+            (SELECT COUNT(*) FROM agents g JOIN instances i ON i.id = g.instance_id JOIN accounts a ON a.id = i.account_id
+                WHERE a.plan = ?1 AND g.last_seen_at > ?2 - 86400),
+            (SELECT CAST(COALESCE(SUM(u.messages), 0) AS BIGINT) FROM account_usage u JOIN accounts a ON a.id = u.account_id
+                WHERE a.plan = ?1 AND u.month = ?3)",
+    )
+    .bind(dev::PLAN)
+    .bind(now())
+    .bind(crate::db::month(now()))
+    .fetch_one(&state.pool)
+    .await?;
+    let (waiting,): (i64,) =
+        crate::db::query_as("SELECT COUNT(*) FROM leads WHERE company = 'plan dev'")
+            .fetch_one(&state.pool)
+            .await?;
+    Ok(Json(json!({
+        "seats": state.dev_seats,
+        "accounts": dev::used(&state.pool).await?,
+        "numbers": numbers,
+        "connected": running,
+        "agentsToday": agents,
+        "messagesThisMonth": messages,
+        "waiting": waiting,
+    })))
 }
 
 async fn admin_accounts(AxState(state): AxState<AppState>) -> ApiResult<Json<serde_json::Value>> {

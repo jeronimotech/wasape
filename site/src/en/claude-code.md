@@ -17,7 +17,8 @@ The plugin is [open source](https://github.com/jeronimotech/wasape-claude). Neit
 ## What you need
 
 - [Claude Code](https://code.claude.com/docs/en/quickstart) 2.1.234 or newer, and [Node](https://nodejs.org) 20 or newer.
-- **A WhatsApp number for Claude**, connected to [wasape cloud](/pricing/) or to [your own wasape](/guides/). It is best if it is not yours: that way your phone notifies you when Claude writes. WhatsApp can ban numbers that use unofficial clients, so use one you can afford to lose.
+- **A wasape account.** The [Dev plan is free](https://app.wasape.com/panel#dev) and needs no invitation. You can also use [another plan](/pricing/) or [your own wasape](/guides/).
+- **A WhatsApp number for Claude**, connected to it. It is best if it is not yours: that way your phone notifies you when Claude writes. WhatsApp can ban numbers that use unofficial clients, so use one you can afford to lose.
 - On a Team or Enterprise plan, an administrator has to [enable channels](https://code.claude.com/docs/en/channels#enterprise-controls) first.
 
 ## 1. Install the plugin
@@ -89,9 +90,14 @@ If you write to a project that is not open, wasape answers that nobody is listen
 
 **What it does not cover:** whoever has your unlocked WhatsApp can give Claude orders. Turn on two-step verification in WhatsApp, and if you work with something delicate, connect without permissions from the phone. The wasape server also reads these conversations to deliver them: if you would rather trust nobody, [run it yourself](/guides/).
 
+## What the free plan includes
+
+One number, one computer, one phone, three projects and 1,500 messages a month. It is only for talking with your agent: it cannot write to anyone else or use the API. If the number you link is your own, wasape does not look at or keep your other chats. There are 100 seats, and numbers that go a month without use are disconnected.
+
 ## If something does not work
 
 - **The group does not appear:** type `/wasape:status`. If WhatsApp did not let us add you, it gives you a link to join.
+- **"the Dev plan is for 3 projects":** remove one in the panel, in the number's Claude Code tab.
 - **"blocked by org policy":** an administrator has to enable channels.
 - **"someone else is in the WhatsApp group":** remove that person from the number's own phone.
 - **It says nobody is listening:** Claude Code is not open in that folder, or was started without the option in step 3.

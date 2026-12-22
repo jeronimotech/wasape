@@ -47,6 +47,10 @@ We may suspend at once an account that breaks point 4. We will tell you why at y
 - Payments are not refunded, except where the law requires it. If you are a consumer, you can withdraw within 5 business days of the purchase if you have not started to use the service, and ask for the payment to be reversed in the cases set out in Colombian Law 1480 of 2011.
 - If prices change, we give 30 days' notice. The change does not affect days already paid for.
 
+### Dev plan
+
+The Dev plan is free and is only for you to talk with your coding agent. It allows one account per person. It does not guarantee a seat: we can change its limits or close it with 30 days' notice. If you go 30 days without using it we disconnect your number, and at 60 we close the account and delete its data; we tell you by email first.
+
 ## 7. What happens if you do not pay
 
 | When | What happens |

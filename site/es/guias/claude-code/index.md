@@ -14,7 +14,8 @@ El plugin es de [código abierto](https://github.com/jeronimotech/wasape-claude)
 ## Qué necesitas
 
 - [Claude Code](https://code.claude.com/docs/en/quickstart) 2.1.234 o más nuevo, y [Node](https://nodejs.org) 20 o más nuevo.
-- **Un número de WhatsApp para Claude**, conectado a [wasape cloud](https://wasape.com/es/precios/) o a [tu propio wasape](https://wasape.com/es/guias/). Mejor si no es el tuyo: así el teléfono te avisa cuando Claude escribe. WhatsApp puede bloquear números que usan clientes no oficiales, así que usa uno que puedas perder.
+- **Una cuenta de wasape.** El [plan Dev es gratis](https://app.wasape.com/panel#dev) y no necesita invitación. También sirve [otro plan](https://wasape.com/es/precios/) o [tu propio wasape](https://wasape.com/es/guias/).
+- **Un número de WhatsApp para Claude**, conectado a ella. Mejor si no es el tuyo: así el teléfono te avisa cuando Claude escribe. WhatsApp puede bloquear números que usan clientes no oficiales, así que usa uno que puedas perder.
 - En un plan Team o Enterprise, un administrador tiene que [activar los canales](https://code.claude.com/docs/en/channels#enterprise-controls) primero.
 
 ## 1. Instala el plugin
@@ -86,9 +87,14 @@ Si le escribes a un proyecto que no está abierto, wasape te responde que nadie 
 
 **Lo que no cubre:** quien tenga tu WhatsApp desbloqueado puede darle órdenes a Claude. Activa la verificación en dos pasos de WhatsApp y, si trabajas con algo delicado, conéctate sin permisos desde el teléfono. El servidor de wasape también lee estas conversaciones para entregarlas: si prefieres no confiar en nadie, [córrelo tú](https://wasape.com/es/guias/).
 
+## Qué incluye el plan gratis
+
+Un número, un computador, un teléfono, tres proyectos y 1.500 mensajes al mes. Solo sirve para hablar con tu agente: no puede escribirle a nadie más ni usar la API. Si el número que vinculas es el tuyo, wasape no mira ni guarda tus otros chats. Hay 100 cupos, y los números que pasan un mes sin usarse se desconectan.
+
 ## Si algo no funciona
 
 - **No aparece el grupo:** escribe `/wasape:status`. Si WhatsApp no nos dejó agregarte, te da un enlace para entrar.
+- **«the Dev plan is for 3 projects»:** quita uno en el panel, en la pestaña Claude Code del número.
 - **«blocked by org policy»:** un administrador tiene que activar los canales.
 - **«hay alguien más en el grupo de WhatsApp»:** saca a esa persona desde el teléfono del número de Claude.
 - **Dice que nadie está escuchando:** Claude Code no está abierto en esa carpeta, o lo abriste sin la opción del paso 3.

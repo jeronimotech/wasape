@@ -25,6 +25,8 @@
 //! - `RESEND_API_KEY`: emails about accounts, through Resend. It also needs
 //!   `WASAPE_MAIL_FROM` and `WASAPE_PUBLIC_URL`; `WASAPE_MAIL_REPLY_TO` and
 //!   `WASAPE_OPERATOR_EMAIL` are optional. See docs/api.md.
+//! - `WASAPE_DEV_SEATS`: how many free accounts for coding agents may be
+//!   opened without an invitation. It needs email. See docs/api.md.
 //! - `WASAPE_TERMS_URL`: terms of service that new accounts must accept.
 //! - `RUST_LOG` (default `info`)
 
@@ -125,6 +127,7 @@ async fn main() -> Result<()> {
         m.install();
         tokio::spawn(wasape_server::mail::dispatcher(pool.clone()));
     }
+    tokio::spawn(wasape_server::dev::supervise(pool.clone()));
     let billing = Billing::from_env()?.map(Arc::new);
     if let Some(b) = &billing {
         tracing::info!(plans = b.plans.len(), "charging with Bold");
@@ -139,6 +142,10 @@ async fn main() -> Result<()> {
         site_url: std::env::var("WASAPE_SITE_URL")
             .ok()
             .map(|u| Arc::new(u.trim_end_matches('/').to_owned())),
+        dev_seats: match std::env::var("WASAPE_DEV_SEATS") {
+            Ok(n) => n.trim().parse().context("WASAPE_DEV_SEATS")?,
+            Err(_) => 0,
+        },
         terms_url: std::env::var("WASAPE_TERMS_URL").ok().map(Arc::new),
     });
     tracing::info!(

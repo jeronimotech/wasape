@@ -125,6 +125,15 @@ Programs such as Claude Code can use a number to talk with their owner: see [the
 - Only messages from `owners`, in the agent's own groups, are delivered. If anyone else is in a group, nothing goes in or out.
 - `GET`, `DELETE /v1/instances/{id}/agents` list and revoke them.
 
+### A free plan for agents
+
+`WASAPE_DEV_SEATS=100` lets that many people open an account without an invitation, only to talk with their coding agent. It needs [emails](#emails), because the way in is a link sent to an address.
+
+- They get one number, one computer, one phone, three projects and 1,500 messages a month. Every other route answers `403 plan_feature`.
+- For their numbers, only what is said in their agent's groups is stored: not their other chats, contacts, calls or history.
+- After 30 days without use the number disconnects, and after 60 the account is deleted. An email says so first.
+- `POST /dev` asks for a link, `POST /dev/confirm` opens the account, and `GET /v1/admin/dev` (operator's key) says how many there are.
+
 ### Emails
 
 wasape can write to the owners of accounts through [Resend](https://resend.com): on opening the account, five days before the plan ends, when it ends, when the numbers disconnect, a week before they are erased, on each payment, and when WhatsApp unlinks a number. Emails are in Spanish or English, wait in the database until they go out, and are retried for about 11 hours.

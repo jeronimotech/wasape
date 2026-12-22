@@ -25,6 +25,8 @@ In force since December 22, 2026. It applies to wasape.com and wasape cloud. If 
 | Phone numbers, chat ids, contact names and dates | Without encryption of their own |
 | Log of incoming calls: who, when and the outcome | Without encryption of its own |
 
+**On the Dev plan** we only handle what is said in your agent's groups. The number's other chats, contacts, calls and history are not read or stored.
+
 We do not copy the files a customer receives: they are downloaded from WhatsApp when the customer asks for them.
 
 ## 4. What we use it for

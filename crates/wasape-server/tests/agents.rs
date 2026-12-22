@@ -33,6 +33,7 @@ impl T {
             billing: None,
             site_url: None,
             terms_url: None,
+            dev_seats: 2,
         });
         let t = Self { pool, app };
         t.sql(
