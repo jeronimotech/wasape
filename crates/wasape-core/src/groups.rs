@@ -384,11 +384,7 @@ pub fn invite_info(code: &str) -> Node {
 /// Joins with an invite code. The reply is `<group jid>`, or
 /// `<membership_approval_request>` when the group needs approval.
 pub fn join(code: &str) -> Node {
-    set_to(
-        GROUP_SERVER,
-        "w:g2",
-        Node::new("invite").attr("code", code),
-    )
+    set_to(GROUP_SERVER, "w:g2", Node::new("invite").attr("code", code))
 }
 
 /// The outcome of joining: the group, and whether approval is pending.
@@ -480,16 +476,20 @@ mod tests {
         assert_eq!(m.get_attr("to"), Some("1203630@g.us"));
         assert_eq!(m.child("promote").unwrap().child_nodes().len(), 1);
         let d = set_description(&g, None, "D2", Some("D1"));
-        assert_eq!(d.child("description").unwrap().get_attr("delete"), Some("true"));
+        assert_eq!(
+            d.child("description").unwrap().get_attr("delete"),
+            Some("true")
+        );
         let e = set_setting(&g, Setting::Ephemeral(0));
         assert!(e.child("not_ephemeral").is_some());
-        let r = Node::new("iq").children(vec![Node::new("add").children(vec![
-            Node::new("participant").attr("jid", "1@lid").attr("error", "403"),
-        ])]);
+        let r = Node::new("iq").children(vec![Node::new("add").children(vec![Node::new(
+            "participant",
+        )
+        .attr("jid", "1@lid")
+        .attr("error", "403")])]);
         assert_eq!(parse_member_results(&r, "add")[0].error, Some(403));
-        let mex = Node::new("iq").children(vec![Node::new("result").bytes(
-            br#"{"data":{"xwa2_group_query_by_id":{"invite_code":"AbC123"}}}"#.to_vec(),
-        )]);
+        let mex = Node::new("iq").children(vec![Node::new("result")
+            .bytes(br#"{"data":{"xwa2_group_query_by_id":{"invite_code":"AbC123"}}}"#.to_vec())]);
         assert_eq!(parse_invite_code_mex(&mex).as_deref(), Some("AbC123"));
         let j = Node::new("iq").children(vec![Node::new("group").attr("jid", "99@g.us")]);
         assert!(!parse_join(&j).unwrap().1);

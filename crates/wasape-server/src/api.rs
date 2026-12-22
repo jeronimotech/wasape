@@ -50,7 +50,10 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(cancel_message),
         )
         .route("/instances/{id}/limits", get(get_limits).put(put_limits))
-        .route("/instances/{id}/groups", get(list_groups).post(create_group))
+        .route(
+            "/instances/{id}/groups",
+            get(list_groups).post(create_group),
+        )
         .route("/instances/{id}/groups/join", post(join_group))
         .route("/instances/{id}/invites/{code}", get(invite_info))
         .route(
@@ -971,7 +974,9 @@ async fn create_group(
     let group = wasape_core::groups::parse_groups(&reply)
         .ok()
         .and_then(|g| g.into_iter().next())
-        .ok_or_else(|| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply"))?;
+        .ok_or_else(|| {
+            Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply")
+        })?;
     let results = wasape_core::groups::parse_member_results(&reply, "group");
     let mut body = group_json(&group);
     body["participantResults"] = member_results_json(&results);
@@ -1127,7 +1132,12 @@ async fn reset_group_invite(
 
 /// An invite code from a link (`https://chat.whatsapp.com/<code>`) or as is.
 fn invite_code(s: &str) -> ApiResult<String> {
-    let code = s.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    let code = s
+        .trim()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
     if code.is_empty() || code.len() > 64 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(Problem::bad_request("bad invite code"));
     }
@@ -1146,7 +1156,9 @@ async fn invite_info(
     let group = wasape_core::groups::parse_groups(&reply)
         .ok()
         .and_then(|g| g.into_iter().next())
-        .ok_or_else(|| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply"))?;
+        .ok_or_else(|| {
+            Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply")
+        })?;
     Ok(Json(group_json(&group)))
 }
 
@@ -1167,8 +1179,9 @@ async fn join_group(
     let code = invite_code(&input.code)?;
     let client = connected_client(&state, &id).await?;
     let reply = group_iq(&client, wasape_core::groups::join(&code)).await?;
-    let (jid, pending) = wasape_core::groups::parse_join(&reply)
-        .ok_or_else(|| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply"))?;
+    let (jid, pending) = wasape_core::groups::parse_join(&reply).ok_or_else(|| {
+        Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply")
+    })?;
     Ok(Json(json!({ "id": jid.to_string(), "pending": pending })))
 }
 

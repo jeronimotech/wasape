@@ -147,7 +147,10 @@ pub struct GroupMember {
 /// Reads a `<notification type="w:gp2">`.
 pub fn group_update(node: &Node) -> Option<GroupUpdate> {
     let group = node.get_attr("from")?.to_owned();
-    let text = |n: &Node| n.content_bytes().map(|b| String::from_utf8_lossy(b).into_owned());
+    let text = |n: &Node| {
+        n.content_bytes()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    };
     let members = |n: &Node| -> Vec<GroupMember> {
         n.child_nodes()
             .iter()
