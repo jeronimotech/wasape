@@ -137,6 +137,12 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/signup", post(sign_up))
+        .route(
+            "/",
+            get(|| async { axum::response::Redirect::temporary("/panel") }),
+        )
+        .route("/panel", get(panel_page))
+        .route("/panel/{file}", get(panel_file))
         .nest("/v1", v1)
         .with_state(state)
 }
@@ -2147,6 +2153,42 @@ async fn put_call_settings(
         .execute(&state.pool)
         .await?;
     Ok(Json(input))
+}
+
+// ---- panel --------------------------------------------------------------
+
+fn panel_response(kind: &'static str, body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; \
+                 connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn panel_page() -> Response {
+    panel_response(
+        "text/html; charset=utf-8",
+        include_str!("../panel/index.html"),
+    )
+}
+
+async fn panel_file(Path(file): Path<String>) -> Response {
+    match file.as_str() {
+        "app.js" => panel_response("text/javascript", include_str!("../panel/app.js")),
+        "style.css" => panel_response("text/css", include_str!("../panel/style.css")),
+        "mark.svg" => panel_response("image/svg+xml", include_str!("../panel/mark.svg")),
+        _ => Problem::not_found().into_response(),
+    }
 }
 
 // ---- accounts -----------------------------------------------------------

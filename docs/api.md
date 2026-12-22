@@ -25,6 +25,36 @@ Every `/v1` call needs `Authorization: Bearer <key>` (or `X-Api-Key: <key>`). Er
 
 Paired instances reconnect on their own when the server starts.
 
+### Hosting it for others
+
+`WASAPE_API_KEY` is the operator's key: it sees every number. To let others in, give each an account.
+
+| Method | Path (operator's key) | What it does |
+|---|---|---|
+| POST | `/v1/admin/invites` | `{"maxInstances": 2, "monthlyMessages": 5000, "days"?: 14, "note"?: "…"}`. Returns a single-use `code`, once |
+| GET | `/v1/admin/accounts`, `/v1/admin/accounts/{account}` | Accounts, with their plan and usage |
+| PATCH | `/v1/admin/accounts/{account}` | Change `maxInstances`, `monthlyMessages` or `status` (`active`, `suspended`) |
+
+- Send the person `https://<your server>/panel#join=<code>`. They open their account there and get their key.
+- An account sees only its own numbers. Another account's number answers `404`, as if it did not exist.
+- Suspending an account stops its keys and disconnects its numbers. They stay linked, and reconnect when you reactivate it.
+- Set `WASAPE_PUBLIC_URLS_ONLY=1`, so that webhooks and media URLs cannot reach your private network.
+
+With an account's key:
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/v1/account` | Plan and usage |
+| GET, POST | `/v1/account/keys` | List keys, or create one with `{"name": "…"}`. The key is shown once |
+| DELETE | `/v1/account/keys/{key}` | Revoke a key |
+
+- Beyond the plan, the reply is `402 plan_limit`.
+- Texts, files and status updates count as messages when queued. Reactions, edits and deletes do not. Months are UTC.
+
+### Panel
+
+`/panel` is a small web app for the same API, in Spanish and English: add a number, scan its QR code, set its webhook, send a test message and manage keys.
+
 ## Pair a number
 
 ```sh
