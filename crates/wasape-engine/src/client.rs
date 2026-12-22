@@ -380,6 +380,9 @@ pub struct IncomingMessage {
     /// An edit still encrypted with the target's secret; `text` is unset.
     #[serde(skip)]
     pub secret_edit: Option<SecretEdit>,
+    /// Channel posts: the post's number in the channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<u64>,
 }
 
 /// An encrypted edit (`secretEncryptedMessage`, type `MESSAGE_EDIT`).
@@ -574,7 +577,8 @@ pub fn media_of(m: &Message) -> Option<(IncomingMedia, Option<String>)> {
                     file_length: x.file_length,
                     seconds: $secs,
                     direct_path: x.direct_path.clone(),
-                    media_key: x.media_key.clone()?,
+                    // Channel posts have none: their files are not encrypted.
+                    media_key: x.media_key.clone().unwrap_or_default(),
                     file_enc_sha256: x.file_enc_sha256.clone(),
                     file_sha256: x.file_sha256.clone(),
                 },
@@ -646,6 +650,10 @@ enum Command {
     Peer {
         content: Box<Message>,
         reply: oneshot::Sender<Result<String>>,
+    },
+    Publish {
+        node: Node,
+        reply: oneshot::Sender<Result<Node>>,
     },
     Resolve {
         user: Jid,
@@ -779,6 +787,22 @@ impl Client {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Command::Node { node, reply })
+            .await
+            .map_err(|_| anyhow!("client stopped"))?;
+        rx.await.map_err(|_| anyhow!("client stopped"))?
+    }
+
+    /// Publishes to a channel and returns the server's ack. The content is
+    /// sent in the clear, so anything not addressed to a channel is refused.
+    pub async fn publish(&self, node: Node) -> Result<Node> {
+        let to = node.get_attr("to").and_then(|t| t.parse::<Jid>().ok());
+        anyhow::ensure!(
+            to.is_some_and(|t| t.is_channel()),
+            "only channel posts are sent unencrypted"
+        );
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Publish { node, reply })
             .await
             .map_err(|_| anyhow!("client stopped"))?;
         rx.await.map_err(|_| anyhow!("client stopped"))?
@@ -971,6 +995,9 @@ impl<S: Store> Runner<S> {
                 Some(Command::Resolve { reply, .. }) => {
                     let _ = reply.send(Err(anyhow!("not connected")));
                 }
+                Some(Command::Publish { reply, .. }) => {
+                    let _ = reply.send(Err(anyhow!("not connected")));
+                }
             }
         }
     }
@@ -1042,6 +1069,14 @@ impl<S: Store> Runner<S> {
                         Some(Command::Node { node, reply }) => {
                             let r = if connected {
                                 conn.send(&node).await
+                            } else {
+                                Err(anyhow!("not connected"))
+                            };
+                            let _ = reply.send(r);
+                        }
+                        Some(Command::Publish { node, reply }) => {
+                            let r = if connected {
+                                conn.send_acked(&node).await
                             } else {
                                 Err(anyhow!("not connected"))
                             };
@@ -1247,6 +1282,13 @@ impl<S: Store> Runner<S> {
     }
 
     async fn on_message(&self, conn: &mut Conn, session: &mut Session, node: &Node) -> Result<()> {
+        let from: Option<Jid> = node.get_attr("from").and_then(|f| f.parse().ok());
+        if let Some(channel) = from.filter(Jid::is_channel) {
+            if let Some(post) = channel_post(&channel, node) {
+                self.emit(Event::Message(Box::new(post)));
+            }
+            return conn.send(&stanza::ack(node)).await;
+        }
         let results = e2e::decrypt_message(session, node);
         self.save(session).await?;
         let mut all_ok = !results.is_empty();
@@ -1498,6 +1540,56 @@ fn receipt(node: &Node, own_users: &[String]) -> Receipt {
     }
 }
 
+/// A channel post, live or from [`wasape_core::channels::messages`]. An
+/// edited or deleted post keeps its id, which is then also the `target`.
+pub fn channel_post(channel: &Jid, node: &Node) -> Option<IncomingMessage> {
+    use prost::Message as _;
+    let id = node.get_attr("id").unwrap_or_default().to_owned();
+    let plain = node.child("plaintext").and_then(Node::content_bytes);
+    let (kind, text, media) = if matches!(node.get_attr("edit"), Some("7" | "8")) {
+        ("revoke".to_owned(), None, None)
+    } else {
+        let m = Message::decode(plain?).ok()?;
+        let m = unwrap_edit(&m);
+        let edited = m
+            .protocol_message
+            .as_ref()
+            .and_then(|p| p.edited_message.as_deref());
+        let (kind, text, media) = describe_content(edited.unwrap_or(m))?;
+        if edited.is_some() || node.get_attr("edit") == Some("3") {
+            ("edit".to_owned(), text, media)
+        } else {
+            (kind, text, media)
+        }
+    };
+    let is_sender = node.get_attr("is_sender") == Some("true");
+    let target = matches!(kind.as_str(), "edit" | "revoke").then(|| MessageRef {
+        id: id.clone(),
+        from_me: true,
+        chat: Some(channel.to_string()),
+        participant: None,
+    });
+    Some(IncomingMessage {
+        id,
+        chat: channel.to_string(),
+        sender: channel.to_string(),
+        from_me: is_sender,
+        timestamp: node
+            .get_attr("t")
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_default(),
+        push_name: None,
+        kind,
+        text,
+        media,
+        target,
+        reply_to: None,
+        message_secret: None,
+        secret_edit: None,
+        server_id: node.get_attr("server_id").and_then(|s| s.parse().ok()),
+    })
+}
+
 /// The event for a decrypted user message; `None` for protocol traffic
 /// (key shares, history sync notices, sender keys alone).
 fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option<IncomingMessage> {
@@ -1540,6 +1632,7 @@ fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option
         reply_to,
         message_secret: message_secret(content).or_else(|| message_secret(m)),
         secret_edit: secret_edit(unwrap_edit(content)),
+        server_id: None,
     })
 }
 

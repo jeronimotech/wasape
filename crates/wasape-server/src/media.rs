@@ -130,8 +130,8 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
         return Ok(());
     }
     sqlx::query(
-        "INSERT OR IGNORE INTO messages_in (instance_id, id, chat, sender, from_me, kind, text, media, timestamp, created_at, message_secret)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO messages_in (instance_id, id, chat, sender, from_me, kind, text, media, timestamp, created_at, message_secret, server_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(instance_id)
     .bind(&m.id)
@@ -144,6 +144,7 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
     .bind(m.timestamp as i64)
     .bind(now())
     .bind(&m.message_secret)
+    .bind(m.server_id.map(|s| s as i64))
     .execute(db)
     .await?;
     Ok(())
@@ -201,6 +202,19 @@ pub async fn download(
         .context("unknown media kind")?;
     let path = meta["directPath"].as_str().context("no direct path")?;
     let key = b64_field(&meta, "mediaKey").context("no media key")?;
+    if key.is_empty() {
+        // A channel post: in the clear, checked against its hash.
+        let sha = b64_field(&meta, "fileSha256").context("no file hash")?;
+        let data = fetch(http, path).await?;
+        if media::sha256(&data).as_slice() != sha {
+            bail!("the file does not match its hash");
+        }
+        return Ok(Some(File {
+            data,
+            mimetype: meta["mimetype"].as_str().map(str::to_owned),
+            file_name: meta["fileName"].as_str().map(str::to_owned),
+        }));
+    }
     let data = fetch_decrypt(
         http,
         path,
@@ -217,16 +231,7 @@ pub async fn download(
     }))
 }
 
-/// Downloads an encrypted file from the media host and decrypts it,
-/// checking its MAC and, when given, both hashes.
-pub async fn fetch_decrypt(
-    http: &reqwest::Client,
-    direct_path: &str,
-    key: &[u8],
-    ty: MediaType,
-    enc_sha256: Option<&[u8]>,
-    sha256: Option<&[u8]>,
-) -> Result<Vec<u8>> {
+async fn fetch(http: &reqwest::Client, direct_path: &str) -> Result<Vec<u8>> {
     let url = media::download_url(direct_path, None)?;
     let resp = http.get(&url).header("Origin", ORIGIN).send().await?;
     if !resp.status().is_success() {
@@ -242,6 +247,20 @@ pub async fn fetch_decrypt(
     if blob.len() > MAX_DOWNLOAD_BYTES {
         bail!("file too large");
     }
+    Ok(blob.to_vec())
+}
+
+/// Downloads an encrypted file from the media host and decrypts it,
+/// checking its MAC and, when given, both hashes.
+pub async fn fetch_decrypt(
+    http: &reqwest::Client,
+    direct_path: &str,
+    key: &[u8],
+    ty: MediaType,
+    enc_sha256: Option<&[u8]>,
+    sha256: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let blob = fetch(http, direct_path).await?;
     Ok(media::decrypt(&blob, key, ty, enc_sha256, sha256)?)
 }
 
@@ -251,6 +270,54 @@ pub struct Uploaded {
     pub direct_path: String,
     pub media_key: [u8; 32],
     pub enc: media::Encrypted,
+}
+
+/// A file uploaded in the clear for a channel.
+pub struct ChannelUpload {
+    pub url: String,
+    pub direct_path: String,
+    /// Names the file in the post's stanza.
+    pub handle: Option<String>,
+    pub sha256: Vec<u8>,
+}
+
+/// Uploads a file for a channel post, unencrypted: channels are public.
+pub async fn upload_public(
+    client: &Client,
+    http: &reqwest::Client,
+    data: &[u8],
+    ty: MediaType,
+) -> Result<ChannelUpload> {
+    let conn = media::parse_media_conn(&client.iq(media::media_conn()).await?)?;
+    let sha256 = media::sha256(data).to_vec();
+    let mut last = anyhow!("no media hosts");
+    for host in &conn.hosts {
+        let r = http
+            .post(media::channel_upload_url(host, ty, &conn.auth, &sha256))
+            .header("Origin", ORIGIN)
+            .header("Content-Type", "application/octet-stream")
+            .body(data.to_vec())
+            .send()
+            .await;
+        match r {
+            Ok(resp) if resp.status().is_success() => {
+                let v: serde_json::Value = resp.json().await.context("upload reply")?;
+                tracing::debug!("channel upload reply: {v}");
+                return Ok(ChannelUpload {
+                    url: v["url"].as_str().unwrap_or_default().to_owned(),
+                    direct_path: v["direct_path"]
+                        .as_str()
+                        .context("upload reply without direct_path")?
+                        .to_owned(),
+                    handle: v["handle"].as_str().map(str::to_owned),
+                    sha256,
+                });
+            }
+            Ok(resp) => last = anyhow!("upload to {host}: HTTP {}", resp.status()),
+            Err(e) => last = anyhow!("upload to {host}: {e}"),
+        }
+    }
+    Err(last)
 }
 
 /// Encrypts and uploads a file through the instance's connection.
@@ -427,6 +494,7 @@ mod tests {
             reply_to: None,
             message_secret: None,
             secret_edit: None,
+            server_id: None,
         }
     }
 

@@ -271,6 +271,7 @@ fn incoming_from_history(
             .clone()
             .or_else(|| wasape_engine::message_secret(info.message.as_ref()?)),
         secret_edit: None,
+        server_id: None,
     })
 }
 

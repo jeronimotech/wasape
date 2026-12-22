@@ -59,6 +59,11 @@ impl Jid {
         self
     }
 
+    /// A channel, `…@newsletter`.
+    pub fn is_channel(&self) -> bool {
+        self.server == SERVER_NEWSLETTER
+    }
+
     /// The status chat, `status@broadcast`.
     pub fn is_status(&self) -> bool {
         self.user == "status" && self.server == SERVER_BROADCAST

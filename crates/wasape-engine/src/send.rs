@@ -68,7 +68,7 @@ fn hide_decrypt_fail(m: &Message) -> bool {
 }
 
 /// The `mediatype` of an attachment's `<enc>`.
-fn media_type(m: &Message) -> Option<&'static str> {
+pub fn media_type(m: &Message) -> Option<&'static str> {
     if m.image_message.is_some() {
         Some("image")
     } else if m.video_message.is_some() {

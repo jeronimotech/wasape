@@ -131,6 +131,22 @@ POST /v1/instances/{id}/status-updates
 
 Contacts' updates arrive as `status.received`, with media downloadable like any message, and `status.deleted`.
 
+## Channels
+
+| Method | Path | What it does |
+|---|---|---|
+| GET, POST | `/v1/instances/{id}/channels` | List the channels we own or follow; create one with `{"name", "description"?, "picture"?: {"data" \| "url"}}` |
+| GET | `/v1/instances/{id}/channels/{channel}` | One channel, by id or by the code in its link |
+| PATCH, DELETE | `/v1/instances/{id}/channels/{channel}` | Change it, or delete it for good |
+| POST, DELETE | `/v1/instances/{id}/channels/{channel}/follow` | Follow or unfollow |
+| GET | `/v1/instances/{id}/channels/{channel}/messages` | Posts, with `?limit` (up to 100) and `?before=<serverId>` |
+
+**Publish** with `POST …/messages`, using the channel id (`…@newsletter`) as `to`. Text, images, video, audio, documents, edits, deletes and reactions all work as in chats. To react to a post, wasape must have published, received or listed it first.
+
+Channels are public: anyone with the link can read them, and **posts are not end-to-end encrypted**.
+
+New posts arrive as `channel.post`, `channel.post_edited` and `channel.post_deleted`.
+
 ## Groups
 
 **Create a group**
@@ -252,6 +268,8 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `message.deleted` | A message was deleted for everyone: `target.id` |
 | `status.received` | A contact posted a status: the same fields as `message.received` |
 | `status.deleted` | A contact deleted one: `target.id` |
+| `channel.post` | A post in a channel we own or follow: the same fields as `message.received`, plus `serverId` |
+| `channel.post_edited`, `channel.post_deleted` | A post changed: `target.id`, and `text` for edits |
 | `chat.typing` | `chat`, `sender` and `state` (`composing`, `recording` or `paused`) |
 | `presence.update` | A contact we subscribed to: `from`, `online`, and `lastSeen` when they share it |
 | `message.sent` | A queued message reached the server (`id`, `chat`) |

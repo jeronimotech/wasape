@@ -38,6 +38,11 @@ pub fn event_type(e: &Event) -> &'static str {
             "revoke" => "status.deleted",
             _ => "status.received",
         },
+        Event::Message(m) if m.chat.ends_with("@newsletter") => match m.kind.as_str() {
+            "edit" => "channel.post_edited",
+            "revoke" => "channel.post_deleted",
+            _ => "channel.post",
+        },
         Event::Message(m) => match m.kind.as_str() {
             "reaction" => "message.reaction",
             "edit" => "message.edited",

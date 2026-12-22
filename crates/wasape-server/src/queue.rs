@@ -176,11 +176,12 @@ async fn content(
     client: &Client,
     http: &reqwest::Client,
     m: &OutMessage,
-) -> Result<Message> {
+) -> Result<(Message, Option<String>)> {
     use wasape_proto::pb::e2e::message::{
         AudioMessage, DocumentMessage, ImageMessage, VideoMessage,
     };
     use wasape_proto::pb::e2e::message::{ExtendedTextMessage, ProtocolMessage, ReactionMessage};
+    let plain = |m: Message| Ok((m, None));
     let body: serde_json::Value = serde_json::from_str(&m.body)?;
     let s = |k: &str| body[k].as_str().map(str::to_owned);
     let own = match client.state() {
@@ -226,7 +227,7 @@ async fn content(
         "text" if context.is_some() || is_status => {
             // Only a status has colors (ARGB).
             let color = |k: &str| body[k].as_u64().and_then(|c| u32::try_from(c).ok());
-            return Ok(Message {
+            return plain(Message {
                 extended_text_message: Some(Box::new(ExtendedTextMessage {
                     text: s("text"),
                     background_argb: color("backgroundArgb"),
@@ -238,13 +239,13 @@ async fn content(
             });
         }
         "text" => {
-            return Ok(Message {
+            return plain(Message {
                 conversation: s("text"),
                 ..Default::default()
             })
         }
         "reaction" => {
-            return Ok(Message {
+            return plain(Message {
                 reaction_message: Some(ReactionMessage {
                     key: Some(key(&body["key"])),
                     text: Some(s("emoji").unwrap_or_default()),
@@ -255,7 +256,7 @@ async fn content(
             })
         }
         "edit" => {
-            return Ok(Message {
+            return plain(Message {
                 protocol_message: Some(Box::new(ProtocolMessage {
                     key: Some(key(&body["key"])),
                     r#type: Some(14),
@@ -270,7 +271,7 @@ async fn content(
             })
         }
         "revoke" => {
-            return Ok(Message {
+            return plain(Message {
                 protocol_message: Some(Box::new(ProtocolMessage {
                     key: Some(key(&body["key"])),
                     r#type: Some(0),
@@ -299,17 +300,33 @@ async fn content(
         preview.as_ref().map(|p| p.width),
         preview.as_ref().map(|p| p.height),
     );
-    let up = crate::media::upload(client, http, &data, ty).await?;
     let mimetype = s("mimetype");
-    let (url, path) = (Some(up.url), Some(up.direct_path));
-    let key = Some(up.media_key.to_vec());
-    let (sha, enc_sha) = (
-        Some(up.enc.file_sha256.to_vec()),
-        Some(up.enc.file_enc_sha256.to_vec()),
-    );
-    let len = Some(up.enc.file_length);
-    let ts = Some(now());
-    Ok(match ty {
+    let (url, path, key, sha, enc_sha, ts, handle) = if m.chat.ends_with("@newsletter") {
+        let up = crate::media::upload_public(client, http, &data, ty).await?;
+        let sha = Some(up.sha256);
+        (
+            Some(up.url),
+            Some(up.direct_path),
+            None,
+            sha,
+            None,
+            None,
+            up.handle,
+        )
+    } else {
+        let up = crate::media::upload(client, http, &data, ty).await?;
+        (
+            Some(up.url),
+            Some(up.direct_path),
+            Some(up.media_key.to_vec()),
+            Some(up.enc.file_sha256.to_vec()),
+            Some(up.enc.file_enc_sha256.to_vec()),
+            Some(now()),
+            None,
+        )
+    };
+    let len = Some(data.len() as u64);
+    let msg = match ty {
         MediaType::Image => Message {
             image_message: Some(Box::new(ImageMessage {
                 context_info: context.clone(),
@@ -382,7 +399,60 @@ async fn content(
             })),
             ..Default::default()
         },
-    })
+    };
+    Ok((msg, handle))
+}
+
+/// Publishes a queued post (or a change to one, or a reaction) to a channel.
+/// Returns the server id of a new post.
+async fn publish(
+    pool: &SqlitePool,
+    client: &Client,
+    http: &reqwest::Client,
+    channel: &Jid,
+    m: &OutMessage,
+) -> Result<Option<i64>> {
+    use prost::Message as _;
+    use wasape_core::channels::{self, Change, Post};
+    let body: serde_json::Value = serde_json::from_str(&m.body)?;
+    let node = match m.kind.as_str() {
+        "reaction" => {
+            let server_id = body["serverId"].as_u64().unwrap_or_default();
+            let emoji = body["emoji"].as_str().unwrap_or_default();
+            channels::react(channel, &m.id, server_id, emoji)
+        }
+        kind => {
+            let change = match kind {
+                "edit" => Change::Edit,
+                "revoke" => Change::Delete,
+                _ => Change::New,
+            };
+            // A change is sent under the id of the post it changes.
+            let id = body["key"]["id"].as_str().unwrap_or(&m.id);
+            let (mut msg, media_id) = content(pool, client, http, m).await?;
+            if change == Change::Edit {
+                // In channels an edit is the whole new post, not a protocol
+                // message around it.
+                if let Some(new) = msg.protocol_message.take().and_then(|p| p.edited_message) {
+                    msg = *new;
+                }
+            }
+            let plaintext = match change {
+                Change::Delete => Vec::new(),
+                _ => msg.encode_to_vec(),
+            };
+            let post = Post {
+                kind: wasape_engine::send::stanza_type(&msg),
+                plaintext,
+                mediatype: wasape_engine::send::media_type(&msg),
+                media_id,
+                change,
+            };
+            channels::publish(channel, id, post)
+        }
+    };
+    let ack = client.publish(node).await?;
+    Ok(ack.get_attr("server_id").and_then(|s| s.parse().ok()))
 }
 
 /// Who a queued status (or its delete) goes to: the recipients it names, or
@@ -597,7 +667,16 @@ async fn step(
         .parse()
         .map_err(|e| anyhow::anyhow!("bad chat {}: {e}", m.chat))?;
     let result = tokio::time::timeout(SEND_TIMEOUT, async {
-        let msg = content(pool, client, http, &m).await?;
+        if chat.is_channel() {
+            let server_id = publish(pool, client, http, &chat, &m).await?;
+            sqlx::query("UPDATE messages_out SET server_id = ? WHERE id = ?")
+                .bind(server_id)
+                .bind(&m.id)
+                .execute(pool)
+                .await?;
+            return Ok(m.id.clone());
+        }
+        let (msg, _) = content(pool, client, http, &m).await?;
         if m.chat == wasape_core::jid::STATUS_CHAT {
             let audience = status_audience(pool, instance_id, &m).await?;
             return client.send_status(audience, msg, Some(m.id.clone())).await;

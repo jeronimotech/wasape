@@ -39,6 +39,24 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/qr", get(qr))
         .route("/instances/{id}/messages", post(send_message))
         .route("/instances/{id}/status", get(status))
+        .route(
+            "/instances/{id}/channels",
+            get(list_channels).post(create_channel),
+        )
+        .route(
+            "/instances/{id}/channels/{channel}",
+            get(get_channel)
+                .patch(update_channel)
+                .delete(delete_channel),
+        )
+        .route(
+            "/instances/{id}/channels/{channel}/follow",
+            post(follow_channel).delete(unfollow_channel),
+        )
+        .route(
+            "/instances/{id}/channels/{channel}/messages",
+            get(channel_messages),
+        )
         .route("/instances/{id}/status-updates", post(post_status))
         .route(
             "/instances/{id}/status-updates/{msg}",
@@ -539,12 +557,17 @@ async fn media_bytes(src: &MediaSource) -> ApiResult<Vec<u8>> {
     Ok(data)
 }
 
+/// (chat, sender, from_me, text, server_id)
+type InRow = (String, String, bool, Option<String>, Option<i64>);
+
 /// A message we know (sent or received), as a reaction, edit, delete or
 /// reply refers to it.
 struct Target {
     id: String,
     chat: String,
     from_me: bool,
+    /// For channel posts: needed to react.
+    server_id: Option<i64>,
     /// The sender, for received messages (user JID, no device).
     sender: Option<String>,
     text: Option<String>,
@@ -562,19 +585,20 @@ impl Target {
 }
 
 async fn target(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<Target> {
-    let out: Option<(String, String)> = sqlx::query_as(
-        "SELECT chat, body FROM messages_out WHERE instance_id = ? AND id = ? AND status = 'sent'",
+    let out: Option<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT chat, body, server_id FROM messages_out WHERE instance_id = ? AND id = ? AND status = 'sent'",
     )
     .bind(instance)
     .bind(msg)
     .fetch_optional(pool)
     .await?;
-    if let Some((chat, body)) = out {
+    if let Some((chat, body, server_id)) = out {
         let body: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
         return Ok(Target {
             id: msg.to_owned(),
             chat,
             from_me: true,
+            server_id,
             sender: None,
             text: body["text"]
                 .as_str()
@@ -582,14 +606,14 @@ async fn target(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<Targe
                 .map(str::to_owned),
         });
     }
-    let row: Option<(String, String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT chat, sender, from_me, text FROM messages_in WHERE instance_id = ? AND id = ? AND kind != 'revoked' LIMIT 1",
+    let row: Option<InRow> = sqlx::query_as(
+        "SELECT chat, sender, from_me, text, server_id FROM messages_in WHERE instance_id = ? AND id = ? AND kind != 'revoked' LIMIT 1",
     )
     .bind(instance)
     .bind(msg)
     .fetch_optional(pool)
     .await?;
-    let (chat, sender, from_me, text) = row.ok_or_else(|| {
+    let (chat, sender, from_me, text, server_id) = row.ok_or_else(|| {
         Problem::new(
             StatusCode::NOT_FOUND,
             "not_found",
@@ -604,6 +628,7 @@ async fn target(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<Targe
         id: msg.to_owned(),
         chat,
         from_me,
+        server_id,
         sender: (!from_me).then_some(sender),
         text,
     })
@@ -704,7 +729,10 @@ async fn send_message(
                 ));
             }
             let t = target(&state.pool, &id, &message_id).await?;
-            let body = json!({ "key": t.key_json(), "emoji": emoji });
+            let body = json!({ "key": t.key_json(), "emoji": emoji, "serverId": t.server_id });
+            if jid.is_channel() && t.server_id.is_none() {
+                return Err(Problem::bad_request("that post has no server id yet"));
+            }
             queue::enqueue(
                 &state.pool,
                 &id,
@@ -1719,6 +1747,282 @@ async fn delete_status(
     let chat = Jid::new("status", wasape_core::jid::SERVER_BROADCAST);
     let (m, _) = queue::enqueue(&state.pool, &id, &chat, "revoke", body, None, None).await?;
     Ok((StatusCode::ACCEPTED, Json(m.to_json())))
+}
+
+// ---- channels -----------------------------------------------------------
+
+/// Runs a MEX query and returns its `data`.
+async fn mex(
+    client: &wasape_engine::Client,
+    query: &str,
+    variables: serde_json::Value,
+) -> ApiResult<serde_json::Value> {
+    let node = wasape_core::channels::mex(query, &variables.to_string());
+    let reply = client.iq(node).await.map_err(|e| iq_problem(&e))?;
+    let bad = |d: &str| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", d);
+    let json = reply
+        .child("result")
+        .and_then(wasape_core::binary::Node::content_bytes)
+        .ok_or_else(|| bad("no result in reply"))?;
+    let mut v: serde_json::Value =
+        serde_json::from_slice(json).map_err(|_| bad("bad JSON in reply"))?;
+    tracing::debug!("mex reply: {v}");
+    if let Some(e) = v["errors"].as_array().and_then(|e| e.first()) {
+        let text = e["message"].as_str().unwrap_or("unknown error");
+        let (status, kind) = match e["extensions"]["error_code"].as_u64() {
+            Some(400 | 406) => (StatusCode::BAD_REQUEST, "rejected"),
+            Some(401 | 403) => (StatusCode::FORBIDDEN, "not_allowed"),
+            Some(404) => (StatusCode::NOT_FOUND, "not_found"),
+            Some(429) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+            _ => (StatusCode::BAD_GATEWAY, "query_failed"),
+        };
+        return Err(Problem::new(status, kind, text));
+    }
+    Ok(v["data"].take())
+}
+
+fn channel_json(c: &serde_json::Value) -> serde_json::Value {
+    let t = &c["thread_metadata"];
+    let number = |v: &serde_json::Value| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    };
+    json!({
+        "id": c["id"],
+        "name": t["name"]["text"],
+        "description": t["description"]["text"],
+        "link": t["invite"].as_str().map(|i| format!("https://whatsapp.com/channel/{i}")),
+        "followers": number(&t["subscribers_count"]),
+        "verified": t["verification"].as_str().map(|v| v == "VERIFIED"),
+        "createdAt": number(&t["creation_time"]),
+        "state": c["state"]["type"].as_str().map(str::to_lowercase),
+        "role": c["viewer_metadata"]["role"].as_str().map(str::to_lowercase),
+    })
+}
+
+fn channel_param(channel: &str) -> ApiResult<Jid> {
+    let jid: Option<Jid> = if channel.contains('@') {
+        channel.parse().ok()
+    } else {
+        let digits = !channel.is_empty() && channel.chars().all(|c| c.is_ascii_digit());
+        digits.then(|| Jid::new(channel, wasape_core::jid::SERVER_NEWSLETTER))
+    };
+    jid.filter(Jid::is_channel)
+        .ok_or_else(|| Problem::bad_request("not a channel id"))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChannelInput {
+    name: Option<String>,
+    description: Option<String>,
+    /// The channel picture, cropped to a square.
+    picture: Option<MediaSource>,
+}
+
+impl ChannelInput {
+    /// The fields to send; the picture goes as base64.
+    async fn fields(&self) -> ApiResult<serde_json::Value> {
+        use base64::Engine as _;
+        let mut f = json!({});
+        if let Some(n) = &self.name {
+            if n.trim().is_empty() || n.chars().count() > 100 {
+                return Err(Problem::bad_request("name must be 1 to 100 characters"));
+            }
+            f["name"] = json!(n.trim());
+        }
+        if let Some(d) = &self.description {
+            f["description"] = json!(d);
+        }
+        if let Some(p) = &self.picture {
+            let jpeg = crate::media::profile_jpeg(&media_bytes(p).await?)
+                .ok_or_else(|| Problem::bad_request("picture must be an image"))?;
+            f["picture"] = json!(base64::engine::general_purpose::STANDARD.encode(jpeg));
+        }
+        Ok(f)
+    }
+}
+
+/// Creates a channel. It is public from the start.
+async fn create_channel(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<ChannelInput>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    row(&state.pool, &id).await?;
+    if input.name.is_none() {
+        return Err(Problem::bad_request("name is required"));
+    }
+    let fields = input.fields().await?;
+    let client = connected_client(&state, &id).await?;
+    let q = wasape_core::channels::query::CREATE;
+    let d = mex(&client, q, json!({ "input": fields })).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(channel_json(&d["xwa2_newsletter_create"])),
+    ))
+}
+
+/// Channels we own or follow.
+async fn list_channels(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let client = connected_client(&state, &id).await?;
+    let vars = json!({ "fetch_wamo_sub": false, "fetch_status_metadata": false });
+    let d = mex(&client, wasape_core::channels::query::LIST, vars).await?;
+    let list: Vec<_> = d["xwa2_newsletter_subscribed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| !c.is_null())
+        .map(channel_json)
+        .collect();
+    Ok(Json(json!({ "data": list })))
+}
+
+/// One channel, by id or by the code in its link.
+async fn get_channel(
+    AxState(state): AxState<AppState>,
+    Path((id, channel)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let (key, ty) = match channel_param(&channel) {
+        Ok(jid) => (jid.to_string(), "JID"),
+        Err(_) => (invite_code(&channel)?, "INVITE"),
+    };
+    let client = connected_client(&state, &id).await?;
+    let vars = json!({
+        "input": { "key": key, "type": ty, "view_role": "GUEST" },
+        "fetch_viewer_metadata": true,
+        "fetch_full_image": false,
+        "fetch_creation_time": true,
+        "fetch_wamo_sub": false,
+        "fetch_status_metadata": false,
+        "fetch_pinned_messages": false,
+    });
+    let d = mex(&client, wasape_core::channels::query::GET, vars).await?;
+    if d["xwa2_newsletter"].is_null() {
+        return Err(Problem::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "no such channel",
+        ));
+    }
+    Ok(Json(channel_json(&d["xwa2_newsletter"])))
+}
+
+async fn update_channel(
+    AxState(state): AxState<AppState>,
+    Path((id, channel)): Path<(String, String)>,
+    Json(input): Json<ChannelInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let jid = channel_param(&channel)?;
+    let fields = input.fields().await?;
+    let client = connected_client(&state, &id).await?;
+    let vars = json!({ "newsletter_id": jid.to_string(), "updates": fields });
+    let d = mex(&client, wasape_core::channels::query::UPDATE, vars).await?;
+    Ok(Json(channel_json(&d["xwa2_newsletter_update"])))
+}
+
+async fn channel_action(
+    state: &AppState,
+    id: &str,
+    channel: &str,
+    query: &str,
+) -> ApiResult<StatusCode> {
+    row(&state.pool, id).await?;
+    let jid = channel_param(channel)?;
+    let client = connected_client(state, id).await?;
+    mex(&client, query, json!({ "newsletter_id": jid.to_string() })).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes a channel we own. This cannot be undone.
+async fn delete_channel(
+    AxState(state): AxState<AppState>,
+    Path((id, channel)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    channel_action(&state, &id, &channel, wasape_core::channels::query::DELETE).await
+}
+
+async fn follow_channel(
+    AxState(state): AxState<AppState>,
+    Path((id, channel)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    channel_action(&state, &id, &channel, wasape_core::channels::query::FOLLOW).await
+}
+
+async fn unfollow_channel(
+    AxState(state): AxState<AppState>,
+    Path((id, channel)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    channel_action(
+        &state,
+        &id,
+        &channel,
+        wasape_core::channels::query::UNFOLLOW,
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+struct PostsQuery {
+    limit: Option<u32>,
+    /// A server id: posts older than this one.
+    before: Option<u64>,
+}
+
+/// Posts of a channel, straight from WhatsApp, with views and reactions.
+async fn channel_messages(
+    AxState(state): AxState<AppState>,
+    Path((id, channel)): Path<(String, String)>,
+    Query(q): Query<PostsQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let jid = channel_param(&channel)?;
+    let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    let client = connected_client(&state, &id).await?;
+    let node = wasape_core::channels::messages(&jid, limit, q.before);
+    let reply = group_iq(&client, node).await?;
+    let mut data = Vec::new();
+    for n in reply.child("messages").iter().flat_map(|m| m.child_nodes()) {
+        let Some(mut post) = wasape_engine::channel_post(&jid, n) else {
+            continue;
+        };
+        // Here an edited post is the post itself, in its latest form.
+        let edited = post.kind == "edit";
+        if edited {
+            post.kind = post
+                .media
+                .as_ref()
+                .map_or_else(|| "text".to_owned(), |m| m.kind.clone());
+            post.target = None;
+        }
+        // Kept so that its media can be fetched and it can be reacted to.
+        crate::media::store_incoming(&state.pool, &id, &post).await?;
+        let mut v = crate::media::incoming_webhook_data(&id, &post);
+        v["edited"] = json!(edited);
+        v["views"] = json!(n
+            .child("views_count")
+            .and_then(|c| c.get_attr("count"))
+            .and_then(|c| c.parse::<u64>().ok()));
+        v["reactions"] = json!(n
+            .child("reactions")
+            .map(|r| r
+                .child_nodes()
+                .iter()
+                .filter_map(|x| Some(json!({
+                    "emoji": x.get_attr("code")?,
+                    "count": x.get_attr("count").and_then(|c| c.parse::<u64>().ok()),
+                })))
+                .collect::<Vec<_>>())
+            .unwrap_or_default());
+        data.push(v);
+    }
+    Ok(Json(json!({ "data": data })))
 }
 
 // ---- webhook ------------------------------------------------------------

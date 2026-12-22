@@ -8,6 +8,7 @@ pub mod addon;
 pub mod appstate;
 pub mod binary;
 pub mod cert;
+pub mod channels;
 pub mod consts;
 pub mod devices;
 pub mod frame;

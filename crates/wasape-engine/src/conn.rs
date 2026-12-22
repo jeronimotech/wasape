@@ -136,6 +136,29 @@ impl Conn {
         Ok(reply)
     }
 
+    /// Sends a message and waits for the server's `<ack>`; an ack with
+    /// `error` is an error.
+    pub async fn send_acked(&mut self, node: &Node) -> Result<Node> {
+        let id = node.get_attr("id").unwrap_or_default().to_owned();
+        self.send(node).await?;
+        let wait = async {
+            loop {
+                let n = self.recv_wire().await?;
+                if n.tag == "ack" && n.get_attr("id") == Some(id.as_str()) {
+                    return Ok::<_, anyhow::Error>(n);
+                }
+                self.backlog.push_back(n);
+            }
+        };
+        let ack = tokio::time::timeout(IQ_TIMEOUT, wait)
+            .await
+            .context("ack timed out")??;
+        if let Some(e) = ack.get_attr("error") {
+            bail!("the server refused message {id}: error {e}");
+        }
+        Ok(ack)
+    }
+
     pub async fn close(mut self) {
         let _ = self.ws.close(None).await;
     }

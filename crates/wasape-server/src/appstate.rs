@@ -472,8 +472,13 @@ async fn apply_action(
     let set = m.op == Op::Set;
     let v = m.value.as_ref();
     match action.as_str() {
-        "contact" => {
-            let c = v.and_then(|v| v.contact_action.as_ref());
+        // Contacts without a known number come as `lid_contact`, by LID.
+        "contact" | "lid_contact" => {
+            let c = v.and_then(|v| match (&v.contact_action, &v.lid_contact_action) {
+                (Some(c), _) => Some((&c.full_name, &c.first_name)),
+                (_, Some(c)) => Some((&c.full_name, &c.first_name)),
+                _ => None,
+            });
             sqlx::query(
                 "INSERT INTO contacts (instance_id, jid, full_name, first_name, updated_at) VALUES (?, ?, ?, ?, ?)
                  ON CONFLICT (instance_id, jid) DO UPDATE SET full_name = excluded.full_name,
@@ -481,8 +486,8 @@ async fn apply_action(
             )
             .bind(instance_id)
             .bind(target)
-            .bind(c.and_then(|c| c.full_name.clone()).filter(|_| set))
-            .bind(c.and_then(|c| c.first_name.clone()).filter(|_| set))
+            .bind(c.and_then(|c| c.0.clone()).filter(|_| set))
+            .bind(c.and_then(|c| c.1.clone()).filter(|_| set))
             .bind(now())
             .execute(&mut **tx)
             .await?;

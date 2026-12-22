@@ -222,6 +222,22 @@ pub fn upload_url(host: &str, ty: MediaType, auth: &str, file_enc_sha256: &[u8])
     )
 }
 
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(data).into()
+}
+
+/// Where to POST an unencrypted attachment for a channel, named by the
+/// SHA-256 of the file.
+pub fn channel_upload_url(host: &str, ty: MediaType, auth: &str, sha256: &[u8]) -> String {
+    let token = B64URL.encode(sha256);
+    let kind = ty.upload_path().trim_start_matches("/mms/");
+    format!(
+        "https://{host}/newsletter/newsletter-{kind}/{token}?auth={}&token={token}",
+        percent_encode(auth)
+    )
+}
+
 /// Download URL for a `directPath`. Refuses paths that would leave the host.
 pub fn download_url(direct_path: &str, host: Option<&str>) -> Result<String, Error> {
     if !direct_path.starts_with('/') || direct_path.starts_with("//") || direct_path.contains('@') {
