@@ -34,7 +34,12 @@ pub fn event_type(e: &Event) -> &'static str {
         Event::Connected { .. } => "instance.connected",
         Event::Disconnected { .. } => "instance.disconnected",
         Event::LoggedOut { .. } => "instance.logged_out",
-        Event::Message(_) => "message.received",
+        Event::Message(m) => match m.kind.as_str() {
+            "reaction" => "message.reaction",
+            "edit" => "message.edited",
+            "revoke" => "message.deleted",
+            _ => "message.received",
+        },
         Event::Receipt(r) if r.from_own_account => "message.self_receipt",
         Event::Receipt(_) => "message.receipt",
         Event::HistorySync(_) => "history.notice",
@@ -195,6 +200,13 @@ impl Manager {
                         }
                         let data = match &e {
                             Event::Message(m) => {
+                                let mut m = m.clone();
+                                if let Err(err) =
+                                    crate::media::open_edit(&pool, &instance, &mut m).await
+                                {
+                                    tracing::warn!(%instance, "encrypted edit: {err:#}");
+                                }
+                                let m = &*m;
                                 if let Err(err) =
                                     crate::media::store_incoming(&pool, &instance, m).await
                                 {

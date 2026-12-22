@@ -331,6 +331,166 @@ pub struct IncomingMessage {
     /// For media messages: the file's description and how to fetch it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media: Option<IncomingMedia>,
+    /// For `reaction`, `edit` and `revoke`: the message acted on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<MessageRef>,
+    /// For a reply: the message it quotes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<Quote>,
+    /// The message's own secret, which decrypts later edits to it.
+    #[serde(skip)]
+    pub message_secret: Option<Vec<u8>>,
+    /// An edit still encrypted with the target's secret; `text` is unset.
+    #[serde(skip)]
+    pub secret_edit: Option<SecretEdit>,
+}
+
+/// An encrypted edit (`secretEncryptedMessage`, type `MESSAGE_EDIT`).
+#[derive(Debug, Clone)]
+pub struct SecretEdit {
+    pub iv: Vec<u8>,
+    pub payload: Vec<u8>,
+}
+
+/// `SecretEncType::MESSAGE_EDIT`.
+const SECRET_MESSAGE_EDIT: i32 = 2;
+
+fn secret_edit(m: &Message) -> Option<SecretEdit> {
+    let s = m
+        .secret_encrypted_message
+        .as_ref()
+        .filter(|s| s.secret_enc_type == Some(SECRET_MESSAGE_EDIT))?;
+    Some(SecretEdit {
+        iv: s.enc_iv.clone()?,
+        payload: s.enc_payload.clone()?,
+    })
+}
+
+/// The secret a message carries in its context info.
+pub fn message_secret(m: &Message) -> Option<Vec<u8>> {
+    m.message_context_info
+        .as_ref()
+        .and_then(|c| c.message_secret.clone())
+}
+
+/// The new text in a decrypted edit: a message, or an edit protocol message.
+pub fn edit_text(plaintext: &[u8]) -> Option<String> {
+    use prost::Message as _;
+    let m = Message::decode(plaintext).ok()?;
+    let m = unwrap_edit(&m);
+    m.protocol_message
+        .as_ref()
+        .and_then(|p| p.edited_message.as_deref())
+        .map_or_else(|| text_of(m), text_of)
+}
+
+/// A message acted on by a reaction, an edit or a delete.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageRef {
+    pub id: String,
+    /// `true` when the target was sent by whoever reacted, edited or deleted.
+    pub from_me: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// In groups, who sent the target.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub participant: Option<String>,
+}
+
+/// The message a reply quotes.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    pub id: String,
+    /// Who sent the quoted message, when the reply says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// The message inside an edit wrapper (`editedMessage`), or the message.
+fn unwrap_edit(m: &Message) -> &Message {
+    m.edited_message
+        .as_ref()
+        .and_then(|f| f.message.as_deref())
+        .unwrap_or(m)
+}
+
+/// The text of a message: its body or its caption.
+pub fn text_of(m: &Message) -> Option<String> {
+    m.conversation
+        .clone()
+        .or_else(|| {
+            m.extended_text_message
+                .as_ref()
+                .and_then(|e| e.text.clone())
+        })
+        .or_else(|| media_of(m).and_then(|(_, c)| c))
+}
+
+fn context_of(m: &Message) -> Option<&wasape_proto::pb::e2e::ContextInfo> {
+    m.extended_text_message
+        .as_ref()
+        .and_then(|e| e.context_info.as_deref())
+        .or_else(|| {
+            m.image_message
+                .as_ref()
+                .and_then(|x| x.context_info.as_deref())
+        })
+        .or_else(|| {
+            m.video_message
+                .as_ref()
+                .and_then(|x| x.context_info.as_deref())
+        })
+        .or_else(|| {
+            m.audio_message
+                .as_ref()
+                .and_then(|x| x.context_info.as_deref())
+        })
+        .or_else(|| {
+            m.document_message
+                .as_ref()
+                .and_then(|x| x.context_info.as_deref())
+        })
+        .or_else(|| {
+            m.sticker_message
+                .as_ref()
+                .and_then(|x| x.context_info.as_deref())
+        })
+}
+
+/// What a message acts on (reaction, edit, delete) and what it quotes.
+pub fn message_refs(m: &Message) -> (Option<MessageRef>, Option<Quote>) {
+    let m = unwrap_edit(m);
+    let key = m
+        .protocol_message
+        .as_ref()
+        .filter(|p| matches!(p.r#type, Some(0 | 14)))
+        .and_then(|p| p.key.as_ref())
+        .or_else(|| m.reaction_message.as_ref().and_then(|r| r.key.as_ref()))
+        .or_else(|| {
+            m.secret_encrypted_message
+                .as_ref()
+                .and_then(|s| s.target_message_key.as_ref())
+        });
+    let target = key.and_then(|k| {
+        Some(MessageRef {
+            id: k.id.clone()?,
+            from_me: k.from_me.unwrap_or(false),
+            chat: k.remote_jid.clone(),
+            participant: k.participant.clone(),
+        })
+    });
+    let quote = context_of(m).and_then(|c| {
+        Some(Quote {
+            id: c.stanza_id.clone()?,
+            sender: c.participant.clone(),
+            text: c.quoted_message.as_deref().and_then(text_of),
+        })
+    });
+    (target, quote)
 }
 
 /// A media attachment. The fields needed to download and decrypt it are
@@ -1207,6 +1367,7 @@ fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option
         Some((m, caption)) => (m.kind.clone(), caption.clone()),
         None => content_kind(content)?,
     };
+    let (target, reply_to) = message_refs(content);
     Some(IncomingMessage {
         id: node.get_attr("id").unwrap_or_default().to_owned(),
         chat,
@@ -1220,6 +1381,10 @@ fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option
         kind,
         text,
         media: media.map(|(m, _)| m),
+        target,
+        reply_to,
+        message_secret: message_secret(content).or_else(|| message_secret(m)),
+        secret_edit: secret_edit(unwrap_edit(content)),
     })
 }
 
@@ -1235,6 +1400,20 @@ pub fn describe_content(m: &Message) -> Option<(String, Option<String>, Option<I
 
 /// (kind, text) of user content, or `None` for protocol-only messages.
 fn content_kind(m: &Message) -> Option<(String, Option<String>)> {
+    let m = unwrap_edit(m);
+    if let Some(p) = &m.protocol_message {
+        return match p.r#type {
+            Some(0) => Some(("revoke".into(), None)),
+            Some(14) => Some(("edit".into(), p.edited_message.as_deref().and_then(text_of))),
+            _ => None,
+        };
+    }
+    if secret_edit(m).is_some() {
+        return Some(("edit".into(), None));
+    }
+    if let Some(r) = &m.reaction_message {
+        return Some(("reaction".into(), Some(r.text.clone().unwrap_or_default())));
+    }
     if let Some(t) = &m.conversation {
         return Some(("text".into(), Some(t.clone())));
     }
@@ -1244,9 +1423,6 @@ fn content_kind(m: &Message) -> Option<(String, Option<String>)> {
         .and_then(|e| e.text.clone())
     {
         return Some(("text".into(), Some(t)));
-    }
-    if m.protocol_message.is_some() {
-        return None;
     }
     // The first content field that is set, by its protobuf name.
     let field = set_fields(&format!("{m:?}")).into_iter().find(|k| {

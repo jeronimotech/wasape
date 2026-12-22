@@ -180,13 +180,101 @@ async fn content(
     use wasape_proto::pb::e2e::message::{
         AudioMessage, DocumentMessage, ImageMessage, VideoMessage,
     };
+    use wasape_proto::pb::e2e::message::{ExtendedTextMessage, ProtocolMessage, ReactionMessage};
     let body: serde_json::Value = serde_json::from_str(&m.body)?;
     let s = |k: &str| body[k].as_str().map(str::to_owned);
-    if m.kind == "text" {
-        return Ok(Message {
-            conversation: s("text"),
+    let own = match client.state() {
+        wasape_engine::State::Connected { lid, .. } => lid
+            .parse::<Jid>()
+            .map(|j| j.to_non_device().to_string())
+            .ok(),
+        _ => None,
+    };
+    let is_group = m.chat.ends_with("@g.us");
+    let key = |k: &serde_json::Value| {
+        let from_me = k["fromMe"].as_bool().unwrap_or(false);
+        wasape_proto::pb::protocol::MessageKey {
+            remote_jid: k["remoteJid"].as_str().map(str::to_owned),
+            from_me: Some(from_me),
+            id: k["id"].as_str().map(str::to_owned),
+            participant: match k["participant"].as_str() {
+                Some(p) => Some(p.to_owned()),
+                None if is_group && from_me => own.clone(),
+                None => None,
+            },
+        }
+    };
+    let now_ms = now() * 1000;
+    // A reply: who wrote the quoted message, and its text when we have it.
+    let context = body.get("quoted").filter(|q| q.is_object()).map(|q| {
+        let from_me = q["fromMe"].as_bool().unwrap_or(false);
+        Box::new(wasape_proto::pb::e2e::ContextInfo {
+            stanza_id: q["id"].as_str().map(str::to_owned),
+            participant: q["participant"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| from_me.then(|| own.clone()).flatten()),
+            quoted_message: Some(Box::new(Message {
+                conversation: Some(q["text"].as_str().unwrap_or_default().to_owned()),
+                ..Default::default()
+            })),
             ..Default::default()
-        });
+        })
+    });
+    match m.kind.as_str() {
+        "text" if context.is_some() => {
+            return Ok(Message {
+                extended_text_message: Some(Box::new(ExtendedTextMessage {
+                    text: s("text"),
+                    context_info: context,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })
+        }
+        "text" => {
+            return Ok(Message {
+                conversation: s("text"),
+                ..Default::default()
+            })
+        }
+        "reaction" => {
+            return Ok(Message {
+                reaction_message: Some(ReactionMessage {
+                    key: Some(key(&body["key"])),
+                    text: Some(s("emoji").unwrap_or_default()),
+                    sender_timestamp_ms: Some(now_ms),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        }
+        "edit" => {
+            return Ok(Message {
+                protocol_message: Some(Box::new(ProtocolMessage {
+                    key: Some(key(&body["key"])),
+                    r#type: Some(14),
+                    edited_message: Some(Box::new(Message {
+                        conversation: s("text"),
+                        ..Default::default()
+                    })),
+                    timestamp_ms: Some(now_ms),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })
+        }
+        "revoke" => {
+            return Ok(Message {
+                protocol_message: Some(Box::new(ProtocolMessage {
+                    key: Some(key(&body["key"])),
+                    r#type: Some(0),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })
+        }
+        _ => {}
     }
     let ty = MediaType::parse(&m.kind).ok_or_else(|| anyhow::anyhow!("unknown kind {}", m.kind))?;
     let (data,): (Vec<u8>,) = sqlx::query_as("SELECT data FROM media_out WHERE message_id = ?")
@@ -219,6 +307,7 @@ async fn content(
     Ok(match ty {
         MediaType::Image => Message {
             image_message: Some(Box::new(ImageMessage {
+                context_info: context.clone(),
                 jpeg_thumbnail: thumb,
                 width,
                 height,
@@ -237,6 +326,7 @@ async fn content(
         },
         MediaType::Video => Message {
             video_message: Some(Box::new(VideoMessage {
+                context_info: context.clone(),
                 jpeg_thumbnail: thumb,
                 url,
                 mimetype,
@@ -253,6 +343,7 @@ async fn content(
         },
         MediaType::Audio | MediaType::Ptt => Message {
             audio_message: Some(Box::new(AudioMessage {
+                context_info: context.clone(),
                 url,
                 mimetype,
                 file_sha256: sha,
@@ -269,6 +360,7 @@ async fn content(
         MediaType::History | MediaType::AppState => anyhow::bail!("not a message attachment"),
         MediaType::Document | MediaType::Sticker => Message {
             document_message: Some(Box::new(DocumentMessage {
+                context_info: context.clone(),
                 jpeg_thumbnail: thumb,
                 url,
                 mimetype,

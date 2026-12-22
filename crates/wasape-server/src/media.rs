@@ -42,15 +42,96 @@ fn media_json(m: &IncomingMedia) -> serde_json::Value {
     })
 }
 
+/// The user and server of a JID, without its device.
+fn user_of(jid: &str) -> (String, String) {
+    match jid.parse::<wasape_core::jid::Jid>() {
+        Ok(j) => {
+            let j = j.to_non_device();
+            (j.user, j.server)
+        }
+        Err(_) => (jid.to_owned(), String::new()),
+    }
+}
+
+/// Fills in the text of an encrypted edit, using the secret stored with the
+/// message it changes. Leaves `text` unset if we lack that secret.
+pub async fn open_edit(
+    pool: &SqlitePool,
+    instance_id: &str,
+    m: &mut IncomingMessage,
+) -> Result<()> {
+    use wasape_core::addon::{decrypt, AddonContext, MESSAGE_EDIT};
+    let (Some(edit), Some(target)) = (&m.secret_edit, &m.target) else {
+        return Ok(());
+    };
+    let row: Option<(Option<Vec<u8>>, String)> = sqlx::query_as(
+        "SELECT message_secret, sender FROM messages_in WHERE instance_id = ? AND id = ? AND chat = ?",
+    )
+    .bind(instance_id)
+    .bind(&target.id)
+    .bind(&m.chat)
+    .fetch_optional(pool)
+    .await?;
+    let Some((Some(secret), author)) = row else {
+        bail!("no stored secret for the edited message");
+    };
+    let bare = |j: &str| {
+        let (user, server) = user_of(j);
+        format!("{user}@{server}")
+    };
+    let (author, editor) = (bare(&author), bare(&m.sender));
+    let ctx = AddonContext {
+        message_id: &target.id,
+        original_sender: &author,
+        addon_sender: &editor,
+        use_case: MESSAGE_EDIT,
+    };
+    let plain = decrypt(&secret, &ctx, &edit.iv, &edit.payload)?;
+    m.text = wasape_engine::edit_text(&plain);
+    Ok(())
+}
+
 /// Stores an incoming message (ignoring duplicates).
 pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
     db: E,
     instance_id: &str,
     m: &IncomingMessage,
 ) -> Result<()> {
+    // Edits and deletes change the stored message; reactions are not stored.
+    // Only the author changes a message, except in groups, where an admin
+    // may delete someone else's (`fromMe: false`; the server checks that).
+    if m.kind == "reaction" {
+        return Ok(());
+    }
+    if let ("edit" | "revoke", Some(t)) = (m.kind.as_str(), &m.target) {
+        let edit = m.kind == "edit";
+        if edit && m.text.is_none() {
+            return Ok(());
+        }
+        let by_admin = !edit && !t.from_me && m.chat.ends_with("@g.us");
+        let (user, server) = user_of(&m.sender);
+        sqlx::query(if edit {
+            "UPDATE messages_in SET text = ?1 WHERE instance_id = ?2 AND id = ?3 AND chat = ?4
+             AND (?5 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
+        } else {
+            "UPDATE messages_in SET kind = 'revoked', text = ?1, media = NULL, message_secret = NULL
+             WHERE instance_id = ?2 AND id = ?3 AND chat = ?4
+             AND (?5 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
+        })
+        .bind(m.text.as_deref().filter(|_| edit))
+        .bind(instance_id)
+        .bind(&t.id)
+        .bind(&m.chat)
+        .bind(by_admin)
+        .bind(user)
+        .bind(server)
+        .execute(db)
+        .await?;
+        return Ok(());
+    }
     sqlx::query(
-        "INSERT OR IGNORE INTO messages_in (instance_id, id, chat, sender, from_me, kind, text, media, timestamp, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO messages_in (instance_id, id, chat, sender, from_me, kind, text, media, timestamp, created_at, message_secret)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(instance_id)
     .bind(&m.id)
@@ -62,6 +143,7 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
     .bind(m.media.as_ref().map(|x| media_json(x).to_string()))
     .bind(m.timestamp as i64)
     .bind(now())
+    .bind(&m.message_secret)
     .execute(db)
     .await?;
     Ok(())
@@ -300,6 +382,7 @@ pub fn sniff_mimetype(data: &[u8], file_name: Option<&str>) -> &'static str {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -327,5 +410,65 @@ mod tests {
         );
         assert_eq!(sniff_mimetype(b"hola", Some("notas.TXT")), "text/plain");
         assert_eq!(sniff_mimetype(b"hola", None), "application/octet-stream");
+    }
+
+    fn message(id: &str, sender: &str, kind: &str, text: Option<&str>) -> IncomingMessage {
+        IncomingMessage {
+            id: id.into(),
+            chat: "9@g.us".into(),
+            sender: sender.into(),
+            from_me: false,
+            timestamp: 1,
+            push_name: None,
+            kind: kind.into(),
+            text: text.map(str::to_owned),
+            media: None,
+            target: None,
+            reply_to: None,
+            message_secret: None,
+            secret_edit: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_author_changes_a_message() {
+        let pool = crate::db::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let stored = || async {
+            sqlx::query_as::<_, (String, Option<String>)>("SELECT kind, text FROM messages_in")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        let act = |sender: &str, kind: &str, text: Option<&str>, from_me: bool| {
+            let mut m = message("E", sender, kind, text);
+            m.target = Some(wasape_engine::MessageRef {
+                id: "A".into(),
+                from_me,
+                chat: None,
+                participant: None,
+            });
+            m
+        };
+        let first = message("A", "1:2@lid", "text", Some("uno"));
+        store_incoming(&pool, "i", &first).await.unwrap();
+        // Someone else, even with a longer number that starts the same.
+        for who in ["2@lid", "12@lid", "1@s.whatsapp.net"] {
+            let m = act(who, "edit", Some("falso"), true);
+            store_incoming(&pool, "i", &m).await.unwrap();
+            let m = act(who, "revoke", None, true);
+            store_incoming(&pool, "i", &m).await.unwrap();
+        }
+        assert_eq!(stored().await, ("text".into(), Some("uno".into())));
+        // The author, from another device.
+        let m = act("1@lid", "edit", Some("dos"), true);
+        store_incoming(&pool, "i", &m).await.unwrap();
+        assert_eq!(stored().await, ("text".into(), Some("dos".into())));
+        let m = act("1:5@lid", "revoke", None, true);
+        store_incoming(&pool, "i", &m).await.unwrap();
+        assert_eq!(stored().await, ("revoked".into(), None));
     }
 }

@@ -4,6 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use wasape_core::binary::Node;
 use wasape_core::devices::{self, DeviceList, Meta};
 use wasape_core::jid::Jid;
 use wasape_core::signal::MessageType;
@@ -35,6 +36,55 @@ pub fn stanza_type(m: &Message) -> &'static str {
     } else {
         "text"
     }
+}
+
+/// The `edit` attribute of a message stanza (`WAWebAck` `EDIT_ATTR`): `1`
+/// for an edit, `7` when the sender deletes its message (or a reaction is
+/// removed), `8` when a group admin deletes someone else's message.
+pub fn edit_attr(m: &Message) -> Option<&'static str> {
+    if let Some(p) = &m.protocol_message {
+        return match p.r#type {
+            Some(0) if p.key.as_ref().and_then(|k| k.from_me) == Some(false) => Some("8"),
+            Some(0) => Some("7"),
+            Some(14) => Some("1"),
+            _ => None,
+        };
+    }
+    m.reaction_message
+        .as_ref()
+        .filter(|r| r.text.as_deref().unwrap_or_default().is_empty())
+        .map(|_| "7")
+}
+
+/// Whether a failure to decrypt should stay hidden from the user
+/// (`decrypt-fail="hide"` on each `<enc>`): reactions, edits, poll votes.
+fn hide_decrypt_fail(m: &Message) -> bool {
+    m.reaction_message.is_some()
+        || m.edited_message.is_some()
+        || m.protocol_message
+            .as_ref()
+            .is_some_and(|p| p.r#type == Some(14))
+        || m.poll_update_message.is_some()
+}
+
+fn mark_enc(node: &mut Node) {
+    if node.tag == "enc" {
+        node.attrs.push(("decrypt-fail".into(), "hide".into()));
+    }
+    if let wasape_core::binary::Content::Nodes(children) = &mut node.content {
+        children.iter_mut().for_each(mark_enc);
+    }
+}
+
+fn with_edit(node: Node, m: &Message) -> Node {
+    let mut node = match edit_attr(m) {
+        Some(v) => node.attr("edit", v),
+        None => node,
+    };
+    if hide_decrypt_fail(m) {
+        mark_enc(&mut node);
+    }
+    node
 }
 
 /// Sends a protocol message to our own primary phone (device 0), such as
@@ -254,12 +304,15 @@ pub async fn send(
             Err(e) => tracing::warn!(device = %dev, "skipping device: {e:#}"),
         }
     }
-    let node = stanza::fanout_message(
-        &id,
-        &to,
-        stanza_type(&msg),
-        copies,
-        any_pkmsg.then_some(identity.as_slice()),
+    let node = with_edit(
+        stanza::fanout_message(
+            &id,
+            &to,
+            stanza_type(&msg),
+            copies,
+            any_pkmsg.then_some(identity.as_slice()),
+        ),
+        &msg,
     );
     conn.send(&node).await?;
     Ok(Outgoing { id, to, msg, dsm })
@@ -283,17 +336,20 @@ pub async fn resend(
         if mine { &out.dsm } else { &out.msg },
     )?;
     let identity = e2e::device_identity(session).context("no signed device identity")?;
-    let node = stanza::device_message(
-        &out.id,
-        device,
-        mine.then_some(&out.to),
-        stanza_type(&out.msg),
-        stanza::Enc {
-            enc_type: ty.as_str(),
-            ciphertext: ct,
-            device_identity: (ty == MessageType::PreKey).then_some(identity.as_slice()),
-            retry_count: count,
-        },
+    let node = with_edit(
+        stanza::device_message(
+            &out.id,
+            device,
+            mine.then_some(&out.to),
+            stanza_type(&out.msg),
+            stanza::Enc {
+                enc_type: ty.as_str(),
+                ciphertext: ct,
+                device_identity: (ty == MessageType::PreKey).then_some(identity.as_slice()),
+                retry_count: count,
+            },
+        ),
+        &out.msg,
     );
     conn.send(&node).await
 }
@@ -422,14 +478,17 @@ pub async fn send_group(
         ),
     };
     let identity = e2e::device_identity(session).context("no signed device identity")?;
-    let node = stanza::group_message(
-        &id,
-        &group,
-        stanza_type(&msg),
-        info.addressing_mode.as_deref(),
-        copies,
-        skmsg,
-        any_pkmsg.then_some(identity.as_slice()),
+    let node = with_edit(
+        stanza::group_message(
+            &id,
+            &group,
+            stanza_type(&msg),
+            info.addressing_mode.as_deref(),
+            copies,
+            skmsg,
+            any_pkmsg.then_some(identity.as_slice()),
+        ),
+        &msg,
     );
     conn.send(&node).await?;
     session

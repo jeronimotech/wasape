@@ -424,6 +424,31 @@ enum SendMessage {
     Text {
         to: String,
         text: String,
+        /// The id of a message in this chat to reply to.
+        reply_to: Option<String>,
+        idempotency_key: Option<String>,
+    },
+    /// An emoji on a message; `""` removes our reaction.
+    #[serde(rename_all = "camelCase")]
+    Reaction {
+        to: String,
+        message_id: String,
+        emoji: String,
+        idempotency_key: Option<String>,
+    },
+    /// New text for a message we sent.
+    #[serde(rename_all = "camelCase")]
+    Edit {
+        to: String,
+        message_id: String,
+        text: String,
+        idempotency_key: Option<String>,
+    },
+    /// Deletes a message for everyone: ours, or (as a group admin) anyone's.
+    #[serde(rename_all = "camelCase")]
+    Delete {
+        to: String,
+        message_id: String,
         idempotency_key: Option<String>,
     },
     Image(MediaInput),
@@ -442,6 +467,8 @@ struct MediaInput {
     mimetype: Option<String>,
     /// Audio only: send as a voice note.
     ptt: Option<bool>,
+    /// The id of a message in this chat to reply to.
+    reply_to: Option<String>,
     /// Base64 JPEG preview, for videos and documents (images get one made).
     thumbnail: Option<String>,
     idempotency_key: Option<String>,
@@ -500,6 +527,87 @@ async fn media_bytes(src: &MediaSource) -> ApiResult<Vec<u8>> {
     Ok(data)
 }
 
+/// A message we know (sent or received), as a reaction, edit, delete or
+/// reply refers to it.
+struct Target {
+    id: String,
+    chat: String,
+    from_me: bool,
+    /// The sender, for received messages (user JID, no device).
+    sender: Option<String>,
+    text: Option<String>,
+}
+
+impl Target {
+    fn key_json(&self) -> serde_json::Value {
+        json!({
+            "id": self.id,
+            "remoteJid": self.chat,
+            "fromMe": self.from_me,
+            "participant": self.sender,
+        })
+    }
+}
+
+async fn target(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<Target> {
+    let out: Option<(String, String)> = sqlx::query_as(
+        "SELECT chat, body FROM messages_out WHERE instance_id = ? AND id = ? AND status = 'sent'",
+    )
+    .bind(instance)
+    .bind(msg)
+    .fetch_optional(pool)
+    .await?;
+    if let Some((chat, body)) = out {
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        return Ok(Target {
+            id: msg.to_owned(),
+            chat,
+            from_me: true,
+            sender: None,
+            text: body["text"]
+                .as_str()
+                .or(body["caption"].as_str())
+                .map(str::to_owned),
+        });
+    }
+    let row: Option<(String, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT chat, sender, from_me, text FROM messages_in WHERE instance_id = ? AND id = ? AND kind != 'revoked' LIMIT 1",
+    )
+    .bind(instance)
+    .bind(msg)
+    .fetch_optional(pool)
+    .await?;
+    let (chat, sender, from_me, text) = row.ok_or_else(|| {
+        Problem::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "no sent or received message with that id",
+        )
+    })?;
+    let sender = sender
+        .parse::<Jid>()
+        .map(|j| j.to_non_device().to_string())
+        .unwrap_or(sender);
+    Ok(Target {
+        id: msg.to_owned(),
+        chat,
+        from_me,
+        sender: (!from_me).then_some(sender),
+        text,
+    })
+}
+
+/// The `quoted` part of a reply's body.
+async fn quoted(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<serde_json::Value> {
+    let t = target(pool, instance, msg).await?;
+    Ok(json!({
+        "id": t.id,
+        "fromMe": t.from_me,
+        "participant": t.sender,
+        "text": t.text,
+    }))
+}
+
 /// A chat id: a JID (`…@s.whatsapp.net`, `…@lid`) or a phone number in
 /// international format (`+57 311 …`).
 pub fn parse_chat(to: &str) -> Option<Jid> {
@@ -527,6 +635,21 @@ async fn send_message(
             to,
             idempotency_key,
             ..
+        }
+        | SendMessage::Reaction {
+            to,
+            idempotency_key,
+            ..
+        }
+        | SendMessage::Edit {
+            to,
+            idempotency_key,
+            ..
+        }
+        | SendMessage::Delete {
+            to,
+            idempotency_key,
+            ..
         } => (to, idempotency_key),
         SendMessage::Image(m)
         | SendMessage::Video(m)
@@ -545,11 +668,59 @@ async fn send_message(
         parse_chat(to).ok_or_else(|| Problem::bad_request("to must be a JID or a phone number"))?;
     let key = idempotency_key.clone();
     let (m, created) = match input {
-        SendMessage::Text { text, .. } => {
+        SendMessage::Text { text, reply_to, .. } => {
             if text.is_empty() || text.len() > 65_536 {
                 return Err(Problem::bad_request("text must be 1 to 65536 bytes"));
             }
-            queue::enqueue_text(&state.pool, &id, &jid, &text, key.as_deref()).await?
+            let mut body = json!({ "text": text });
+            if let Some(r) = reply_to {
+                body["quoted"] = quoted(&state.pool, &id, &r).await?;
+            }
+            queue::enqueue(&state.pool, &id, &jid, "text", body, None, key.as_deref()).await?
+        }
+        SendMessage::Reaction {
+            message_id, emoji, ..
+        } => {
+            if emoji.chars().count() > 10 {
+                return Err(Problem::bad_request(
+                    "emoji must be one emoji, or \"\" to remove",
+                ));
+            }
+            let t = target(&state.pool, &id, &message_id).await?;
+            let body = json!({ "key": t.key_json(), "emoji": emoji });
+            queue::enqueue(
+                &state.pool,
+                &id,
+                &jid,
+                "reaction",
+                body,
+                None,
+                key.as_deref(),
+            )
+            .await?
+        }
+        SendMessage::Edit {
+            message_id, text, ..
+        } => {
+            if text.is_empty() || text.len() > 65_536 {
+                return Err(Problem::bad_request("text must be 1 to 65536 bytes"));
+            }
+            let t = target(&state.pool, &id, &message_id).await?;
+            if !t.from_me {
+                return Err(Problem::bad_request("only messages we sent can be edited"));
+            }
+            let body = json!({ "key": t.key_json(), "text": text });
+            queue::enqueue(&state.pool, &id, &jid, "edit", body, None, key.as_deref()).await?
+        }
+        SendMessage::Delete { message_id, .. } => {
+            let t = target(&state.pool, &id, &message_id).await?;
+            if !t.from_me && !jid.is_group() {
+                return Err(Problem::bad_request(
+                    "only our own messages can be deleted, or anyone's in a group we admin",
+                ));
+            }
+            let body = json!({ "key": t.key_json() });
+            queue::enqueue(&state.pool, &id, &jid, "revoke", body, None, key.as_deref()).await?
         }
         SendMessage::Image(m) => enqueue_media(&state, &id, &jid, "image", m).await?,
         SendMessage::Video(m) => enqueue_media(&state, &id, &jid, "video", m).await?,
@@ -599,7 +770,10 @@ async fn enqueue_media(
             ));
         }
     }
-    let body = json!({ "caption": m.caption, "fileName": file_name, "mimetype": mimetype, "thumbnail": m.thumbnail });
+    let mut body = json!({ "caption": m.caption, "fileName": file_name, "mimetype": mimetype, "thumbnail": m.thumbnail });
+    if let Some(r) = &m.reply_to {
+        body["quoted"] = quoted(&state.pool, id, r).await?;
+    }
     Ok(queue::enqueue(
         &state.pool,
         id,

@@ -82,6 +82,22 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | PUT | `/v1/instances/{id}/webhook` | Set `{url, events?}` (keeps the secret; returns it) |
 | DELETE | `/v1/instances/{id}/webhook` | Remove the webhook |
 
+## Reactions, replies, edits and deletes
+
+These also go to `POST /v1/instances/{id}/messages`, through the same queue:
+
+```json
+{"type": "reaction", "to": "…", "messageId": "…", "emoji": "👍"}
+{"type": "edit",     "to": "…", "messageId": "…", "text": "New text"}
+{"type": "delete",   "to": "…", "messageId": "…"}
+{"type": "text",     "to": "…", "text": "…", "replyTo": "<messageId>"}
+```
+
+- `"emoji": ""` removes our reaction.
+- `replyTo` also works on images, videos, audio and documents.
+- `messageId` must be a message this instance sent or received; otherwise the reply is `404`.
+- Only our own messages can be edited. In a group, an admin can delete anyone's message.
+
 ## Groups
 
 **Create a group**
@@ -197,7 +213,10 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `instance.connected` | Logged in and ready |
 | `instance.disconnected` | Connection lost (it reconnects with backoff) |
 | `instance.logged_out` | The device was unlinked; the session is deleted |
-| `message.received` | A message in a 1:1 chat or a group (`chat` is the group, `sender` the member), including ones we sent from the phone (`fromMe`) |
+| `message.received` | A message in a 1:1 chat or a group (`chat` is the group, `sender` the member), including ones we sent from the phone (`fromMe`). Replies carry `replyTo` (`id`, `sender`, `text`) |
+| `message.reaction` | Someone reacted: `text` is the emoji (`""` when removed), `target.id` the message |
+| `message.edited` | A message was edited: `text` is the new text, `target.id` the message. `text` is missing if the edit was encrypted and we never received the original |
+| `message.deleted` | A message was deleted for everyone: `target.id` |
 | `message.sent` | A queued message reached the server (`id`, `chat`) |
 | `message.failed` | A queued message gave up (`id`, `chat`, `error`, `detail`) |
 | `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |

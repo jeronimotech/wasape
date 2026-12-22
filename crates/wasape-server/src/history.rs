@@ -213,6 +213,7 @@ fn incoming_from_history(
     own: Option<&str>,
 ) -> Option<IncomingMessage> {
     let (kind, text, media) = describe_content(info.message.as_ref()?)?;
+    let (target, reply_to) = wasape_engine::message_refs(info.message.as_ref()?);
     let from_me = info.key.from_me.unwrap_or(false);
     let sender = if from_me {
         own.map(str::to_owned).unwrap_or_default()
@@ -237,6 +238,13 @@ fn incoming_from_history(
         kind,
         text,
         media,
+        target,
+        reply_to,
+        message_secret: info
+            .message_secret
+            .clone()
+            .or_else(|| wasape_engine::message_secret(info.message.as_ref()?)),
+        secret_edit: None,
     })
 }
 

@@ -11,7 +11,8 @@ pub mod send;
 pub mod store;
 
 pub use client::{
-    describe_content, media_of, AppStateKey, Client, Event, GroupChange, GroupMember, GroupUpdate,
-    HistoryNotice, IncomingMedia, IncomingMessage, Receipt, State,
+    describe_content, edit_text, media_of, message_refs, message_secret, text_of, AppStateKey,
+    Client, Event, GroupChange, GroupMember, GroupUpdate, HistoryNotice, IncomingMedia,
+    IncomingMessage, MessageRef, Quote, Receipt, SecretEdit, State,
 };
 pub use store::{FileStore, Store};

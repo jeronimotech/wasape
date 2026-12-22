@@ -4,6 +4,7 @@
 //! This crate never touches the network or the disk, and must never panic on
 //! hostile input.
 
+pub mod addon;
 pub mod appstate;
 pub mod binary;
 pub mod cert;
