@@ -8,7 +8,9 @@ use std::collections::{BTreeSet, HashMap};
 use anyhow::{bail, Context, Result};
 use prost::Message as _;
 use serde_json::json;
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{Any, Transaction};
+
+use crate::db::Pool;
 use wasape_core::appstate::{self, LtHash, Mutation, MutationKeys, Op, COLLECTIONS};
 use wasape_core::media::MediaType;
 use wasape_engine::{AppStateKey, Client};
@@ -23,9 +25,9 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-pub async fn store_keys(pool: &SqlitePool, instance_id: &str, keys: &[AppStateKey]) -> Result<()> {
+pub async fn store_keys(pool: &Pool, instance_id: &str, keys: &[AppStateKey]) -> Result<()> {
     for k in keys {
-        sqlx::query(
+        crate::db::query(
             "INSERT INTO app_state_keys (instance_id, id, data, timestamp, created_at) VALUES (?, ?, ?, ?, ?)
              ON CONFLICT (instance_id, id) DO UPDATE SET data = excluded.data, timestamp = excluded.timestamp",
         )
@@ -40,9 +42,9 @@ pub async fn store_keys(pool: &SqlitePool, instance_id: &str, keys: &[AppStateKe
     Ok(())
 }
 
-async fn key(pool: &SqlitePool, instance_id: &str, id: &[u8]) -> Result<Option<MutationKeys>> {
+async fn key(pool: &Pool, instance_id: &str, id: &[u8]) -> Result<Option<MutationKeys>> {
     let row: Option<(Vec<u8>,)> =
-        sqlx::query_as("SELECT data FROM app_state_keys WHERE instance_id = ? AND id = ?")
+        crate::db::query_as("SELECT data FROM app_state_keys WHERE instance_id = ? AND id = ?")
             .bind(instance_id)
             .bind(hex(id))
             .fetch_optional(pool)
@@ -61,7 +63,7 @@ pub enum Stop {
 /// Syncs the named collections (all when empty). Returns the key ids that
 /// are missing, if any, so the caller can ask the phone for them.
 pub async fn sync(
-    pool: &SqlitePool,
+    pool: &Pool,
     http: &reqwest::Client,
     client: &Client,
     instance_id: &str,
@@ -87,8 +89,8 @@ struct State {
     lt_hash: LtHash,
 }
 
-async fn load_state(pool: &SqlitePool, instance_id: &str, name: &str) -> Result<State> {
-    let row: Option<(i64, Vec<u8>)> = sqlx::query_as(
+async fn load_state(pool: &Pool, instance_id: &str, name: &str) -> Result<State> {
+    let row: Option<(i64, Vec<u8>)> = crate::db::query_as(
         "SELECT version, lt_hash FROM app_state_collections WHERE instance_id = ? AND name = ?",
     )
     .bind(instance_id)
@@ -108,7 +110,7 @@ async fn load_state(pool: &SqlitePool, instance_id: &str, name: &str) -> Result<
 }
 
 async fn sync_collection(
-    pool: &SqlitePool,
+    pool: &Pool,
     http: &reqwest::Client,
     client: &Client,
     instance_id: &str,
@@ -184,7 +186,7 @@ type Keys = HashMap<Vec<u8>, MutationKeys>;
 
 /// The keys for every key id used, or the ids we lack.
 async fn keys_for<'a>(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     ids: impl Iterator<Item = &'a [u8]>,
 ) -> Result<std::result::Result<Keys, BTreeSet<String>>> {
@@ -218,7 +220,7 @@ fn key_id(r: &wasape_proto::pb::server_sync::SyncdRecord) -> &[u8] {
 }
 
 async fn apply_snapshot(
-    pool: &SqlitePool,
+    pool: &Pool,
     http: &reqwest::Client,
     instance_id: &str,
     name: &str,
@@ -253,7 +255,7 @@ async fn apply_snapshot(
         bail!("snapshot MAC mismatch at version {version}");
     }
     let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM app_state_macs WHERE instance_id = ? AND collection = ?")
+    crate::db::query("DELETE FROM app_state_macs WHERE instance_id = ? AND collection = ?")
         .bind(instance_id)
         .bind(name)
         .execute(&mut *tx)
@@ -279,7 +281,7 @@ async fn apply_snapshot(
 }
 
 async fn apply_patch(
-    pool: &SqlitePool,
+    pool: &Pool,
     http: &reqwest::Client,
     instance_id: &str,
     name: &str,
@@ -353,7 +355,7 @@ async fn apply_patch(
         match m.op {
             Op::Set => put_mac(&mut tx, instance_id, name, m).await?,
             Op::Remove => {
-                sqlx::query("DELETE FROM app_state_macs WHERE instance_id = ? AND collection = ? AND index_mac = ?")
+                crate::db::query("DELETE FROM app_state_macs WHERE instance_id = ? AND collection = ? AND index_mac = ?")
                     .bind(instance_id)
                     .bind(name)
                     .bind(hex(&m.index_mac))
@@ -375,13 +377,8 @@ async fn apply_patch(
     }))
 }
 
-async fn old_mac(
-    pool: &SqlitePool,
-    instance_id: &str,
-    name: &str,
-    idx: &str,
-) -> Result<Option<Vec<u8>>> {
-    let r: Option<(Vec<u8>,)> = sqlx::query_as(
+async fn old_mac(pool: &Pool, instance_id: &str, name: &str, idx: &str) -> Result<Option<Vec<u8>>> {
+    let r: Option<(Vec<u8>,)> = crate::db::query_as(
         "SELECT value_mac FROM app_state_macs WHERE instance_id = ? AND collection = ? AND index_mac = ?",
     )
     .bind(instance_id)
@@ -393,12 +390,12 @@ async fn old_mac(
 }
 
 async fn put_mac(
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<'_, Any>,
     instance_id: &str,
     name: &str,
     m: &Mutation,
 ) -> Result<()> {
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO app_state_macs (instance_id, collection, index_mac, value_mac) VALUES (?, ?, ?, ?)
          ON CONFLICT (instance_id, collection, index_mac) DO UPDATE SET value_mac = excluded.value_mac",
     )
@@ -412,13 +409,13 @@ async fn put_mac(
 }
 
 async fn save_state(
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<'_, Any>,
     instance_id: &str,
     name: &str,
     version: u64,
     lt: &LtHash,
 ) -> Result<()> {
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO app_state_collections (instance_id, name, version, lt_hash, updated_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (instance_id, name) DO UPDATE SET version = excluded.version, lt_hash = excluded.lt_hash,
              updated_at = excluded.updated_at",
@@ -433,24 +430,22 @@ async fn save_state(
     Ok(())
 }
 
-async fn ensure_chat(
-    tx: &mut Transaction<'_, Sqlite>,
-    instance_id: &str,
-    chat: &str,
-) -> Result<()> {
-    sqlx::query("INSERT OR IGNORE INTO chats (instance_id, id, updated_at) VALUES (?, ?, ?)")
-        .bind(instance_id)
-        .bind(chat)
-        .bind(now())
-        .execute(&mut **tx)
-        .await?;
+async fn ensure_chat(tx: &mut Transaction<'_, Any>, instance_id: &str, chat: &str) -> Result<()> {
+    crate::db::query(
+        "INSERT INTO chats (instance_id, id, updated_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+    )
+    .bind(instance_id)
+    .bind(chat)
+    .bind(now())
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
 /// Reflects a mutation in chats and contacts. Unknown actions are kept
 /// only as MACs (and in the webhook).
 async fn apply_action(
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut Transaction<'_, Any>,
     instance_id: &str,
     m: &Mutation,
 ) -> Result<()> {
@@ -459,7 +454,7 @@ async fn apply_action(
         let json = p
             .filter(|_| m.op == Op::Set)
             .map(|p| json!({ "mode": p.mode, "users": p.user_jid }).to_string());
-        sqlx::query("UPDATE instances SET status_privacy = ? WHERE id = ?")
+        crate::db::query("UPDATE instances SET status_privacy = ? WHERE id = ?")
             .bind(json)
             .bind(instance_id)
             .execute(&mut **tx)
@@ -479,15 +474,15 @@ async fn apply_action(
                 (_, Some(c)) => Some((&c.full_name, &c.first_name)),
                 _ => None,
             });
-            sqlx::query(
+            crate::db::query(
                 "INSERT INTO contacts (instance_id, jid, full_name, first_name, updated_at) VALUES (?, ?, ?, ?, ?)
                  ON CONFLICT (instance_id, jid) DO UPDATE SET full_name = excluded.full_name,
                      first_name = excluded.first_name, updated_at = excluded.updated_at",
             )
             .bind(instance_id)
             .bind(target)
-            .bind(c.and_then(|c| c.0.clone()).filter(|_| set))
-            .bind(c.and_then(|c| c.1.clone()).filter(|_| set))
+            .bind(c.and_then(|c| c.0.as_deref().map(crate::db::clean)).filter(|_| set))
+            .bind(c.and_then(|c| c.1.as_deref().map(crate::db::clean)).filter(|_| set))
             .bind(now())
             .execute(&mut **tx)
             .await?;
@@ -498,10 +493,10 @@ async fn apply_action(
                     .and_then(|a| a.archived)
                     == Some(true);
             ensure_chat(tx, instance_id, target).await?;
-            sqlx::query(
+            crate::db::query(
                 "UPDATE chats SET archived = ?, updated_at = ? WHERE instance_id = ? AND id = ?",
             )
-            .bind(on)
+            .bind(i64::from(on))
             .bind(now())
             .bind(instance_id)
             .bind(target)
@@ -512,10 +507,10 @@ async fn apply_action(
             let on =
                 set && v.and_then(|v| v.pin_action.as_ref()).and_then(|a| a.pinned) == Some(true);
             ensure_chat(tx, instance_id, target).await?;
-            sqlx::query(
+            crate::db::query(
                 "UPDATE chats SET pinned = ?, updated_at = ? WHERE instance_id = ? AND id = ?",
             )
-            .bind(on)
+            .bind(i64::from(on))
             .bind(now())
             .bind(instance_id)
             .bind(target)
@@ -529,7 +524,7 @@ async fn apply_action(
                 _ => None,
             };
             ensure_chat(tx, instance_id, target).await?;
-            sqlx::query(
+            crate::db::query(
                 "UPDATE chats SET muted_until = ?, updated_at = ? WHERE instance_id = ? AND id = ?",
             )
             .bind(until)
@@ -545,7 +540,7 @@ async fn apply_action(
                 .and_then(|a| a.read);
             if set && read == Some(true) {
                 ensure_chat(tx, instance_id, target).await?;
-                sqlx::query("UPDATE chats SET unread_count = 0, updated_at = ? WHERE instance_id = ? AND id = ?")
+                crate::db::query("UPDATE chats SET unread_count = 0, updated_at = ? WHERE instance_id = ? AND id = ?")
                     .bind(now())
                     .bind(instance_id)
                     .bind(target)
@@ -643,8 +638,8 @@ mod tests {
 
     #[tokio::test]
     async fn applies_checked_patches() {
-        let pool = crate::db::connect("sqlite::memory:").await.unwrap();
-        sqlx::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
+        let pool = crate::db::test_pool().await;
+        crate::db::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
             .execute(&pool)
             .await
             .unwrap();
@@ -694,7 +689,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(s1.version, 1);
-        let (archived, name): (bool, Option<String>) = sqlx::query_as(
+        let (crate::db::Flag(archived), name): (crate::db::Flag, Option<String>) = crate::db::query_as(
             "SELECT c.archived, k.full_name FROM chats c JOIN contacts k ON k.instance_id = c.instance_id AND k.jid = c.id WHERE c.id = '1@lid'",
         )
         .fetch_one(&pool)
@@ -717,10 +712,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(s2.lt_hash, lt);
-        let (archived,): (bool,) = sqlx::query_as("SELECT archived FROM chats WHERE id = '1@lid'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let (crate::db::Flag(archived),): (crate::db::Flag,) =
+            crate::db::query_as("SELECT archived FROM chats WHERE id = '1@lid'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert!(!archived);
 
         // A tampered patch is refused and changes nothing.

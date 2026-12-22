@@ -5,10 +5,10 @@
 use std::io::Read as _;
 use std::sync::Arc;
 
+use crate::db::Pool;
 use anyhow::{bail, Context, Result};
 use prost::Message as _;
 use serde_json::json;
-use sqlx::SqlitePool;
 use wasape_core::media::MediaType;
 use wasape_engine::{describe_content, Client, HistoryNotice, IncomingMessage, State};
 use wasape_proto::pb::history_sync::HistorySync;
@@ -55,14 +55,14 @@ pub struct Applied {
 /// receipt that tells the phone it is applied. Chunks already applied are
 /// only acknowledged again.
 pub async fn apply(
-    pool: &SqlitePool,
+    pool: &Pool,
     http: &reqwest::Client,
     client: &Arc<Client>,
     instance_id: &str,
     n: &HistoryNotice,
 ) -> Result<()> {
     let done: Option<(String,)> =
-        sqlx::query_as("SELECT status FROM history_chunks WHERE instance_id = ? AND id = ?")
+        crate::db::query_as("SELECT status FROM history_chunks WHERE instance_id = ? AND id = ?")
             .bind(instance_id)
             .bind(&n.id)
             .fetch_optional(pool)
@@ -100,7 +100,7 @@ pub async fn apply(
         Ok(a) => ("applied", None, a),
         Err(e) => ("failed", Some(format!("{e:#}")), &Applied::default()),
     };
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO history_chunks (instance_id, id, sync_type, chunk_order, progress, chats, messages, status, error, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (instance_id, id) DO UPDATE SET status = excluded.status, error = excluded.error,
@@ -143,14 +143,14 @@ async fn ack(client: &Client, n: &HistoryNotice) -> Result<()> {
 
 /// Stores a decoded chunk.
 /// Keeps the newest trust token a contact gave us.
-pub async fn store_trust_token<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
+pub async fn store_trust_token<'e, E: sqlx::Executor<'e, Database = sqlx::Any>>(
     db: E,
     instance_id: &str,
     jid: &str,
     token: &[u8],
     timestamp: i64,
 ) -> Result<()> {
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO trust_tokens (instance_id, jid, token, timestamp) VALUES (?, ?, ?, ?)
          ON CONFLICT (instance_id, jid) DO UPDATE SET token = excluded.token, timestamp = excluded.timestamp
          WHERE excluded.timestamp >= trust_tokens.timestamp",
@@ -165,7 +165,7 @@ pub async fn store_trust_token<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite
 }
 
 pub async fn store(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     sync: &HistorySync,
     own: Option<&str>,
@@ -179,22 +179,23 @@ pub async fn store(
             .last_msg_timestamp
             .or(c.conversation_timestamp)
             .map(|x| x as i64);
-        sqlx::query(
+        crate::db::query(
             "INSERT INTO chats (instance_id, id, name, unread_count, last_message_at, archived, pinned, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (instance_id, id) DO UPDATE SET
                  name = COALESCE(excluded.name, chats.name),
                  unread_count = COALESCE(excluded.unread_count, chats.unread_count),
-                 last_message_at = MAX(COALESCE(excluded.last_message_at, 0), COALESCE(chats.last_message_at, 0)),
+                 last_message_at = CASE WHEN COALESCE(excluded.last_message_at, 0) > COALESCE(chats.last_message_at, 0)
+                     THEN excluded.last_message_at ELSE chats.last_message_at END,
                  archived = excluded.archived, pinned = excluded.pinned, updated_at = excluded.updated_at",
         )
         .bind(instance_id)
         .bind(&c.id)
-        .bind(&name)
+        .bind(name.as_deref().map(crate::db::clean))
         .bind(c.unread_count.map(i64::from))
         .bind(last)
-        .bind(c.archived.unwrap_or(false))
-        .bind(c.pinned.is_some_and(|p| p > 0))
+        .bind(i64::from(c.archived.unwrap_or(false)))
+        .bind(i64::from(c.pinned.is_some_and(|p| p > 0)))
         .bind(t)
         .execute(&mut *tx)
         .await?;
@@ -216,13 +217,13 @@ pub async fn store(
         let (Some(jid), Some(name)) = (&p.id, &p.pushname) else {
             continue;
         };
-        sqlx::query(
+        crate::db::query(
             "INSERT INTO contacts (instance_id, jid, push_name, updated_at) VALUES (?, ?, ?, ?)
              ON CONFLICT (instance_id, jid) DO UPDATE SET push_name = excluded.push_name, updated_at = excluded.updated_at",
         )
         .bind(instance_id)
         .bind(jid)
-        .bind(name)
+        .bind(crate::db::clean(name))
         .bind(t)
         .execute(&mut *tx)
         .await?;
@@ -280,14 +281,14 @@ type ChatRow = (
     Option<String>,
     Option<i64>,
     Option<i64>,
-    bool,
-    bool,
+    crate::db::Flag,
+    crate::db::Flag,
     Option<String>,
 );
 type MessageRow = (
     String,
     String,
-    bool,
+    crate::db::Flag,
     String,
     Option<String>,
     Option<String>,
@@ -296,14 +297,14 @@ type MessageRow = (
 
 /// Chats, most recent first.
 pub async fn list_chats(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     limit: i64,
 ) -> Result<Vec<serde_json::Value>> {
-    let rows: Vec<ChatRow> = sqlx::query_as(
+    let rows: Vec<ChatRow> = crate::db::query_as(
         "SELECT c.id, COALESCE(k.full_name, c.name), c.unread_count, c.last_message_at, c.archived, c.pinned, k.push_name
          FROM chats c LEFT JOIN contacts k ON k.instance_id = c.instance_id AND k.jid = c.id
-         WHERE c.instance_id = ? ORDER BY c.pinned DESC, c.last_message_at DESC LIMIT ?",
+         WHERE c.instance_id = ? ORDER BY c.pinned DESC, c.last_message_at DESC NULLS LAST LIMIT ?",
     )
     .bind(instance_id)
     .bind(limit)
@@ -314,7 +315,7 @@ pub async fn list_chats(
         .map(|(id, name, unread, last, archived, pinned, push)| {
             json!({
                 "id": id, "name": name.or(push), "unreadCount": unread, "lastMessageAt": last,
-                "archived": archived, "pinned": pinned,
+                "archived": archived.0, "pinned": pinned.0,
             })
         })
         .collect())
@@ -323,13 +324,13 @@ pub async fn list_chats(
 /// A chat's stored messages, newest first, older than `before` (a unix
 /// timestamp) when given. Download secrets are never included.
 pub async fn chat_messages(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     chat: &str,
     before: Option<i64>,
     limit: i64,
 ) -> Result<Vec<serde_json::Value>> {
-    let rows: Vec<MessageRow> = sqlx::query_as(
+    let rows: Vec<MessageRow> = crate::db::query_as(
         "SELECT id, sender, from_me, kind, text, media, timestamp FROM messages_in
          WHERE instance_id = ? AND chat = ? AND timestamp < ? ORDER BY timestamp DESC LIMIT ?",
     )
@@ -352,7 +353,7 @@ pub async fn chat_messages(
                     })
                 });
             json!({
-                "id": id, "chat": chat, "sender": sender, "fromMe": from_me, "kind": kind,
+                "id": id, "chat": chat, "sender": sender, "fromMe": from_me.0, "kind": kind,
                 "text": text, "media": media, "timestamp": ts,
             })
         })
@@ -360,8 +361,8 @@ pub async fn chat_messages(
 }
 
 /// Contact names (push names) learned from history and messages.
-pub async fn list_contacts(pool: &SqlitePool, instance_id: &str) -> Result<Vec<serde_json::Value>> {
-    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+pub async fn list_contacts(pool: &Pool, instance_id: &str) -> Result<Vec<serde_json::Value>> {
+    let rows: Vec<(String, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT jid, push_name, full_name FROM contacts WHERE instance_id = ? ORDER BY COALESCE(full_name, push_name)",
     )
     .bind(instance_id)
@@ -397,8 +398,8 @@ mod tests {
         use wasape_proto::pb::history_sync::{Conversation, HistorySyncMsg, Pushname};
         use wasape_proto::pb::protocol::MessageKey;
         use wasape_proto::pb::web::WebMessageInfo;
-        let pool = crate::db::connect("sqlite::memory:").await.unwrap();
-        sqlx::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
+        let pool = crate::db::test_pool().await;
+        crate::db::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
             .execute(&pool)
             .await
             .unwrap();

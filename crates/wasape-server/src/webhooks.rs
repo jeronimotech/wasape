@@ -5,13 +5,13 @@
 
 use std::time::Duration;
 
+use crate::db::Pool;
 use anyhow::{anyhow, Result};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use sha2::Sha256;
-use sqlx::SqlitePool;
 
 use crate::db::now;
 
@@ -19,6 +19,8 @@ use crate::db::now;
 const RETRY_DELAYS: [i64; 8] = [5, 30, 120, 600, 1800, 3600, 3 * 3600, 6 * 3600];
 const TIMEOUT: Duration = Duration::from_secs(10);
 const BATCH: i64 = 50;
+/// Seconds a node has to deliver what it took: longer than [`TIMEOUT`].
+const CLAIM: i64 = 60;
 
 pub fn new_secret() -> String {
     format!("whsec_{}", B64.encode(rand::random::<[u8; 24]>()))
@@ -48,12 +50,12 @@ pub struct Envelope<'a, T: Serialize> {
 
 /// Queues an event for an instance's webhook, if it has one that wants it.
 pub async fn enqueue<T: Serialize>(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     event_type: &str,
     data: T,
 ) -> Result<()> {
-    let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+    let row: Option<(Option<String>, Option<String>, Option<String>)> = crate::db::query_as(
         "SELECT webhook_url, webhook_secret, webhook_events FROM instances WHERE id = ?",
     )
     .bind(instance_id)
@@ -75,7 +77,7 @@ pub async fn enqueue<T: Serialize>(
         instance_id,
         data,
     })?;
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO webhook_outbox (id, instance_id, url, secret, event_type, payload, next_attempt_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
@@ -93,7 +95,7 @@ pub async fn enqueue<T: Serialize>(
 }
 
 /// Delivers due webhooks forever.
-pub async fn dispatcher(pool: SqlitePool) {
+pub async fn dispatcher(pool: Pool) {
     let http = match crate::net::client(TIMEOUT) {
         Ok(c) => c,
         Err(e) => {
@@ -115,13 +117,18 @@ pub async fn dispatcher(pool: SqlitePool) {
 
 type Due = (String, String, String, String, i64);
 
-async fn deliver_due(pool: &SqlitePool, http: &reqwest::Client) -> Result<usize> {
-    let due: Vec<Due> = sqlx::query_as(
-        "SELECT id, url, secret, payload, attempts FROM webhook_outbox
-         WHERE delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= ?
-         ORDER BY created_at LIMIT ?",
+async fn deliver_due(pool: &Pool, http: &reqwest::Client) -> Result<usize> {
+    // Taken for a while by moving their next attempt, so that other nodes
+    // leave them alone; if we die, they come due again.
+    let due: Vec<Due> = crate::db::query_as(
+        "UPDATE webhook_outbox SET next_attempt_at = ?2 WHERE next_attempt_at <= ?1 AND id IN (
+             SELECT id FROM webhook_outbox
+             WHERE delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= ?1
+             ORDER BY created_at LIMIT ?3)
+         RETURNING id, url, secret, payload, attempts",
     )
     .bind(now())
+    .bind(now() + CLAIM)
     .bind(BATCH)
     .fetch_all(pool)
     .await?;
@@ -134,7 +141,7 @@ async fn deliver_due(pool: &SqlitePool, http: &reqwest::Client) -> Result<usize>
     for ((id, url, _, _, attempts), r) in results {
         match r {
             Ok(()) => {
-                sqlx::query(
+                crate::db::query(
                     "UPDATE webhook_outbox SET delivered_at = ?, attempts = ? WHERE id = ?",
                 )
                 .bind(now())
@@ -147,7 +154,7 @@ async fn deliver_due(pool: &SqlitePool, http: &reqwest::Client) -> Result<usize>
                 let attempts = attempts + 1;
                 let delay = RETRY_DELAYS.get(attempts as usize - 1).copied();
                 tracing::warn!(%id, %url, attempts, "webhook delivery failed: {e:#}");
-                sqlx::query(
+                crate::db::query(
                     "UPDATE webhook_outbox SET attempts = ?, last_error = ?, next_attempt_at = ?, failed_at = ? WHERE id = ?",
                 )
                 .bind(attempts)

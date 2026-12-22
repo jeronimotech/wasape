@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::db::Pool;
 use axum::extract::{Path, Query, Request, State as AxState};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
@@ -11,7 +12,6 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::SqlitePool;
 use subtle::ConstantTimeEq;
 use wasape_core::jid::Jid;
 use wasape_engine::State;
@@ -25,10 +25,13 @@ use crate::webhooks;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub pool: SqlitePool,
+    pub pool: Pool,
     pub manager: Manager,
     pub api_key: Arc<String>,
 }
+
+/// Largest request: a 16 MB file in base64, plus the JSON around it.
+const MAX_BODY: usize = 24 * 1024 * 1024;
 
 pub fn router(state: AppState) -> Router {
     let admin = Router::new()
@@ -134,7 +137,7 @@ pub fn router(state: AppState) -> Router {
         )
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         // A 16 MB file in base64, plus the JSON around it.
-        .layer(axum::extract::DefaultBodyLimit::max(24 * 1024 * 1024));
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY));
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/signup", post(sign_up))
@@ -230,11 +233,85 @@ async fn auth(
         .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()));
     match principal(&state, given, &params).await {
         Ok(p) => {
+            // The instance may run on another node: that one answers. The
+            // hop header only stops a request from going around in circles.
+            let id = params.iter().find(|(k, _)| *k == "id").map(|(_, v)| v);
+            if let Some(id) = id.filter(|_| !headers.contains_key(HOP)) {
+                if state.manager.get(id).await.is_none() {
+                    let node = &state.manager.node;
+                    match crate::nodes::elsewhere(&state.pool, node, id).await {
+                        Ok(Some(e)) => return forward(e.addr, req).await.into_response(),
+                        Ok(None) => {}
+                        Err(e) => return Problem::from(e).into_response(),
+                    }
+                }
+            }
             req.extensions_mut().insert(p);
             next.run(req).await
         }
         Err(e) => e.into_response(),
     }
+}
+
+const HOP: &str = "x-wasape-hop";
+
+/// Passes a request on to the node at `addr`, which checks the key again.
+async fn forward(addr: Option<String>, req: Request) -> ApiResult<Response> {
+    let away = |detail: &str| {
+        Problem::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "moving",
+            format!("{detail}; try again in a few seconds"),
+        )
+    };
+    let addr = addr.ok_or_else(|| away("this number runs on another server"))?;
+    let (parts, body) = req.into_parts();
+    let uri = parts
+        .extensions
+        .get::<axum::extract::OriginalUri>()
+        .map_or(&parts.uri, |u| &u.0);
+    let path = uri.path_and_query().map_or("/", |p| p.as_str());
+    let body = axum::body::to_bytes(body, MAX_BODY)
+        .await
+        .map_err(|_| Problem::bad_request("the request is too large"))?;
+    let mut out = http_between_nodes()
+        .request(parts.method, format!("{addr}{path}"))
+        .header(HOP, "1")
+        .body(body);
+    for k in [header::AUTHORIZATION, header::CONTENT_TYPE] {
+        if let Some(v) = parts.headers.get(&k) {
+            out = out.header(k, v);
+        }
+    }
+    if let Some(v) = parts.headers.get("x-api-key") {
+        out = out.header("x-api-key", v);
+    }
+    let resp = out.send().await.map_err(|e| {
+        tracing::warn!("forwarding: {e:#}");
+        away("this number is moving to another server")
+    })?;
+    let mut answer = Response::builder().status(resp.status());
+    for k in [header::CONTENT_TYPE, header::CONTENT_DISPOSITION] {
+        if let Some(v) = resp.headers().get(&k) {
+            answer = answer.header(k, v);
+        }
+    }
+    answer
+        .body(axum::body::Body::from_stream(resp.bytes_stream()))
+        .map_err(|e| Problem::from(anyhow::Error::from(e)))
+}
+
+fn http_between_nodes() -> &'static reqwest::Client {
+    static HTTP: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(std::time::Duration::from_secs(3))
+            .timeout(std::time::Duration::from_secs(120))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default()
+    });
+    &HTTP
 }
 
 /// Who is calling, checked against the instance in the path: every
@@ -297,7 +374,7 @@ struct InstanceView {
     id: String,
     name: String,
     created_at: i64,
-    state: State,
+    state: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     webhook: Option<Webhook>,
 }
@@ -319,7 +396,7 @@ async fn view(state: &AppState, row: InstanceRow, show_secret: bool) -> Instance
         events: events.and_then(|e| serde_json::from_str(&e).ok()),
     });
     InstanceView {
-        state: state.manager.state(&id).await,
+        state: state.manager.state_json(&id).await,
         id,
         name,
         created_at,
@@ -327,8 +404,8 @@ async fn view(state: &AppState, row: InstanceRow, show_secret: bool) -> Instance
     }
 }
 
-async fn row(pool: &SqlitePool, id: &str) -> ApiResult<InstanceRow> {
-    sqlx::query_as(
+async fn row(pool: &Pool, id: &str) -> ApiResult<InstanceRow> {
+    crate::db::query_as(
         "SELECT id, name, webhook_url, webhook_secret, webhook_events, created_at FROM instances WHERE id = ?",
     )
     .bind(id)
@@ -363,8 +440,12 @@ async fn create_instance(
         Principal::Operator => None,
         Principal::Account(a) => Some(a),
     };
+    let mut tx = state.pool.begin().await?;
+    if let Some(a) = account {
+        accounts::lock(&mut tx, a).await?;
+    }
     // The limit is part of the insert, so requests at once cannot pass it.
-    let created = sqlx::query(
+    let created = crate::db::query(
         "INSERT INTO instances (id, name, webhook_url, webhook_secret, webhook_events, created_at, account_id)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ?7 IS NULL
              OR (SELECT COUNT(*) FROM instances WHERE account_id = ?7)
@@ -383,8 +464,9 @@ async fn create_instance(
     )
     .bind(now())
     .bind(account)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     if created.rows_affected() == 0 {
         return Err(accounts_limit());
     }
@@ -408,10 +490,10 @@ async fn list_instances(
         Principal::Operator => (true, None),
         Principal::Account(a) => (false, Some(a)),
     };
-    let rows: Vec<InstanceRow> = sqlx::query_as(
-        "SELECT id, name, webhook_url, webhook_secret, webhook_events, created_at FROM instances WHERE ? OR account_id = ? ORDER BY created_at",
+    let rows: Vec<InstanceRow> = crate::db::query_as(
+        "SELECT id, name, webhook_url, webhook_secret, webhook_events, created_at FROM instances WHERE ? = 1 OR account_id = ? ORDER BY created_at",
     )
-    .bind(all)
+    .bind(i64::from(all))
     .bind(account)
     .fetch_all(&state.pool)
     .await?;
@@ -443,7 +525,7 @@ async fn delete_instance(
         }
     }
     state.manager.stop(&id).await;
-    sqlx::query("DELETE FROM instances WHERE id = ?")
+    crate::db::query("DELETE FROM instances WHERE id = ?")
         .bind(&id)
         .execute(&state.pool)
         .await?;
@@ -455,7 +537,7 @@ async fn connect(
     Path(id): Path<String>,
 ) -> ApiResult<Json<State>> {
     row(&state.pool, &id).await?;
-    let client = state.manager.start(&id).await;
+    let client = start(&state, &id).await?;
     // Give the connection a moment so the answer is useful (QR or connected).
     let mut w = client.watch_state();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -474,6 +556,7 @@ async fn connect(
 
 async fn stop(AxState(state): AxState<AppState>, Path(id): Path<String>) -> ApiResult<Json<State>> {
     row(&state.pool, &id).await?;
+    state.manager.set_paused(&id, true).await?;
     state.manager.stop(&id).await;
     Ok(Json(State::Stopped))
 }
@@ -559,7 +642,7 @@ async fn link_code(
     let phone = parse_chat(&input.phone)
         .filter(|j| j.server == wasape_core::jid::SERVER_USER)
         .ok_or_else(|| Problem::bad_request("phone must be a number with its country code"))?;
-    let client = state.manager.start(&id).await;
+    let client = start(&state, &id).await?;
     let mut watch = client.watch_state();
     let ready = watch.wait_for(|s| {
         matches!(
@@ -680,7 +763,7 @@ async fn media_bytes(src: &MediaSource) -> ApiResult<Vec<u8>> {
 }
 
 /// (chat, sender, from_me, text, server_id)
-type InRow = (String, String, bool, Option<String>, Option<i64>);
+type InRow = (String, String, crate::db::Flag, Option<String>, Option<i64>);
 
 /// A message we know (sent or received), as a reaction, edit, delete or
 /// reply refers to it.
@@ -706,8 +789,8 @@ impl Target {
     }
 }
 
-async fn target(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<Target> {
-    let out: Option<(String, String, Option<i64>)> = sqlx::query_as(
+async fn target(pool: &Pool, instance: &str, msg: &str) -> ApiResult<Target> {
+    let out: Option<(String, String, Option<i64>)> = crate::db::query_as(
         "SELECT chat, body, server_id FROM messages_out WHERE instance_id = ? AND id = ? AND status = 'sent'",
     )
     .bind(instance)
@@ -728,14 +811,14 @@ async fn target(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<Targe
                 .map(str::to_owned),
         });
     }
-    let row: Option<InRow> = sqlx::query_as(
+    let row: Option<InRow> = crate::db::query_as(
         "SELECT chat, sender, from_me, text, server_id FROM messages_in WHERE instance_id = ? AND id = ? AND kind != 'revoked' LIMIT 1",
     )
     .bind(instance)
     .bind(msg)
     .fetch_optional(pool)
     .await?;
-    let (chat, sender, from_me, text, server_id) = row.ok_or_else(|| {
+    let (chat, sender, crate::db::Flag(from_me), text, server_id) = row.ok_or_else(|| {
         Problem::new(
             StatusCode::NOT_FOUND,
             "not_found",
@@ -757,7 +840,7 @@ async fn target(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<Targe
 }
 
 /// The `quoted` part of a reply's body.
-async fn quoted(pool: &SqlitePool, instance: &str, msg: &str) -> ApiResult<serde_json::Value> {
+async fn quoted(pool: &Pool, instance: &str, msg: &str) -> ApiResult<serde_json::Value> {
     let t = target(pool, instance, msg).await?;
     Ok(json!({
         "id": t.id,
@@ -1105,7 +1188,7 @@ async fn put_limits(
 ) -> ApiResult<Json<Limits>> {
     row(&state.pool, &id).await?;
     limits.validate().map_err(Problem::bad_request)?;
-    sqlx::query("UPDATE instances SET send_limits = ? WHERE id = ?")
+    crate::db::query("UPDATE instances SET send_limits = ? WHERE id = ?")
         .bind(json!(limits).to_string())
         .bind(&id)
         .execute(&state.pool)
@@ -1132,6 +1215,18 @@ fn group_json(g: &wasape_core::groups::GroupInfo) -> serde_json::Value {
             "phoneNumber": p.phone_number.as_ref().map(ToString::to_string),
             "role": p.role,
         })).collect::<Vec<_>>(),
+    })
+}
+
+/// Starts an instance here because someone asked for it.
+async fn start(state: &AppState, id: &str) -> ApiResult<Arc<wasape_engine::Client>> {
+    state.manager.set_paused(id, false).await?;
+    state.manager.start(id).await?.ok_or_else(|| {
+        Problem::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "moving",
+            "this number is moving to another server; try again in a few seconds",
+        )
     })
 }
 
@@ -1729,7 +1824,7 @@ async fn subscribe_presence(
     let client = connected_client(&state, &id).await?;
     let jid = chat_param(&client, &chat).await?;
     let token: Option<(Vec<u8>,)> =
-        sqlx::query_as("SELECT token FROM trust_tokens WHERE instance_id = ? AND jid = ?")
+        crate::db::query_as("SELECT token FROM trust_tokens WHERE instance_id = ? AND jid = ?")
             .bind(&id)
             .bind(jid.to_string())
             .fetch_optional(&state.pool)
@@ -1845,7 +1940,7 @@ async fn delete_status(
     Path((id, msg)): Path<(String, String)>,
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
     row(&state.pool, &id).await?;
-    let sent: Option<(String,)> = sqlx::query_as(
+    let sent: Option<(String,)> = crate::db::query_as(
         "SELECT body FROM messages_out WHERE instance_id = ? AND id = ? AND chat = ? AND status = 'sent' AND kind != 'revoke'",
     )
     .bind(&id)
@@ -2198,7 +2293,7 @@ async fn put_call_settings(
     if input.message.as_ref().is_some_and(|m| m.len() > 4096) {
         return Err(Problem::bad_request("message must be at most 4096 bytes"));
     }
-    sqlx::query("UPDATE instances SET call_settings = ? WHERE id = ?")
+    crate::db::query("UPDATE instances SET call_settings = ? WHERE id = ?")
         .bind(serde_json::to_string(&input).unwrap_or_default())
         .bind(&id)
         .execute(&state.pool)
@@ -2265,7 +2360,7 @@ fn account_of(who: Principal) -> ApiResult<String> {
     }
 }
 
-async fn account_json(pool: &SqlitePool, a: &accounts::Account) -> ApiResult<serde_json::Value> {
+async fn account_json(pool: &Pool, a: &accounts::Account) -> ApiResult<serde_json::Value> {
     let mut v = json!(a);
     v["usage"] = json!(accounts::usage(pool, &a.id).await?);
     Ok(v)
@@ -2415,33 +2510,21 @@ async fn admin_update_account(
     {
         return Err(Problem::bad_request("status must be active or suspended"));
     }
-    let r = sqlx::query(
+    let r = crate::db::query(
         "UPDATE accounts SET status = COALESCE(?, status), max_instances = COALESCE(?, max_instances),
          monthly_messages = COALESCE(?, monthly_messages) WHERE id = ?",
     )
     .bind(&input.status)
-    .bind(input.max_instances)
-    .bind(input.monthly_messages)
+    .bind(input.max_instances.map(i64::from))
+    .bind(input.monthly_messages.map(i64::from))
     .bind(&account)
     .execute(&state.pool)
     .await?;
     if r.rows_affected() == 0 {
         return Err(Problem::not_found());
     }
-    match input.status.as_deref() {
-        Some("suspended") => {
-            let ids: Vec<(String,)> =
-                sqlx::query_as("SELECT id FROM instances WHERE account_id = ?")
-                    .bind(&account)
-                    .fetch_all(&state.pool)
-                    .await?;
-            for (id,) in ids {
-                state.manager.stop(&id).await;
-            }
-        }
-        Some("active") => state.manager.resume_all().await?,
-        _ => {}
-    }
+    // Applies now to the numbers here; other nodes notice within seconds.
+    state.manager.tick().await?;
     admin_account(AxState(state), Path(account)).await
 }
 
@@ -2488,7 +2571,7 @@ async fn put_webhook(
     check_webhook(&input)?;
     let secret = old_secret.unwrap_or_else(webhooks::new_secret);
     let events = input.events.as_ref().map(|e| json!(e).to_string());
-    sqlx::query(
+    crate::db::query(
         "UPDATE instances SET webhook_url = ?, webhook_secret = ?, webhook_events = ? WHERE id = ?",
     )
     .bind(&input.url)
@@ -2509,7 +2592,7 @@ async fn delete_webhook(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     row(&state.pool, &id).await?;
-    sqlx::query("UPDATE instances SET webhook_url = NULL, webhook_secret = NULL, webhook_events = NULL WHERE id = ?")
+    crate::db::query("UPDATE instances SET webhook_url = NULL, webhook_secret = NULL, webhook_events = NULL WHERE id = ?")
         .bind(&id)
         .execute(&state.pool)
         .await?;

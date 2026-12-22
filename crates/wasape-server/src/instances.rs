@@ -1,20 +1,23 @@
 //! Running clients, one per instance, and their event forwarding.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 
+use crate::db::Pool;
 use anyhow::Result;
 use serde::Serialize;
-use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use wasape_core::login::ClientConfig;
 use wasape_engine::{Client, Event, State};
 
-use crate::db::SqliteStore;
+use crate::db::{now, SessionStore};
+use crate::nodes::{self, Node};
 use crate::webhooks;
 
 struct Running {
+    reporter: JoinHandle<()>,
     client: Arc<Client>,
     forwarder: JoinHandle<()>,
     sender: JoinHandle<()>,
@@ -22,7 +25,10 @@ struct Running {
 
 #[derive(Clone)]
 pub struct Manager {
-    pool: SqlitePool,
+    pool: Pool,
+    pub node: Node,
+    last_beat: Arc<AtomicI64>,
+    closing: Arc<AtomicBool>,
     running: Arc<Mutex<HashMap<String, Running>>>,
 }
 
@@ -72,23 +78,53 @@ fn event_data(e: &Event) -> serde_json::Value {
 }
 
 impl Manager {
-    pub fn new(pool: SqlitePool) -> Self {
+    pub fn new(pool: Pool, node: Node) -> Self {
         Self {
             pool,
+            node,
+            last_beat: Arc::new(AtomicI64::new(now())),
+            closing: Arc::default(),
             running: Arc::default(),
         }
     }
 
-    /// Starts every instance that has a paired session.
-    pub async fn resume_all(&self) -> Result<()> {
-        let ids: Vec<(String,)> = sqlx::query_as(
-            "SELECT s.instance_id FROM sessions s JOIN instances i ON i.id = s.instance_id
-             LEFT JOIN accounts a ON a.id = i.account_id WHERE COALESCE(a.status, 'active') = 'active'",
-        )
-            .fetch_all(&self.pool)
-            .await?;
-        for (id,) in ids {
-            let store = SqliteStore {
+    /// Keeps this node's share of the instances running, until the process
+    /// ends: see [`crate::nodes`].
+    pub async fn supervise(self) {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(nodes::BEAT)).await;
+            if let Err(e) = self.tick().await {
+                tracing::error!("node: {e:#}");
+                // Out of touch for almost a lease: others may take over, so
+                // let go first. Two nodes on one number would fight.
+                if now() - self.last_beat.load(Ordering::Relaxed) > nodes::TTL - 10 {
+                    self.stop_all().await;
+                }
+            }
+        }
+    }
+
+    /// One round: renew our leases, stop what is not ours any more, and pick
+    /// up instances nobody runs.
+    pub async fn tick(&self) -> Result<()> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let limit = std::time::Duration::from_secs(10);
+        let mine = tokio::time::timeout(limit, nodes::beat(&self.pool, &self.node)).await??;
+        self.last_beat.store(now(), Ordering::Relaxed);
+        let running: Vec<String> = self.running.lock().await.keys().cloned().collect();
+        for id in running.iter().filter(|id| !mine.contains(id)) {
+            tracing::warn!(instance = %id, "no longer ours: stopping");
+            self.stop(id).await;
+        }
+        let share = nodes::fair_share(&self.pool).await?;
+        let mut count = mine.len();
+        for id in nodes::orphans(&self.pool, 50).await? {
+            if count >= share {
+                break;
+            }
+            let store = SessionStore {
                 pool: self.pool.clone(),
                 instance_id: id.clone(),
             };
@@ -97,27 +133,63 @@ impl Manager {
                 .ok()
                 .flatten()
                 .is_some_and(|s| s.account.is_some());
-            if paired {
+            if !paired {
+                // Abandoned while linking: leave it until someone connects it.
+                self.set_paused(&id, true).await?;
+            } else if self.start(&id).await?.is_some() {
                 tracing::info!(instance = %id, "resuming");
-                self.start(&id).await;
+                count += 1;
             }
         }
         Ok(())
     }
 
-    /// Starts the instance's client if it is not running.
-    pub async fn start(&self, id: &str) -> Arc<Client> {
+    /// Stops everything and tells the other nodes they can take over.
+    pub async fn shutdown(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+        self.stop_all().await;
+        if let Err(e) = nodes::leave(&self.pool, &self.node).await {
+            tracing::error!("leaving: {e:#}");
+        }
+    }
+
+    async fn stop_all(&self) {
+        let ids: Vec<String> = self.running.lock().await.keys().cloned().collect();
+        futures_util::future::join_all(ids.iter().map(|id| self.stop(id))).await;
+    }
+
+    /// A paused instance is not started until someone connects it.
+    pub async fn set_paused(&self, id: &str, paused: bool) -> Result<()> {
+        crate::db::query("UPDATE instances SET paused = ? WHERE id = ?")
+            .bind(i64::from(paused))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Starts the instance's client if it is not running. `None` if another
+    /// node runs it.
+    pub async fn start(&self, id: &str) -> Result<Option<Arc<Client>>> {
         let mut running = self.running.lock().await;
+        if self.closing.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         if let Some(r) = running.get(id) {
             if !matches!(r.client.state(), State::Stopped | State::LoggedOut { .. }) {
-                return r.client.clone();
+                return Ok(Some(r.client.clone()));
             }
         }
         if let Some(old) = running.remove(id) {
             old.forwarder.abort();
             old.sender.abort();
+            old.reporter.abort();
         }
-        let store = SqliteStore {
+        if !nodes::acquire(&self.pool, &self.node, id).await? {
+            return Ok(None);
+        }
+        crate::queue::recover(&self.pool, id).await?;
+        let store = SessionStore {
             pool: self.pool.clone(),
             instance_id: id.to_owned(),
         };
@@ -280,15 +352,30 @@ impl Manager {
             id.to_owned(),
             client.clone(),
         ));
+        // Other nodes show this instance's state from the database.
+        let mut watch = client.watch_state();
+        let (pool, node, instance) = (self.pool.clone(), self.node.clone(), id.to_owned());
+        let reporter = tokio::spawn(async move {
+            loop {
+                let v = serde_json::to_value(&*watch.borrow_and_update()).unwrap_or_default();
+                if let Err(e) = nodes::set_state(&pool, &node, &instance, v).await {
+                    tracing::warn!(%instance, "publishing state: {e:#}");
+                }
+                if watch.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
         running.insert(
             id.to_owned(),
             Running {
+                reporter,
                 client: client.clone(),
                 forwarder,
                 sender,
             },
         );
-        client
+        Ok(Some(client))
     }
 
     pub async fn get(&self, id: &str) -> Option<Arc<Client>> {
@@ -302,6 +389,18 @@ impl Manager {
         }
     }
 
+    /// The state as clients see it, wherever the instance runs.
+    pub async fn state_json(&self, id: &str) -> serde_json::Value {
+        if self.get(id).await.is_none() {
+            if let Ok(Some(e)) = nodes::elsewhere(&self.pool, &self.node, id).await {
+                return e
+                    .state
+                    .unwrap_or_else(|| serde_json::json!({ "status": "starting" }));
+            }
+        }
+        serde_json::to_value(self.state(id).await).unwrap_or_default()
+    }
+
     /// Stops the instance's client (no logout).
     pub async fn stop(&self, id: &str) {
         let r = self.running.lock().await.remove(id);
@@ -309,13 +408,15 @@ impl Manager {
             client,
             forwarder,
             sender,
+            reporter,
         }) = r
         {
+            reporter.abort();
             // The worker holds a reference to the client: stop it first. A
             // send it was in the middle of goes back to the queue.
             sender.abort();
             let _ = sender.await;
-            let _ = sqlx::query("UPDATE messages_out SET status = 'queued' WHERE instance_id = ? AND status = 'sending'")
+            let _ = crate::db::query("UPDATE messages_out SET status = 'queued' WHERE instance_id = ? AND status = 'sending'")
                 .bind(id)
                 .execute(&self.pool)
                 .await;
@@ -327,6 +428,9 @@ impl Manager {
             // Let the last events reach the outbox, then stop forwarding.
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             forwarder.abort();
+            if let Err(e) = nodes::release(&self.pool, &self.node, id).await {
+                tracing::warn!(instance = %id, "releasing: {e:#}");
+            }
         }
     }
 }

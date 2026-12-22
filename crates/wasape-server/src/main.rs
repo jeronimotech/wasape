@@ -2,7 +2,12 @@
 //!
 //! Environment:
 //! - `WASAPE_ADDR` (default `127.0.0.1:8080`)
-//! - `WASAPE_DATABASE_URL` (default `sqlite://.wasape/wasape.db`)
+//! - `WASAPE_DATABASE_URL` (default `sqlite://.wasape/wasape.db`), or a
+//!   `postgres://` URL. Several servers can share one Postgres database.
+//! - `WASAPE_NODE_ADDR`: with several servers, where the others reach this
+//!   one, as `http://host:port`. Found from the route to Postgres if unset.
+//! - `WASAPE_IMPORT_SQLITE`: a SQLite database to copy into Postgres, once,
+//!   while Postgres is empty. No server may be using the SQLite file.
 //! - `WASAPE_API_KEY`: required for every `/v1` call. If unset, one is
 //!   generated and printed at startup (it changes on every start).
 //! - `WASAPE_PUBLIC_URLS_ONLY=1`: webhooks and media URLs may only reach
@@ -16,7 +21,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use wasape_server::api::{self, AppState};
 use wasape_server::instances::Manager;
-use wasape_server::{db, webhooks};
+use wasape_server::{db, nodes, webhooks};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -54,27 +59,62 @@ async fn main() -> Result<()> {
     );
 
     let pool = db::connect(&db_url).await?;
-    wasape_server::queue::recover(&pool).await?;
-    let manager = Manager::new(pool.clone());
-    manager.resume_all().await?;
+    if let Ok(path) = std::env::var("WASAPE_IMPORT_SQLITE") {
+        let rows = wasape_server::import::from_sqlite(&pool, &path).await?;
+        tracing::info!(rows, "imported from SQLite");
+    }
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .with_context(|| format!("binding {addr}"))?;
+    let node_addr = match std::env::var("WASAPE_NODE_ADDR") {
+        Ok(a) => Some(a),
+        Err(_) if db::is_postgres() => {
+            nodes::detect_addr(&db_url, listener.local_addr()?.port()).await
+        }
+        Err(_) => None,
+    };
+    let node = nodes::Node::new(node_addr);
+    tracing::info!(id = %node.id, addr = ?node.addr, "node");
+    let manager = Manager::new(pool.clone(), node);
+    manager.tick().await?;
+    tokio::spawn(manager.clone().supervise());
     tokio::spawn(webhooks::dispatcher(pool.clone()));
 
     let app = api::router(AppState {
         pool,
-        manager,
+        manager: manager.clone(),
         api_key: Arc::new(api_key),
     });
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .with_context(|| format!("binding {addr}"))?;
     tracing::info!(
         "wasape {} listening on http://{addr}",
         env!("CARGO_PKG_VERSION")
     );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    // On a stop signal, first hand our numbers over, still answering; then
+    // finish open requests, for a while.
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async {
+        let _ = stopped.await;
+    });
+    let server = tokio::spawn(async move { server.await });
+    signal().await;
+    tracing::info!("stopping");
+    manager.shutdown().await;
+    let _ = stop.send(());
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), server).await;
     Ok(())
+}
+
+/// Ctrl-C, or the termination signal of service managers.
+async fn signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => return,
+                _ = tokio::signal::ctrl_c() => return,
+            }
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }

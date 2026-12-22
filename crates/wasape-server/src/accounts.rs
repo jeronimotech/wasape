@@ -1,11 +1,11 @@
 //! Customer accounts: who is calling, their keys, invitations and limits.
 
+use crate::db::Pool;
 use anyhow::Result;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use sqlx::SqlitePool;
 
 use crate::db::now;
 
@@ -63,17 +63,17 @@ fn secret(prefix: &str) -> String {
     format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes))
 }
 
-pub async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Account>> {
+pub async fn get(pool: &Pool, id: &str) -> Result<Option<Account>> {
     Ok(
-        sqlx::query_as(&format!("SELECT {ACCOUNT} FROM accounts WHERE id = ?"))
+        crate::db::query_as(&format!("SELECT {ACCOUNT} FROM accounts WHERE id = ?"))
             .bind(id)
             .fetch_optional(pool)
             .await?,
     )
 }
 
-pub async fn list(pool: &SqlitePool) -> Result<Vec<Account>> {
-    Ok(sqlx::query_as(&format!(
+pub async fn list(pool: &Pool) -> Result<Vec<Account>> {
+    Ok(crate::db::query_as(&format!(
         "SELECT {ACCOUNT} FROM accounts ORDER BY created_at"
     ))
     .fetch_all(pool)
@@ -82,9 +82,9 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<Account>> {
 
 /// The account a key belongs to. Keys have 256 random bits, so looking up
 /// their hash gives nothing away.
-pub async fn by_key(pool: &SqlitePool, key: &str) -> Result<Option<Account>> {
+pub async fn by_key(pool: &Pool, key: &str) -> Result<Option<Account>> {
     let h = hash(key);
-    let account: Option<Account> = sqlx::query_as(
+    let account: Option<Account> = crate::db::query_as(
         "SELECT a.id, a.name, a.email, a.status, a.max_instances, a.monthly_messages, a.created_at
          FROM api_keys k JOIN accounts a ON a.id = k.account_id WHERE k.hash = ?",
     )
@@ -94,7 +94,7 @@ pub async fn by_key(pool: &SqlitePool, key: &str) -> Result<Option<Account>> {
     if account.is_some() {
         // At most one write a minute per key.
         let t = now();
-        sqlx::query(
+        crate::db::query(
             "UPDATE api_keys SET last_used_at = ? WHERE hash = ? AND COALESCE(last_used_at, 0) < ?",
         )
         .bind(t)
@@ -106,9 +106,9 @@ pub async fn by_key(pool: &SqlitePool, key: &str) -> Result<Option<Account>> {
     Ok(account)
 }
 
-pub async fn owns(pool: &SqlitePool, account: &str, instance: &str) -> Result<bool> {
+pub async fn owns(pool: &Pool, account: &str, instance: &str) -> Result<bool> {
     let r: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM instances WHERE id = ? AND account_id = ?")
+        crate::db::query_as("SELECT 1 FROM instances WHERE id = ? AND account_id = ?")
             .bind(instance)
             .bind(account)
             .fetch_optional(pool)
@@ -118,7 +118,7 @@ pub async fn owns(pool: &SqlitePool, account: &str, instance: &str) -> Result<bo
 
 /// Creates a key; the second value is the key itself, shown only now.
 pub async fn new_key(
-    db: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    db: impl sqlx::Executor<'_, Database = sqlx::Any>,
     account: &str,
     name: &str,
 ) -> Result<(ApiKey, String)> {
@@ -130,7 +130,7 @@ pub async fn new_key(
         created_at: now(),
         last_used_at: None,
     };
-    sqlx::query("INSERT INTO api_keys (id, account_id, name, prefix, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    crate::db::query("INSERT INTO api_keys (id, account_id, name, prefix, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(&k.id)
         .bind(account)
         .bind(&k.name)
@@ -142,8 +142,8 @@ pub async fn new_key(
     Ok((k, key))
 }
 
-pub async fn keys(pool: &SqlitePool, account: &str) -> Result<Vec<ApiKey>> {
-    Ok(sqlx::query_as(
+pub async fn keys(pool: &Pool, account: &str) -> Result<Vec<ApiKey>> {
+    Ok(crate::db::query_as(
         "SELECT id, name, prefix, created_at, last_used_at FROM api_keys WHERE account_id = ? ORDER BY created_at",
     )
     .bind(account)
@@ -151,8 +151,8 @@ pub async fn keys(pool: &SqlitePool, account: &str) -> Result<Vec<ApiKey>> {
     .await?)
 }
 
-pub async fn revoke_key(pool: &SqlitePool, account: &str, id: &str) -> Result<bool> {
-    let r = sqlx::query("DELETE FROM api_keys WHERE id = ? AND account_id = ?")
+pub async fn revoke_key(pool: &Pool, account: &str, id: &str) -> Result<bool> {
+    let r = crate::db::query("DELETE FROM api_keys WHERE id = ? AND account_id = ?")
         .bind(id)
         .bind(account)
         .execute(pool)
@@ -162,14 +162,14 @@ pub async fn revoke_key(pool: &SqlitePool, account: &str, id: &str) -> Result<bo
 
 /// A new invitation; returns its code, shown only now.
 pub async fn invite(
-    pool: &SqlitePool,
+    pool: &Pool,
     note: Option<&str>,
     max_instances: i64,
     monthly_messages: i64,
     days: i64,
 ) -> Result<String> {
     let code = secret("inv_");
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO invites (hash, note, max_instances, monthly_messages, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(hash(&code))
@@ -186,14 +186,14 @@ pub async fn invite(
 /// Opens an account with an invitation. `None` if the code is wrong, used
 /// or expired.
 pub async fn sign_up(
-    pool: &SqlitePool,
+    pool: &Pool,
     code: &str,
     name: &str,
     email: &str,
 ) -> Result<Option<(Account, String)>> {
     let mut tx = pool.begin().await?;
     // Claims the code first: of two requests at once, one gets it.
-    let limits: Option<(i64, i64)> = sqlx::query_as(
+    let limits: Option<(i64, i64)> = crate::db::query_as(
         "UPDATE invites SET used_at = ?1 WHERE hash = ?2 AND used_at IS NULL AND expires_at > ?1
          RETURNING max_instances, monthly_messages",
     )
@@ -213,7 +213,7 @@ pub async fn sign_up(
         monthly_messages,
         created_at: now(),
     };
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO accounts (id, name, email, max_instances, monthly_messages, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&a.id)
@@ -224,7 +224,7 @@ pub async fn sign_up(
     .bind(a.created_at)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE invites SET account_id = ? WHERE hash = ?")
+    crate::db::query("UPDATE invites SET account_id = ? WHERE hash = ?")
         .bind(&a.id)
         .bind(hash(code))
         .execute(&mut *tx)
@@ -234,13 +234,25 @@ pub async fn sign_up(
     Ok(Some((a, key)))
 }
 
+/// Makes changes to one account wait for each other. SQLite has a single
+/// writer, so only Postgres needs it.
+pub async fn lock(tx: &mut sqlx::Transaction<'_, sqlx::Any>, account: &str) -> Result<()> {
+    if crate::db::is_postgres() {
+        crate::db::query("SELECT id FROM accounts WHERE id = ? FOR UPDATE")
+            .bind(account)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Counts one message against the account of `instance`, or fails with
 /// [`LimitReached`]. The operator's own instances have no limit.
 pub async fn count_message(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
     instance: &str,
 ) -> Result<()> {
-    let plan: Option<(String, i64)> = sqlx::query_as(
+    let plan: Option<(String, i64)> = crate::db::query_as(
         "SELECT a.id, a.monthly_messages FROM instances i JOIN accounts a ON a.id = i.account_id WHERE i.id = ?",
     )
     .bind(instance)
@@ -249,14 +261,16 @@ pub async fn count_message(
     let Some((account, max)) = plan else {
         return Ok(());
     };
-    let counted: Option<(i64,)> = sqlx::query_as(
+    let counted: Option<(i64,)> = crate::db::query_as(
         "INSERT INTO account_usage (account_id, month, messages)
-         SELECT ?1, strftime('%Y-%m', 'now'), 1 WHERE ?2 > 0
-         ON CONFLICT (account_id, month) DO UPDATE SET messages = messages + 1 WHERE messages < ?2
+         SELECT ?1, ?3, 1 WHERE ?2 > 0
+         ON CONFLICT (account_id, month) DO UPDATE SET messages = account_usage.messages + 1
+             WHERE account_usage.messages < ?2
          RETURNING messages",
     )
-    .bind(&account)
+    .bind(account)
     .bind(max)
+    .bind(crate::db::month(now()))
     .fetch_optional(&mut **tx)
     .await?;
     if counted.is_none() {
@@ -266,16 +280,17 @@ pub async fn count_message(
 }
 
 /// What the account uses of its plan. Months are UTC.
-pub async fn usage(pool: &SqlitePool, account: &str) -> Result<Usage> {
+pub async fn usage(pool: &Pool, account: &str) -> Result<Usage> {
     let (instances,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM instances WHERE account_id = ?")
+        crate::db::query_as("SELECT COUNT(*) FROM instances WHERE account_id = ?")
             .bind(account)
             .fetch_one(pool)
             .await?;
-    let used: Option<(i64,)> = sqlx::query_as(
-        "SELECT messages FROM account_usage WHERE account_id = ? AND month = strftime('%Y-%m', 'now')",
+    let used: Option<(i64,)> = crate::db::query_as(
+        "SELECT messages FROM account_usage WHERE account_id = ? AND month = ?",
     )
     .bind(account)
+    .bind(crate::db::month(now()))
     .fetch_optional(pool)
     .await?;
     Ok(Usage {

@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
+use crate::db::Pool;
 use anyhow::{anyhow, bail, Context, Result};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use serde_json::json;
-use sqlx::SqlitePool;
 use wasape_core::media::{self, MediaType};
 use wasape_engine::{Client, IncomingMedia, IncomingMessage};
 
@@ -55,16 +55,12 @@ fn user_of(jid: &str) -> (String, String) {
 
 /// Fills in the text of an encrypted edit, using the secret stored with the
 /// message it changes. Leaves `text` unset if we lack that secret.
-pub async fn open_edit(
-    pool: &SqlitePool,
-    instance_id: &str,
-    m: &mut IncomingMessage,
-) -> Result<()> {
+pub async fn open_edit(pool: &Pool, instance_id: &str, m: &mut IncomingMessage) -> Result<()> {
     use wasape_core::addon::{decrypt, AddonContext, MESSAGE_EDIT};
     let (Some(edit), Some(target)) = (&m.secret_edit, &m.target) else {
         return Ok(());
     };
-    let row: Option<(Option<Vec<u8>>, String)> = sqlx::query_as(
+    let row: Option<(Option<Vec<u8>>, String)> = crate::db::query_as(
         "SELECT message_secret, sender FROM messages_in WHERE instance_id = ? AND id = ? AND chat = ?",
     )
     .bind(instance_id)
@@ -92,7 +88,7 @@ pub async fn open_edit(
 }
 
 /// Stores an incoming message (ignoring duplicates).
-pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
+pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Any>>(
     db: E,
     instance_id: &str,
     m: &IncomingMessage,
@@ -110,36 +106,36 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
         }
         let by_admin = !edit && !t.from_me && m.chat.ends_with("@g.us");
         let (user, server) = user_of(&m.sender);
-        sqlx::query(if edit {
+        crate::db::query(if edit {
             "UPDATE messages_in SET text = ?1 WHERE instance_id = ?2 AND id = ?3 AND chat = ?4
-             AND (?5 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
+             AND (?5 = 1 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
         } else {
             "UPDATE messages_in SET kind = 'revoked', text = ?1, media = NULL, message_secret = NULL
              WHERE instance_id = ?2 AND id = ?3 AND chat = ?4
-             AND (?5 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
+             AND (?5 = 1 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
         })
-        .bind(m.text.as_deref().filter(|_| edit))
+        .bind(m.text.as_deref().filter(|_| edit).map(crate::db::clean))
         .bind(instance_id)
         .bind(&t.id)
         .bind(&m.chat)
-        .bind(by_admin)
+        .bind(i64::from(by_admin))
         .bind(user)
         .bind(server)
         .execute(db)
         .await?;
         return Ok(());
     }
-    sqlx::query(
-        "INSERT OR IGNORE INTO messages_in (instance_id, id, chat, sender, from_me, kind, text, media, timestamp, created_at, message_secret, server_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    crate::db::query(
+        "INSERT INTO messages_in (instance_id, id, chat, sender, from_me, kind, text, media, timestamp, created_at, message_secret, server_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
     )
     .bind(instance_id)
     .bind(&m.id)
     .bind(&m.chat)
     .bind(&m.sender)
-    .bind(m.from_me)
+    .bind(i64::from(m.from_me))
     .bind(&m.kind)
-    .bind(&m.text)
+    .bind(m.text.as_deref().map(crate::db::clean))
     .bind(m.media.as_ref().map(|x| media_json(x).to_string()))
     .bind(m.timestamp as i64)
     .bind(now())
@@ -183,13 +179,13 @@ fn b64_field(v: &serde_json::Value, k: &str) -> Option<Vec<u8>> {
 
 /// Downloads and decrypts the attachment of a stored incoming message.
 pub async fn download(
-    pool: &SqlitePool,
+    pool: &Pool,
     http: &reqwest::Client,
     instance_id: &str,
     id: &str,
 ) -> Result<Option<File>> {
     let row: Option<(Option<String>,)> =
-        sqlx::query_as("SELECT media FROM messages_in WHERE instance_id = ? AND id = ? AND media IS NOT NULL LIMIT 1")
+        crate::db::query_as("SELECT media FROM messages_in WHERE instance_id = ? AND id = ? AND media IS NOT NULL LIMIT 1")
             .bind(instance_id)
             .bind(id)
             .fetch_optional(pool)
@@ -500,13 +496,13 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_author_changes_a_message() {
-        let pool = crate::db::connect("sqlite::memory:").await.unwrap();
-        sqlx::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
+        let pool = crate::db::test_pool().await;
+        crate::db::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
             .execute(&pool)
             .await
             .unwrap();
         let stored = || async {
-            sqlx::query_as::<_, (String, Option<String>)>("SELECT kind, text FROM messages_in")
+            crate::db::query_as::<(String, Option<String>)>("SELECT kind, text FROM messages_in")
                 .fetch_one(&pool)
                 .await
                 .unwrap()

@@ -15,9 +15,9 @@ use wasape_server::instances::Manager;
 const KEY: &str = "test-key-0123456789";
 
 async fn app() -> axum::Router {
-    let pool = db::connect("sqlite::memory:").await.unwrap();
+    let pool = db::test_pool().await;
     api::router(AppState {
-        manager: Manager::new(pool.clone()),
+        manager: Manager::new(pool.clone(), wasape_server::nodes::Node::new(None)),
         pool,
         api_key: Arc::new(KEY.into()),
     })
@@ -344,8 +344,8 @@ async fn rejects_bad_input() {
 
 #[tokio::test]
 async fn webhooks_are_queued_only_when_wanted() {
-    let pool = db::connect("sqlite::memory:").await.unwrap();
-    sqlx::query("INSERT INTO instances (id, name, webhook_url, webhook_secret, webhook_events, created_at) VALUES ('i', 'n', 'https://h', 'whsec_AAAA', '[\"message.received\"]', 0)")
+    let pool = db::test_pool().await;
+    wasape_server::db::query("INSERT INTO instances (id, name, webhook_url, webhook_secret, webhook_events, created_at) VALUES ('i', 'n', 'https://h', 'whsec_AAAA', '[\"message.received\"]', 0)")
         .execute(&pool)
         .await
         .unwrap();
@@ -356,7 +356,7 @@ async fn webhooks_are_queued_only_when_wanted() {
         .await
         .unwrap();
     let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT event_type, payload FROM webhook_outbox")
+        wasape_server::db::query_as("SELECT event_type, payload FROM webhook_outbox")
             .fetch_all(&pool)
             .await
             .unwrap();

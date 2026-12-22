@@ -7,10 +7,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::db::Pool;
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::json;
-use sqlx::SqlitePool;
 use wasape_core::jid::Jid;
 use wasape_core::media::MediaType;
 use wasape_engine::{Client, State};
@@ -67,8 +67,8 @@ impl OutMessage {
 const COLUMNS: &str =
     "id, instance_id, chat, kind, body, status, attempts, error, idempotency_key, created_at, sent_at";
 
-pub async fn get(pool: &SqlitePool, instance_id: &str, id: &str) -> Result<Option<OutMessage>> {
-    Ok(sqlx::query_as(&format!(
+pub async fn get(pool: &Pool, instance_id: &str, id: &str) -> Result<Option<OutMessage>> {
+    Ok(crate::db::query_as(&format!(
         "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND id = ?"
     ))
     .bind(instance_id)
@@ -78,12 +78,12 @@ pub async fn get(pool: &SqlitePool, instance_id: &str, id: &str) -> Result<Optio
 }
 
 pub async fn list(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     status: Option<&str>,
     limit: i64,
 ) -> Result<Vec<OutMessage>> {
-    Ok(sqlx::query_as(&format!(
+    Ok(crate::db::query_as(&format!(
         "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND (? IS NULL OR status = ?)
          ORDER BY created_at DESC LIMIT ?"
     ))
@@ -98,7 +98,7 @@ pub async fn list(
 /// Queues a text. With an idempotency key already used, returns the
 /// existing message instead (and `false`).
 pub async fn enqueue_text(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     chat: &Jid,
     text: &str,
@@ -119,7 +119,7 @@ pub async fn enqueue_text(
 /// Queues a message of any kind; `file` is the raw attachment for media
 /// kinds (kept until sent). Idempotency as in [`enqueue_text`].
 pub async fn enqueue(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     chat: &Jid,
     kind: &str,
@@ -128,7 +128,7 @@ pub async fn enqueue(
     idempotency_key: Option<&str>,
 ) -> Result<(OutMessage, bool)> {
     if let Some(key) = idempotency_key {
-        let existing: Option<OutMessage> = sqlx::query_as(&format!(
+        let existing: Option<OutMessage> = crate::db::query_as(&format!(
             "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND idempotency_key = ?"
         ))
         .bind(instance_id)
@@ -145,7 +145,7 @@ pub async fn enqueue(
     if !matches!(kind, "reaction" | "edit" | "revoke") {
         crate::accounts::count_message(&mut tx, instance_id).await?;
     }
-    sqlx::query(
+    crate::db::query(
         "INSERT INTO messages_out (id, instance_id, chat, kind, body, status, next_attempt_at, idempotency_key, created_at)
          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
     )
@@ -160,7 +160,7 @@ pub async fn enqueue(
     .execute(&mut *tx)
     .await?;
     if let Some(data) = file {
-        sqlx::query("INSERT INTO media_out (message_id, data) VALUES (?, ?)")
+        crate::db::query("INSERT INTO media_out (message_id, data) VALUES (?, ?)")
             .bind(&id)
             .bind(data)
             .execute(&mut *tx)
@@ -175,7 +175,7 @@ pub async fn enqueue(
 
 /// The message content for a queued row, uploading its file if it has one.
 async fn content(
-    pool: &SqlitePool,
+    pool: &Pool,
     client: &Client,
     http: &reqwest::Client,
     m: &OutMessage,
@@ -286,10 +286,11 @@ async fn content(
         _ => {}
     }
     let ty = MediaType::parse(&m.kind).ok_or_else(|| anyhow::anyhow!("unknown kind {}", m.kind))?;
-    let (data,): (Vec<u8>,) = sqlx::query_as("SELECT data FROM media_out WHERE message_id = ?")
-        .bind(&m.id)
-        .fetch_one(pool)
-        .await?;
+    let (data,): (Vec<u8>,) =
+        crate::db::query_as("SELECT data FROM media_out WHERE message_id = ?")
+            .bind(&m.id)
+            .fetch_one(pool)
+            .await?;
     // A client-given thumbnail (base64 JPEG), else one made from an image.
     let given_thumb = s("thumbnail").and_then(|t| {
         use base64::Engine as _;
@@ -409,7 +410,7 @@ async fn content(
 /// Publishes a queued post (or a change to one, or a reaction) to a channel.
 /// Returns the server id of a new post.
 async fn publish(
-    pool: &SqlitePool,
+    pool: &Pool,
     client: &Client,
     http: &reqwest::Client,
     channel: &Jid,
@@ -463,7 +464,7 @@ async fn publish(
 /// own status privacy leaves out. An audience is fixed at the first attempt,
 /// so a later delete reaches the same people.
 async fn status_audience(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     m: &OutMessage,
 ) -> Result<wasape_engine::send::Audience> {
@@ -478,13 +479,13 @@ async fn status_audience(
     };
     if body["recipients"].is_null() {
         let (privacy,): (Option<String>,) =
-            sqlx::query_as("SELECT status_privacy FROM instances WHERE id = ?")
+            crate::db::query_as("SELECT status_privacy FROM instances WHERE id = ?")
                 .bind(instance_id)
                 .fetch_one(pool)
                 .await?;
         let privacy: serde_json::Value =
             serde_json::from_str(privacy.as_deref().unwrap_or("null"))?;
-        let contacts: Vec<(String,)> = sqlx::query_as(
+        let contacts: Vec<(String,)> = crate::db::query_as(
             "SELECT jid FROM contacts WHERE instance_id = ? AND full_name IS NOT NULL",
         )
         .bind(instance_id)
@@ -500,7 +501,7 @@ async fn status_audience(
         body["recipients"] = recipients;
         body["excluded"] = excluded;
         body["setting"] = json!(setting);
-        sqlx::query("UPDATE messages_out SET body = ? WHERE id = ?")
+        crate::db::query("UPDATE messages_out SET body = ? WHERE id = ?")
             .bind(body.to_string())
             .bind(&m.id)
             .execute(pool)
@@ -519,8 +520,8 @@ async fn status_audience(
 }
 
 /// Cancels a queued message. Returns false if it was not queued.
-pub async fn cancel(pool: &SqlitePool, instance_id: &str, id: &str) -> Result<bool> {
-    let r = sqlx::query("UPDATE messages_out SET status = 'canceled' WHERE instance_id = ? AND id = ? AND status = 'queued'")
+pub async fn cancel(pool: &Pool, instance_id: &str, id: &str) -> Result<bool> {
+    let r = crate::db::query("UPDATE messages_out SET status = 'canceled' WHERE instance_id = ? AND id = ? AND status = 'queued'")
         .bind(instance_id)
         .bind(id)
         .execute(pool)
@@ -530,16 +531,19 @@ pub async fn cancel(pool: &SqlitePool, instance_id: &str, id: &str) -> Result<bo
 
 /// After a crash: messages caught mid-send go back to the queue (same id,
 /// so a duplicate send is one message for the recipient).
-pub async fn recover(pool: &SqlitePool) -> Result<()> {
-    sqlx::query("UPDATE messages_out SET status = 'queued' WHERE status = 'sending'")
-        .execute(pool)
-        .await?;
+pub async fn recover(pool: &Pool, instance_id: &str) -> Result<()> {
+    crate::db::query(
+        "UPDATE messages_out SET status = 'queued' WHERE instance_id = ? AND status = 'sending'",
+    )
+    .bind(instance_id)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
-pub async fn limits(pool: &SqlitePool, instance_id: &str) -> Result<Limits> {
+pub async fn limits(pool: &Pool, instance_id: &str) -> Result<Limits> {
     let row: Option<(Option<String>,)> =
-        sqlx::query_as("SELECT send_limits FROM instances WHERE id = ?")
+        crate::db::query_as("SELECT send_limits FROM instances WHERE id = ?")
             .bind(instance_id)
             .fetch_optional(pool)
             .await?;
@@ -549,12 +553,12 @@ pub async fn limits(pool: &SqlitePool, instance_id: &str) -> Result<Limits> {
         .unwrap_or_default())
 }
 
-pub async fn usage(pool: &SqlitePool, instance_id: &str, t: i64) -> Result<Usage> {
+pub async fn usage(pool: &Pool, instance_id: &str, t: i64) -> Result<Usage> {
     let window = |secs: i64, new_only: bool| {
         let pool = pool.clone();
         let instance_id = instance_id.to_owned();
         async move {
-            let row: (i64, Option<i64>) = sqlx::query_as(
+            let row: (i64, Option<i64>) = crate::db::query_as(
                 "SELECT COUNT(*), MIN(sent_at) FROM messages_out
                  WHERE instance_id = ? AND status = 'sent' AND sent_at > ? AND (? = 0 OR new_chat = 1)",
             )
@@ -582,8 +586,8 @@ pub async fn usage(pool: &SqlitePool, instance_id: &str, t: i64) -> Result<Usage
     })
 }
 
-async fn is_new_chat(pool: &SqlitePool, m: &OutMessage) -> Result<bool> {
-    let (n,): (i64,) = sqlx::query_as(
+async fn is_new_chat(pool: &Pool, m: &OutMessage) -> Result<bool> {
+    let (n,): (i64,) = crate::db::query_as(
         "SELECT COUNT(*) FROM messages_out WHERE instance_id = ? AND chat = ? AND status = 'sent'",
     )
     .bind(&m.instance_id)
@@ -593,8 +597,8 @@ async fn is_new_chat(pool: &SqlitePool, m: &OutMessage) -> Result<bool> {
     Ok(n == 0)
 }
 
-async fn next_due(pool: &SqlitePool, instance_id: &str) -> Result<Option<OutMessage>> {
-    Ok(sqlx::query_as(&format!(
+async fn next_due(pool: &Pool, instance_id: &str) -> Result<Option<OutMessage>> {
+    Ok(crate::db::query_as(&format!(
         "SELECT {COLUMNS} FROM messages_out WHERE instance_id = ? AND status = 'queued' AND next_attempt_at <= ?
          ORDER BY created_at LIMIT 1"
     ))
@@ -604,8 +608,8 @@ async fn next_due(pool: &SqlitePool, instance_id: &str) -> Result<Option<OutMess
     .await?)
 }
 
-async fn set_status(pool: &SqlitePool, id: &str, status: &str) -> Result<()> {
-    sqlx::query("UPDATE messages_out SET status = ? WHERE id = ?")
+async fn set_status(pool: &Pool, id: &str, status: &str) -> Result<()> {
+    crate::db::query("UPDATE messages_out SET status = ? WHERE id = ?")
         .bind(status)
         .bind(id)
         .execute(pool)
@@ -614,7 +618,7 @@ async fn set_status(pool: &SqlitePool, id: &str, status: &str) -> Result<()> {
 }
 
 /// Sends an instance's queued messages until the task is aborted.
-pub async fn worker(pool: SqlitePool, instance_id: String, client: Arc<Client>) {
+pub async fn worker(pool: Pool, instance_id: String, client: Arc<Client>) {
     let http = match crate::media::http() {
         Ok(h) => h,
         Err(e) => {
@@ -645,7 +649,7 @@ pub async fn worker(pool: SqlitePool, instance_id: String, client: Arc<Client>) 
 /// One turn of the worker: sends the next due message if the governor
 /// allows. Returns how long to pause before the next turn.
 async fn step(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance_id: &str,
     client: &Client,
     http: &reqwest::Client,
@@ -672,7 +676,7 @@ async fn step(
     let result = tokio::time::timeout(SEND_TIMEOUT, async {
         if chat.is_channel() {
             let server_id = publish(pool, client, http, &chat, &m).await?;
-            sqlx::query("UPDATE messages_out SET server_id = ? WHERE id = ?")
+            crate::db::query("UPDATE messages_out SET server_id = ? WHERE id = ?")
                 .bind(server_id)
                 .bind(&m.id)
                 .execute(pool)
@@ -693,13 +697,13 @@ async fn step(
     };
     match result {
         Ok(_) => {
-            sqlx::query("UPDATE messages_out SET status = 'sent', sent_at = ?, attempts = attempts + 1, new_chat = ?, error = NULL WHERE id = ?")
+            crate::db::query("UPDATE messages_out SET status = 'sent', sent_at = ?, attempts = attempts + 1, new_chat = ?, error = NULL WHERE id = ?")
                 .bind(now())
                 .bind(i64::from(new_chat))
                 .bind(&m.id)
                 .execute(pool)
                 .await?;
-            sqlx::query("DELETE FROM media_out WHERE message_id = ?")
+            crate::db::query("DELETE FROM media_out WHERE message_id = ?")
                 .bind(&m.id)
                 .execute(pool)
                 .await?;
@@ -722,7 +726,7 @@ async fn step(
             let attempts = m.attempts + 1;
             let permanent = error.contains("no devices");
             if permanent || attempts >= MAX_ATTEMPTS {
-                sqlx::query("UPDATE messages_out SET status = 'failed', attempts = ?, error = ? WHERE id = ?")
+                crate::db::query("UPDATE messages_out SET status = 'failed', attempts = ?, error = ? WHERE id = ?")
                     .bind(attempts)
                     .bind(&error)
                     .bind(&m.id)
@@ -743,7 +747,7 @@ async fn step(
             } else {
                 let delay = 10i64 << (attempts - 1).min(6);
                 tracing::warn!(id = %m.id, attempts, "send failed, retrying in {delay} s: {error}");
-                sqlx::query("UPDATE messages_out SET status = 'queued', attempts = ?, error = ?, next_attempt_at = ? WHERE id = ?")
+                crate::db::query("UPDATE messages_out SET status = 'queued', attempts = ?, error = ?, next_attempt_at = ? WHERE id = ?")
                     .bind(attempts)
                     .bind(&error)
                     .bind(now() + delay)
@@ -763,13 +767,13 @@ mod tests {
 
     #[tokio::test]
     async fn status_audiences() {
-        let pool = crate::db::connect("sqlite::memory:").await.unwrap();
-        sqlx::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
+        let pool = crate::db::test_pool().await;
+        crate::db::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
             .execute(&pool)
             .await
             .unwrap();
         for (jid, name) in [("1@lid", Some("A")), ("2@lid", Some("B")), ("3@lid", None)] {
-            sqlx::query("INSERT INTO contacts (instance_id, jid, full_name, updated_at) VALUES ('i', ?, ?, 0)")
+            crate::db::query("INSERT INTO contacts (instance_id, jid, full_name, updated_at) VALUES ('i', ?, ?, 0)")
                 .bind(jid)
                 .bind(name)
                 .execute(&pool)
@@ -793,7 +797,7 @@ mod tests {
         let privacy = |v: &'static str| {
             let pool = pool.clone();
             async move {
-                sqlx::query("UPDATE instances SET status_privacy = ?")
+                crate::db::query("UPDATE instances SET status_privacy = ?")
                     .bind(v)
                     .execute(&pool)
                     .await

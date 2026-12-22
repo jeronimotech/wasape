@@ -1,8 +1,6 @@
 # wasape REST API (`/v1`) — quick start
 
-> Pre-alpha. This page covers what works today: instances, QR pairing, status, logout,
-> a durable send queue with a send governor for 1:1 text, and signed webhooks. See the full planned catalog in
-> [`research/00-consolidado.md`](research/00-consolidado.md#6-catálogo-de-endpoints-rest-v1).
+> Early version: this page covers what works today, and it may still change.
 
 ## Run the server
 
@@ -14,7 +12,9 @@ cargo run -p wasape-server
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `WASAPE_ADDR` | `127.0.0.1:8080` | Listen address |
-| `WASAPE_DATABASE_URL` | `sqlite://.wasape/wasape.db` | SQLite database (holds private keys: created with mode 0600) |
+| `WASAPE_DATABASE_URL` | `sqlite://.wasape/wasape.db` | The database: a SQLite file or a `postgres://` URL. It holds private keys (a SQLite file is created with mode 0600) |
+| `WASAPE_NODE_ADDR` | found on its own | Several servers: where the others reach this one, as `http://host:port` |
+| `WASAPE_IMPORT_SQLITE` | none | A SQLite file to copy into Postgres, once, while Postgres is empty |
 | `WASAPE_API_KEY` | random, printed at start | API key, at least 16 characters |
 | `RUST_LOG` | `info` | Log filter, e.g. `wasape_engine=debug` |
 
@@ -24,6 +24,17 @@ Every `/v1` call needs `Authorization: Bearer <key>` (or `X-Api-Key: <key>`). Er
 `recipient_not_on_whatsapp`, `capability_not_supported` or `send_failed`.
 
 Paired instances reconnect on their own when the server starts.
+
+### Several servers
+
+Start any number of servers with the same `postgres://` database, `WASAPE_API_KEY` and version. Put a load balancer in front; it needs no sticky sessions.
+
+- Each number runs on one server at a time, which holds a 30-second lease on it. Any server answers any request: it passes on what belongs to another. For that, servers must reach each other over your private network.
+- Stopping a server normally (`SIGTERM`) hands its numbers over within seconds. If it dies, the others take them once their leases run out, in about 30 to 40 seconds.
+- Numbers are shared out as servers start. Adding a server does not move numbers that are already running.
+- A request may get `503 moving` during a handover: try again in a few seconds.
+
+**From SQLite to Postgres:** stop the server, then start it with the `postgres://` URL and `WASAPE_IMPORT_SQLITE=/path/to/wasape.db`. Everything is copied, linked numbers included. Do not run the old database again afterwards: its sessions are out of date.
 
 ### Hosting it for others
 

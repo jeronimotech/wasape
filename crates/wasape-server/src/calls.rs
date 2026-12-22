@@ -1,9 +1,9 @@
 //! Incoming calls: a log, webhooks, and rejecting them by hand or always.
 
+use crate::db::Pool;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::SqlitePool;
 use wasape_engine::CallSignal;
 
 use crate::db::now;
@@ -26,7 +26,7 @@ pub struct Call {
     pub creator: String,
     pub phone: Option<String>,
     pub group_id: Option<String>,
-    pub video: bool,
+    pub video: crate::db::Flag,
     pub status: String,
     pub reason: Option<String>,
     pub started_at: i64,
@@ -40,7 +40,7 @@ impl Call {
             "from": self.caller,
             "phoneNumber": self.phone,
             "group": self.group_id,
-            "video": self.video,
+            "video": self.video.0,
             "status": self.status,
             "reason": self.reason,
             "startedAt": self.started_at,
@@ -52,8 +52,8 @@ impl Call {
 const COLUMNS: &str =
     "id, caller, creator, phone, group_id, video, status, reason, started_at, ended_at";
 
-pub async fn get(pool: &SqlitePool, instance: &str, id: &str) -> Result<Option<Call>> {
-    Ok(sqlx::query_as(&format!(
+pub async fn get(pool: &Pool, instance: &str, id: &str) -> Result<Option<Call>> {
+    Ok(crate::db::query_as(&format!(
         "SELECT {COLUMNS} FROM calls WHERE instance_id = ? AND id = ?"
     ))
     .bind(instance)
@@ -62,8 +62,8 @@ pub async fn get(pool: &SqlitePool, instance: &str, id: &str) -> Result<Option<C
     .await?)
 }
 
-pub async fn list(pool: &SqlitePool, instance: &str, limit: i64) -> Result<Vec<Call>> {
-    Ok(sqlx::query_as(&format!(
+pub async fn list(pool: &Pool, instance: &str, limit: i64) -> Result<Vec<Call>> {
+    Ok(crate::db::query_as(&format!(
         "SELECT {COLUMNS} FROM calls WHERE instance_id = ? ORDER BY started_at DESC LIMIT ?"
     ))
     .bind(instance)
@@ -72,9 +72,9 @@ pub async fn list(pool: &SqlitePool, instance: &str, limit: i64) -> Result<Vec<C
     .await?)
 }
 
-pub async fn settings(pool: &SqlitePool, instance: &str) -> Result<CallSettings> {
+pub async fn settings(pool: &Pool, instance: &str) -> Result<CallSettings> {
     let (s,): (Option<String>,) =
-        sqlx::query_as("SELECT call_settings FROM instances WHERE id = ?")
+        crate::db::query_as("SELECT call_settings FROM instances WHERE id = ?")
             .bind(instance)
             .fetch_one(pool)
             .await?;
@@ -101,7 +101,7 @@ fn next_status(kind: &str, reason: Option<&str>, current: Option<&str>) -> Optio
 
 /// Records a signal and tells the webhook if the call's status changed.
 /// Returns the call when it has just started ringing.
-pub async fn apply(pool: &SqlitePool, instance: &str, s: &CallSignal) -> Result<Option<Call>> {
+pub async fn apply(pool: &Pool, instance: &str, s: &CallSignal) -> Result<Option<Call>> {
     let current = get(pool, instance, &s.call_id).await?;
     let status = next_status(
         &s.kind,
@@ -117,7 +117,7 @@ pub async fn apply(pool: &SqlitePool, instance: &str, s: &CallSignal) -> Result<
         now()
     };
     if current.is_none() {
-        sqlx::query(
+        crate::db::query(
             "INSERT INTO calls (instance_id, id, caller, creator, phone, group_id, video, status, started_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
@@ -127,7 +127,7 @@ pub async fn apply(pool: &SqlitePool, instance: &str, s: &CallSignal) -> Result<
         .bind(&s.creator)
         .bind(&s.caller_pn)
         .bind(&s.group)
-        .bind(s.video)
+        .bind(i64::from(s.video))
         .bind(status)
         .bind(at)
         .execute(pool)
@@ -143,7 +143,7 @@ pub async fn apply(pool: &SqlitePool, instance: &str, s: &CallSignal) -> Result<
 }
 
 pub async fn set_status(
-    pool: &SqlitePool,
+    pool: &Pool,
     instance: &str,
     id: &str,
     status: &str,
@@ -151,7 +151,7 @@ pub async fn set_status(
     at: i64,
 ) -> Result<()> {
     let over = (status != "accepted").then_some(at);
-    sqlx::query(
+    crate::db::query(
         "UPDATE calls SET status = ?, reason = COALESCE(?, reason), ended_at = ? WHERE instance_id = ? AND id = ?",
     )
     .bind(status)
@@ -166,7 +166,7 @@ pub async fn set_status(
 
 /// Rejects a ringing call and records it.
 pub async fn reject(
-    pool: &SqlitePool,
+    pool: &Pool,
     client: &wasape_engine::Client,
     instance: &str,
     call: &Call,
@@ -188,7 +188,7 @@ pub async fn reject(
 
 /// Applies the instance's settings to a call that just started ringing.
 pub async fn on_ringing(
-    pool: &SqlitePool,
+    pool: &Pool,
     client: &wasape_engine::Client,
     instance: &str,
     call: &Call,
@@ -216,8 +216,8 @@ mod tests {
 
     #[tokio::test]
     async fn follows_calls() {
-        let pool = crate::db::connect("sqlite::memory:").await.unwrap();
-        sqlx::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
+        let pool = crate::db::test_pool().await;
+        crate::db::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
             .execute(&pool)
             .await
             .unwrap();

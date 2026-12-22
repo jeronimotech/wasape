@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY --from=build /src/target/release/wasape-server /usr/local/bin/wasape-server
 # Sessions (private keys) and queues live in the database: keep /data on a
 # persistent volume, and private.
-ENV WASAPE_ADDR=0.0.0.0:8080 \
+ENV WASAPE_ADDR=[::]:8080 \
     WASAPE_DATABASE_URL=sqlite:///data/wasape.db \
     RUST_LOG=info
 EXPOSE 8080
