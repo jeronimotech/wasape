@@ -2,7 +2,7 @@
 
 **Open-source, self-hostable, multi-tenant WhatsApp API — with its own protocol engine written from scratch in Rust.**
 
-> ⚠️ **Status: early.** It works with live accounts, but APIs may change; do not rely on it for anything critical yet. What it does: messages and media both ways, replies, reactions, edits and deletes; groups; status updates; channels; incoming calls (detect and reject); read receipts and typing; history, contacts and chat state in step with the phone; linking by QR code or phone number; a durable send queue with a governor; signed webhooks; customer accounts, paid plans and a web panel; encryption at rest; SQLite for one server, or Postgres for several. [`specs/`](specs) says what was checked live and what was not.
+> **Status:** it works with real numbers, and several servers can take over from each other. It is a new project: APIs may change, so start with something that is not critical. What it does: messages and media both ways, replies, reactions, edits and deletes; groups; status updates; channels; incoming calls (detect and reject); read receipts and typing; history, contacts and chat state in step with the phone; linking by QR code or phone number; a durable send queue with a governor; signed webhooks; customer accounts, paid plans and a web panel; encryption at rest; SQLite for one server, or Postgres for several. [`specs/`](specs) says what was checked live and what was not.
 
 wasape takes the best ideas of the existing ecosystem (Baileys, whatsmeow, Evolution API, WAHA, WPPConnect and others) and implements them as original code:
 
