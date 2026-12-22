@@ -7,7 +7,10 @@ Facts from the WhatsApp Web bundle (data only). Modules: `WAWebSyncdCryptoConst`
 `WAWebSyncdCryptoHelper`, `WAWebSyncdMutationsCryptoUtils`, `WAWebSyncdDecryptMutations`,
 `WACryptoLtHash`, `WAWebSyncdEncryptionManager`, `WAWebSyncdAntiTampering`,
 `WAWebSyncdRequestBuilderBuild`, `WAWebSyncdResponseParser` and `WAWebSyncdConst`.
-Not yet verified live.
+Verified live on 2026-12-21:
+- **After pairing:** the phone shared the sync key within 3 s. All five collections were then applied with every MAC and the LtHash checked: 223 mutations, including 134 contacts, labels and settings.
+- **A live change:** archiving a chat on the phone produced a `server_sync` notification for `regular_low` at version 2. We applied that patch (archive, plus the unpin and lock it implies) within 0.4 s.
+- **Key request:** a request for a missing key was acked by the server, but it was sent while the phone was offline, so the phone's answer is still unverified.
 
 ## Keys
 - The phone shares sync keys in a `protocolMessage` of type `APP_STATE_SYNC_KEY_SHARE`.
@@ -40,6 +43,11 @@ Not yet verified live.
   - SET adds it pointwise, wrapping. REMOVE (or replacing an index) subtracts the old `valueMac`'s value.
 - **snapshotMac** = HMAC-SHA256(`snapshotMacKey`, ltHash ‖ u64be(version) ‖ utf8(collection)).
 - **patchMac** = HMAC-SHA256(`patchMacKey`, snapshotMac ‖ valueMac₁ ‖ … ‖ u64be(version) ‖ utf8(collection)).
+
+## Change notices
+- When a collection changes, the server pushes `<notification type="server_sync"><collection name version/></notification>`. We then sync that collection from our stored version.
+- A missing key is requested from our phone with a peer `protocolMessage` of type `APP_STATE_SYNC_KEY_REQUEST` that lists the `keyIds`.
+  - It is sent to our own device 0 as `<message type="text" category="peer" push_priority="high_force">`.
 
 ## Requests
 - The collections are `regular`, `regular_low`, `regular_high`, `critical_block` and `critical_unblock_low`.

@@ -152,6 +152,8 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `message.failed` | A queued message gave up (`id`, `chat`, `error`, `detail`) |
 | `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |
 | `message.self_receipt` | Our own account's devices syncing what they did: e.g. the phone read an incoming message (`kind: read`), or `kind: sender` when our phone got a copy of a message we sent |
+| `app_state.sync` | An app state collection was loaded from a snapshot (`collection`, `version`, `mutations`) |
+| `app_state.update` | A change made on the phone: `action` (`contact`, `archive`, `pin_v1`, `mute`, `markChatAsRead`, labels, settings…), `operation`, `index`, `value` |
 | `history.sync` | A chunk of chat history from the phone was applied (or failed); see History |
 
 `events` on the webhook limits deliveries to those types (`["*"]` or omitted: all).
