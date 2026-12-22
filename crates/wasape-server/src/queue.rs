@@ -142,6 +142,9 @@ pub async fn enqueue(
     let t = now();
     let id = wasape_core::stanza::message_id(t, instance_id, &rand::random());
     let mut tx = pool.begin().await?;
+    if !matches!(kind, "reaction" | "edit" | "revoke") {
+        crate::accounts::count_message(&mut tx, instance_id).await?;
+    }
     sqlx::query(
         "INSERT INTO messages_out (id, instance_id, chat, kind, body, status, next_attempt_at, idempotency_key, created_at)
          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)",

@@ -3162,6 +3162,7 @@ dependencies = [
  "sha2 0.11.3",
  "sqlx",
  "subtle",
+ "thiserror",
  "tokio",
  "tower",
  "tracing",

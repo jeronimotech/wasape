@@ -366,3 +366,164 @@ async fn webhooks_are_queued_only_when_wanted() {
     assert_eq!(v["instanceId"], "i");
     assert_eq!(v["data"]["text"], "hola");
 }
+
+/// Signs up with a fresh invitation and returns the account's key.
+async fn customer(app: &axum::Router, instances: u32, messages: u32) -> String {
+    let limits = json!({"maxInstances": instances, "monthlyMessages": messages});
+    let (s, inv) = call(app, "POST", "/v1/admin/invites", Some(limits), Some(KEY)).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let form = json!({"code": inv["code"], "name": "Cliente", "email": "c@example.com"});
+    let (s, acc) = call(app, "POST", "/signup", Some(form.clone()), None).await;
+    assert_eq!(s, StatusCode::CREATED);
+    // An invitation works once.
+    let (s, _) = call(app, "POST", "/signup", Some(form), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    acc["key"].as_str().unwrap().to_owned()
+}
+
+/// Every route under an instance, read from the router's source, so that a
+/// new route is covered without touching this test.
+fn instance_routes() -> Vec<String> {
+    let src = include_str!("../src/api.rs");
+    let mut out: Vec<String> = src
+        .split('"')
+        .filter(|s| s.starts_with("/instances/{") && !s.contains(' '))
+        .map(str::to_owned)
+        .collect();
+    out.dedup();
+    assert!(out.len() > 30, "found {}", out.len());
+    out
+}
+
+#[tokio::test]
+async fn accounts_are_isolated() {
+    let app = app().await;
+    let (a, b) = (customer(&app, 2, 100).await, customer(&app, 2, 100).await);
+    let new = |k: String| {
+        let app = app.clone();
+        async move {
+            let (s, v) = call(
+                &app,
+                "POST",
+                "/v1/instances",
+                Some(json!({"name": "n"})),
+                Some(&k),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED);
+            v["id"].as_str().unwrap().to_owned()
+        }
+    };
+    let (ia, ib) = (new(a.clone()).await, new(b.clone()).await);
+    let operators = new(KEY.to_owned()).await;
+
+    for route in instance_routes() {
+        assert!(
+            route.starts_with("/instances/{id}"),
+            "{route}: the instance must be {{id}}, or ownership is not checked"
+        );
+        for other in [&ib, &operators] {
+            let path = route
+                .replacen("{id}", other, 1)
+                .split('/')
+                .map(|p| if p.starts_with('{') { "x" } else { p })
+                .collect::<Vec<_>>()
+                .join("/");
+            for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+                let (s, _) = call(
+                    &app,
+                    method,
+                    &format!("/v1{path}"),
+                    Some(json!({})),
+                    Some(&a),
+                )
+                .await;
+                assert_eq!(s, StatusCode::NOT_FOUND, "{method} {path}");
+            }
+        }
+    }
+    // Nothing happened to them, and each account lists only its own.
+    for (key, id) in [(&a, &ia), (&b, &ib)] {
+        let (_, l) = call(&app, "GET", "/v1/instances", None, Some(key)).await;
+        assert_eq!(l["data"].as_array().unwrap().len(), 1);
+        assert_eq!(l["data"][0]["id"], json!(id));
+    }
+    let (_, all) = call(&app, "GET", "/v1/instances", None, Some(KEY)).await;
+    assert_eq!(all["data"].as_array().unwrap().len(), 3);
+
+    // Customers cannot reach the operator's routes, nor tell they exist.
+    for (m, p) in [
+        ("GET", "/v1/admin/accounts"),
+        ("POST", "/v1/admin/invites"),
+        ("PATCH", "/v1/admin/accounts/x"),
+    ] {
+        let (s, _) = call(&app, m, p, Some(json!({})), Some(&a)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{m} {p}");
+    }
+    let (s, _) = call(&app, "GET", "/v1/nothing", None, Some(&a)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = call(&app, "GET", "/v1/nothing", None, None).await;
+    assert!(s.is_client_error());
+}
+
+#[tokio::test]
+async fn keys_plans_and_suspension() {
+    let app = app().await;
+    let key = customer(&app, 1, 2).await;
+    let k = Some(key.as_str());
+    let named = Some(json!({"name": "n"}));
+    let (s, i) = call(&app, "POST", "/v1/instances", named.clone(), k).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, e) = call(&app, "POST", "/v1/instances", named.clone(), k).await;
+    assert_eq!(
+        (s, &e["type"]),
+        (StatusCode::PAYMENT_REQUIRED, &json!("plan_limit"))
+    );
+
+    let base = format!("/v1/instances/{}", i["id"].as_str().unwrap());
+    let send = |n: u32| json!({"type": "text", "to": "+573000000000", "text": "x", "idempotencyKey": n.to_string()});
+    let messages = format!("{base}/messages");
+    for (n, want) in [(1, 202), (1, 200), (2, 202), (3, 402)] {
+        let (s, _) = call(&app, "POST", &messages, Some(send(n)), k).await;
+        assert_eq!(s.as_u16(), want, "message {n}");
+    }
+    // Deleting the number does not give the messages back.
+    let (s, _) = call(&app, "DELETE", &base, None, k).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, acc) = call(&app, "GET", "/v1/account", None, k).await;
+    assert_eq!(
+        acc["usage"],
+        json!({"instances": 0, "messagesThisMonth": 2})
+    );
+
+    // A second key works until it is revoked, and is never shown again.
+    let (s, second) = call(&app, "POST", "/v1/account/keys", named, k).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let k2 = second["key"].as_str();
+    assert_eq!(
+        call(&app, "GET", "/v1/account", None, k2).await.0,
+        StatusCode::OK
+    );
+    let (_, list) = call(&app, "GET", "/v1/account/keys", None, k).await;
+    assert_eq!(list["data"].as_array().unwrap().len(), 2);
+    assert!(!list.to_string().contains(k2.unwrap()));
+    let path = format!("/v1/account/keys/{}", second["id"].as_str().unwrap());
+    let other = customer(&app, 1, 1).await;
+    let (s, _) = call(&app, "DELETE", &path, None, Some(&other)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = call(&app, "DELETE", &path, None, k).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = call(&app, "GET", "/v1/account", None, k2).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    let account = format!("/v1/admin/accounts/{}", acc["id"].as_str().unwrap());
+    for (status, want) in [
+        ("suspended", StatusCode::FORBIDDEN),
+        ("active", StatusCode::OK),
+    ] {
+        let patch = Some(json!({"status": status}));
+        let (s, _) = call(&app, "PATCH", &account, patch, Some(KEY)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(call(&app, "GET", "/v1/account", None, k).await.0, want);
+    }
+}

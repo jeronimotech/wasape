@@ -94,11 +94,7 @@ pub async fn enqueue<T: Serialize>(
 
 /// Delivers due webhooks forever.
 pub async fn dispatcher(pool: SqlitePool) {
-    let http = match reqwest::Client::builder()
-        .timeout(TIMEOUT)
-        .user_agent(concat!("wasape/", env!("CARGO_PKG_VERSION")))
-        .build()
-    {
+    let http = match crate::net::client(TIMEOUT) {
         Ok(c) => c,
         Err(e) => {
             tracing::error!("webhook client: {e}");
@@ -168,6 +164,7 @@ async fn deliver_due(pool: &SqlitePool, http: &reqwest::Client) -> Result<usize>
 }
 
 async fn deliver(http: &reqwest::Client, (id, url, secret, payload, _): &Due) -> Result<()> {
+    crate::net::check_url(url)?;
     let ts = now();
     let resp = http
         .post(url)

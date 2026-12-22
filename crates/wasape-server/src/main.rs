@@ -5,6 +5,8 @@
 //! - `WASAPE_DATABASE_URL` (default `sqlite://.wasape/wasape.db`)
 //! - `WASAPE_API_KEY`: required for every `/v1` call. If unset, one is
 //!   generated and printed at startup (it changes on every start).
+//! - `WASAPE_PUBLIC_URLS_ONLY=1`: webhooks and media URLs may only reach
+//!   public addresses. Set it when others use this server.
 //! - `RUST_LOG` (default `info`)
 
 use std::sync::Arc;
@@ -46,6 +48,10 @@ async fn main() -> Result<()> {
             k
         }
     };
+
+    wasape_server::net::set_public_only(
+        std::env::var("WASAPE_PUBLIC_URLS_ONLY").is_ok_and(|v| v == "1" || v == "true"),
+    );
 
     let pool = db::connect(&db_url).await?;
     wasape_server::queue::recover(&pool).await?;

@@ -8,7 +8,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -16,6 +16,7 @@ use subtle::ConstantTimeEq;
 use wasape_core::jid::Jid;
 use wasape_engine::State;
 
+use crate::accounts::{self, Principal};
 use crate::db::now;
 use crate::governor::Limits;
 use crate::instances::{Manager, Webhook};
@@ -30,7 +31,19 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
+    let admin = Router::new()
+        .route("/accounts", get(admin_accounts))
+        .route(
+            "/accounts/{account}",
+            get(admin_account).patch(admin_update_account),
+        )
+        .route("/invites", post(admin_invite))
+        .layer(middleware::from_fn(operator_only));
     let v1 = Router::new()
+        .nest("/admin", admin)
+        .route("/account", get(own_account))
+        .route("/account/keys", get(list_keys).post(create_key))
+        .route("/account/keys/{key}", axum::routing::delete(delete_key))
         .route("/instances", post(create_instance).get(list_instances))
         .route("/instances/{id}", get(get_instance).delete(delete_instance))
         .route("/instances/{id}/connect", post(connect))
@@ -123,6 +136,7 @@ pub fn router(state: AppState) -> Router {
         .layer(axum::extract::DefaultBodyLimit::max(24 * 1024 * 1024));
     Router::new()
         .route("/health", get(|| async { "ok" }))
+        .route("/signup", post(sign_up))
         .nest("/v1", v1)
         .with_state(state)
 }
@@ -172,6 +186,9 @@ impl IntoResponse for Problem {
 
 impl From<anyhow::Error> for Problem {
     fn from(e: anyhow::Error) -> Self {
+        if let Some(l) = e.downcast_ref::<accounts::LimitReached>() {
+            return Self::new(StatusCode::PAYMENT_REQUIRED, "plan_limit", l.to_string());
+        }
         tracing::error!("{e:#}");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -195,7 +212,8 @@ type ApiResult<T> = Result<T, Problem>;
 async fn auth(
     AxState(state): AxState<AppState>,
     headers: HeaderMap,
-    req: Request,
+    params: axum::extract::RawPathParams,
+    mut req: Request,
     next: Next,
 ) -> Response {
     let given = headers
@@ -203,15 +221,50 @@ async fn auth(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()));
-    match given {
-        Some(k) if bool::from(k.as_bytes().ct_eq(state.api_key.as_bytes())) => next.run(req).await,
-        _ => Problem::new(
+    match principal(&state, given, &params).await {
+        Ok(p) => {
+            req.extensions_mut().insert(p);
+            next.run(req).await
+        }
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Who is calling, checked against the instance in the path: every
+/// instance route names it `{id}`, so no handler can forget the check.
+async fn principal(
+    state: &AppState,
+    key: Option<&str>,
+    params: &axum::extract::RawPathParams,
+) -> ApiResult<Principal> {
+    let denied = || {
+        Problem::new(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
             "missing or wrong API key",
         )
-        .into_response(),
+    };
+    let key = key.ok_or_else(denied)?;
+    if bool::from(key.as_bytes().ct_eq(state.api_key.as_bytes())) {
+        return Ok(Principal::Operator);
     }
+    let account = accounts::by_key(&state.pool, key)
+        .await?
+        .ok_or_else(denied)?;
+    if account.status != "active" {
+        return Err(Problem::new(
+            StatusCode::FORBIDDEN,
+            "account_suspended",
+            "this account is suspended",
+        ));
+    }
+    if let Some((_, id)) = params.iter().find(|(k, _)| *k == "id") {
+        // The same answer as for an instance that does not exist.
+        if !accounts::owns(&state.pool, &account.id, id).await? {
+            return Err(Problem::not_found());
+        }
+    }
+    Ok(Principal::Account(account.id))
 }
 
 // ---- instances ----------------------------------------------------------
@@ -282,11 +335,12 @@ fn check_webhook(w: &WebhookInput) -> ApiResult<()> {
     if !(u.starts_with("https://") || u.starts_with("http://")) || u.len() > 2048 {
         return Err(Problem::bad_request("webhook.url must be an http(s) URL"));
     }
-    Ok(())
+    crate::net::check_url(u).map_err(|e| Problem::bad_request(format!("webhook.url: {e}")))
 }
 
 async fn create_instance(
     AxState(state): AxState<AppState>,
+    Extension(who): Extension<Principal>,
     Json(input): Json<CreateInstance>,
 ) -> ApiResult<(StatusCode, Json<InstanceView>)> {
     let name = input.name.trim();
@@ -298,8 +352,16 @@ async fn create_instance(
     }
     let id = uuid::Uuid::new_v4().to_string();
     let secret = input.webhook.as_ref().map(|_| webhooks::new_secret());
-    sqlx::query(
-        "INSERT INTO instances (id, name, webhook_url, webhook_secret, webhook_events, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    let account = match &who {
+        Principal::Operator => None,
+        Principal::Account(a) => Some(a),
+    };
+    // The limit is part of the insert, so requests at once cannot pass it.
+    let created = sqlx::query(
+        "INSERT INTO instances (id, name, webhook_url, webhook_secret, webhook_events, created_at, account_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ?7 IS NULL
+             OR (SELECT COUNT(*) FROM instances WHERE account_id = ?7)
+                < (SELECT max_instances FROM accounts WHERE id = ?7)",
     )
     .bind(&id)
     .bind(name)
@@ -313,16 +375,37 @@ async fn create_instance(
             .map(|e| json!(e).to_string()),
     )
     .bind(now())
+    .bind(account)
     .execute(&state.pool)
     .await?;
+    if created.rows_affected() == 0 {
+        return Err(accounts_limit());
+    }
     let r = row(&state.pool, &id).await?;
     Ok((StatusCode::CREATED, Json(view(&state, r, true).await)))
 }
 
-async fn list_instances(AxState(state): AxState<AppState>) -> ApiResult<Json<serde_json::Value>> {
-    let rows: Vec<InstanceRow> = sqlx::query_as(
-        "SELECT id, name, webhook_url, webhook_secret, webhook_events, created_at FROM instances ORDER BY created_at",
+fn accounts_limit() -> Problem {
+    Problem::new(
+        StatusCode::PAYMENT_REQUIRED,
+        "plan_limit",
+        "the plan has no room for another number",
     )
+}
+
+async fn list_instances(
+    AxState(state): AxState<AppState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let (all, account) = match who {
+        Principal::Operator => (true, None),
+        Principal::Account(a) => (false, Some(a)),
+    };
+    let rows: Vec<InstanceRow> = sqlx::query_as(
+        "SELECT id, name, webhook_url, webhook_secret, webhook_events, created_at FROM instances WHERE ? OR account_id = ? ORDER BY created_at",
+    )
+    .bind(all)
+    .bind(account)
     .fetch_all(&state.pool)
     .await?;
     let mut out = Vec::new();
@@ -524,33 +607,9 @@ async fn media_bytes(src: &MediaSource) -> ApiResult<Vec<u8>> {
         (Some(d), None) => base64::engine::general_purpose::STANDARD
             .decode(d.trim())
             .map_err(|_| Problem::bad_request("media.data must be base64"))?,
-        (None, Some(u)) => {
-            if !(u.starts_with("https://") || u.starts_with("http://")) {
-                return Err(Problem::bad_request("media.url must be an http(s) URL"));
-            }
-            let http = crate::media::http()?;
-            let resp = http
-                .get(u)
-                .send()
-                .await
-                .map_err(|e| Problem::bad_request(format!("fetching media.url: {e}")))?;
-            if !resp.status().is_success() {
-                return Err(Problem::bad_request(format!(
-                    "media.url answered HTTP {}",
-                    resp.status()
-                )));
-            }
-            if resp
-                .content_length()
-                .is_some_and(|l| l as usize > crate::media::MAX_SEND_BYTES)
-            {
-                return Err(Problem::bad_request("file larger than 16 MB"));
-            }
-            resp.bytes()
-                .await
-                .map_err(|e| Problem::bad_request(format!("fetching media.url: {e}")))?
-                .to_vec()
-        }
+        (None, Some(u)) => crate::net::download(u, crate::media::MAX_SEND_BYTES)
+            .await
+            .map_err(|e| Problem::bad_request(format!("fetching media.url: {e:#}")))?,
         _ => {
             return Err(Problem::bad_request(
                 "media needs exactly one of data or url",
@@ -2088,6 +2147,237 @@ async fn put_call_settings(
         .execute(&state.pool)
         .await?;
     Ok(Json(input))
+}
+
+// ---- accounts -----------------------------------------------------------
+
+async fn operator_only(Extension(who): Extension<Principal>, req: Request, next: Next) -> Response {
+    if who == Principal::Operator {
+        next.run(req).await
+    } else {
+        Problem::new(StatusCode::NOT_FOUND, "not_found", "not found").into_response()
+    }
+}
+
+fn account_of(who: Principal) -> ApiResult<String> {
+    match who {
+        Principal::Account(a) => Ok(a),
+        Principal::Operator => Err(Problem::bad_request(
+            "the operator key has no account; use a customer key",
+        )),
+    }
+}
+
+async fn account_json(pool: &SqlitePool, a: &accounts::Account) -> ApiResult<serde_json::Value> {
+    let mut v = json!(a);
+    v["usage"] = json!(accounts::usage(pool, &a.id).await?);
+    Ok(v)
+}
+
+async fn own_account(
+    AxState(state): AxState<AppState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let id = account_of(who)?;
+    let a = accounts::get(&state.pool, &id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    Ok(Json(account_json(&state.pool, &a).await?))
+}
+
+async fn list_keys(
+    AxState(state): AxState<AppState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let keys = accounts::keys(&state.pool, &account_of(who)?).await?;
+    Ok(Json(json!({ "data": keys })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyInput {
+    name: String,
+}
+
+fn short(what: &str, s: &str) -> ApiResult<String> {
+    let s = s.trim();
+    if s.is_empty() || s.chars().count() > 100 {
+        return Err(Problem::bad_request(format!(
+            "{what} must be 1 to 100 characters"
+        )));
+    }
+    Ok(s.to_owned())
+}
+
+/// Creates a key. It is in this reply only.
+async fn create_key(
+    AxState(state): AxState<AppState>,
+    Extension(who): Extension<Principal>,
+    Json(input): Json<KeyInput>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    let account = account_of(who)?;
+    let name = short("name", &input.name)?;
+    if accounts::keys(&state.pool, &account).await?.len() >= 20 {
+        return Err(Problem::bad_request("an account can have up to 20 keys"));
+    }
+    let (k, key) = accounts::new_key(&state.pool, &account, &name).await?;
+    let mut v = json!(k);
+    v["key"] = json!(key);
+    Ok((StatusCode::CREATED, Json(v)))
+}
+
+async fn delete_key(
+    AxState(state): AxState<AppState>,
+    Extension(who): Extension<Principal>,
+    Path(key): Path<String>,
+) -> ApiResult<StatusCode> {
+    if !accounts::revoke_key(&state.pool, &account_of(who)?, &key).await? {
+        return Err(Problem::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "no such key",
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignUp {
+    /// The invitation code.
+    code: String,
+    name: String,
+    email: String,
+}
+
+/// Opens an account with an invitation; the reply has its first key.
+async fn sign_up(
+    AxState(state): AxState<AppState>,
+    Json(input): Json<SignUp>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    let name = short("name", &input.name)?;
+    let email = short("email", &input.email)?;
+    if !email
+        .split_once('@')
+        .is_some_and(|(a, b)| !a.is_empty() && b.contains('.'))
+    {
+        return Err(Problem::bad_request("that email address is not valid"));
+    }
+    let (a, key) = accounts::sign_up(&state.pool, input.code.trim(), &name, &email)
+        .await?
+        .ok_or_else(|| {
+            Problem::new(
+                StatusCode::FORBIDDEN,
+                "bad_invite",
+                "this invitation is not valid, was used, or has expired",
+            )
+        })?;
+    let mut v = account_json(&state.pool, &a).await?;
+    v["key"] = json!(key);
+    Ok((StatusCode::CREATED, Json(v)))
+}
+
+async fn admin_accounts(AxState(state): AxState<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    let mut data = Vec::new();
+    for a in accounts::list(&state.pool).await? {
+        data.push(account_json(&state.pool, &a).await?);
+    }
+    Ok(Json(json!({ "data": data })))
+}
+
+async fn admin_account(
+    AxState(state): AxState<AppState>,
+    Path(account): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let a = accounts::get(&state.pool, &account)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    Ok(Json(account_json(&state.pool, &a).await?))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AccountPatch {
+    /// `active` or `suspended`.
+    status: Option<String>,
+    max_instances: Option<u32>,
+    monthly_messages: Option<u32>,
+}
+
+/// Changes an account's plan, or suspends it: its keys stop working and its
+/// numbers disconnect (they stay linked, and reconnect when reactivated).
+async fn admin_update_account(
+    AxState(state): AxState<AppState>,
+    Path(account): Path<String>,
+    Json(input): Json<AccountPatch>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if input
+        .status
+        .as_deref()
+        .is_some_and(|s| !matches!(s, "active" | "suspended"))
+    {
+        return Err(Problem::bad_request("status must be active or suspended"));
+    }
+    let r = sqlx::query(
+        "UPDATE accounts SET status = COALESCE(?, status), max_instances = COALESCE(?, max_instances),
+         monthly_messages = COALESCE(?, monthly_messages) WHERE id = ?",
+    )
+    .bind(&input.status)
+    .bind(input.max_instances)
+    .bind(input.monthly_messages)
+    .bind(&account)
+    .execute(&state.pool)
+    .await?;
+    if r.rows_affected() == 0 {
+        return Err(Problem::not_found());
+    }
+    match input.status.as_deref() {
+        Some("suspended") => {
+            let ids: Vec<(String,)> =
+                sqlx::query_as("SELECT id FROM instances WHERE account_id = ?")
+                    .bind(&account)
+                    .fetch_all(&state.pool)
+                    .await?;
+            for (id,) in ids {
+                state.manager.stop(&id).await;
+            }
+        }
+        Some("active") => state.manager.resume_all().await?,
+        _ => {}
+    }
+    admin_account(AxState(state), Path(account)).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InviteInput {
+    /// For us: who it is for.
+    note: Option<String>,
+    max_instances: u32,
+    monthly_messages: u32,
+    /// Days until it expires (default 14).
+    days: Option<u32>,
+}
+
+/// Creates a single-use invitation. Its code is in this reply only.
+async fn admin_invite(
+    AxState(state): AxState<AppState>,
+    Json(input): Json<InviteInput>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    let days = i64::from(input.days.unwrap_or(14).clamp(1, 365));
+    let code = accounts::invite(
+        &state.pool,
+        input.note.as_deref(),
+        i64::from(input.max_instances),
+        i64::from(input.monthly_messages),
+        days,
+    )
+    .await?;
+    let expires = now() + days * 86_400;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "code": code, "expiresAt": expires })),
+    ))
 }
 
 // ---- webhook ------------------------------------------------------------

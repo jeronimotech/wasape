@@ -81,7 +81,10 @@ impl Manager {
 
     /// Starts every instance that has a paired session.
     pub async fn resume_all(&self) -> Result<()> {
-        let ids: Vec<(String,)> = sqlx::query_as("SELECT instance_id FROM sessions")
+        let ids: Vec<(String,)> = sqlx::query_as(
+            "SELECT s.instance_id FROM sessions s JOIN instances i ON i.id = s.instance_id
+             LEFT JOIN accounts a ON a.id = i.account_id WHERE COALESCE(a.status, 'active') = 'active'",
+        )
             .fetch_all(&self.pool)
             .await?;
         for (id,) in ids {
