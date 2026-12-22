@@ -2,12 +2,12 @@
 
 **Open-source, self-hostable, multi-tenant WhatsApp API — with its own protocol engine written from scratch in Rust.**
 
-> ⚠️ **Status: pre-alpha.** Works today, verified live: QR pairing; 1:1 and group text (our own Signal implementation, sender-key rotation); sending to phone numbers; images, video, audio, voice notes and documents in and out; history sync; resend requests for undecryptable messages; logout and re-pairing; a REST API with a durable send queue, a send governor and signed webhooks. See [docs/api.md](docs/api.md) and [wasape.com](https://wasape.com). Not ready for production.
+> ⚠️ **Status: early.** It works with live accounts, but APIs may change; do not rely on it for anything critical yet. What it does: messages and media both ways, replies, reactions, edits and deletes; groups; status updates; channels; incoming calls (detect and reject); read receipts and typing; history, contacts and chat state in step with the phone; linking by QR code or phone number; a durable send queue with a governor; signed webhooks; customer accounts and a web panel. See [docs/api.md](docs/api.md) and [wasape.com](https://wasape.com). [`specs/`](specs) says what was checked live and what was not.
 
 wasape takes the best ideas of the existing ecosystem (Baileys, whatsmeow, Evolution API, WAHA, WPPConnect and others) and implements them as original code:
 
 - **Own engine**, written from scratch in Rust: sans-I/O protocol core (`wasape-core`), async runtime (`wasape-engine`).
-- **Multi-tenant by design**: organizations → instances, one transactional store, per-number leasing across workers.
+- **Multi-tenant**: accounts with their own keys, numbers and plan limits, on one server.
 - **Reliable delivery**: durable per-number send queue, signed webhooks ([Standard Webhooks](https://www.standardwebhooks.com/)) with an outbox, retries and dead-letter.
 - **Safe sending by default**: built-in send governor (rate limits, warm-up, time-lock handling).
 - **Identity-first**: phone number, LID, username and BSUID as first-class identifiers.
@@ -28,9 +28,10 @@ Start with [`docs/research/00-consolidado.md`](docs/research/00-consolidado.md) 
 
 ## Roadmap
 
-- **Phase 0:** connect, Noise handshake, pair via QR / phone code, send and receive 1:1 text.
-- **MVP:** media, groups, receipts, history sync, REST API, webhooks, Postgres store.
-- **v1:** communities, channels, app-state, passkey pairing, Cloud API engine, Evolution-compatible layer, MCP server.
+- Encryption of the database at rest.
+- Postgres as an alternative to SQLite.
+- A separate way out to the internet (proxy) for each number.
+- Later: communities, passkey pairing, an MCP server.
 
 ## Contributing
 

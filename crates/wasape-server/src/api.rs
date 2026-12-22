@@ -2208,7 +2208,7 @@ async fn put_call_settings(
 
 // ---- panel --------------------------------------------------------------
 
-fn panel_response(kind: &'static str, body: &'static str) -> Response {
+fn panel_response(kind: &'static str, body: impl IntoResponse) -> Response {
     (
         [
             (header::CONTENT_TYPE, kind),
@@ -2217,7 +2217,7 @@ fn panel_response(kind: &'static str, body: &'static str) -> Response {
             (header::REFERRER_POLICY, "no-referrer"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; \
+                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; \
                  connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
             ),
         ],
@@ -2237,6 +2237,10 @@ async fn panel_file(Path(file): Path<String>) -> Response {
     match file.as_str() {
         "app.js" => panel_response("text/javascript", include_str!("../panel/app.js")),
         "style.css" => panel_response("text/css", include_str!("../panel/style.css")),
+        "rubik.woff2" => panel_response(
+            "font/woff2",
+            include_bytes!("../panel/rubik.woff2").as_slice(),
+        ),
         "mark.svg" => panel_response("image/svg+xml", include_str!("../panel/mark.svg")),
         _ => Problem::not_found().into_response(),
     }

@@ -39,7 +39,7 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap">
     <div>
-      <span class="status">Pre-alpha: works today, not ready for production yet</span>
+      <span class="status">Early version: works with live accounts, but do not rely on it for anything critical yet</span>
       <h1 id="hero-title">A WhatsApp API you run yourself, engine included.</h1>
       <p class="lede">wasape connects to WhatsApp as a linked device, the same way WhatsApp Web does, and gives you a REST API and signed webhooks for many numbers on one server. The protocol engine is our own, written from scratch in Rust. Open source, free to self-host.</p>
       <div class="actions">
@@ -71,7 +71,7 @@
   <div class="wrap">
     <div class="head">
       <h2 id="what-title">What wasape is</h2>
-      <p class="lede">A server you install that pairs with your WhatsApp numbers by QR code and lets your own software send and receive messages over HTTP.</p>
+      <p class="lede">A server you install that links to your WhatsApp numbers and lets your own software send and receive messages over HTTP.</p>
     </div>
     <ul class="points">
       <li><h3>Its own engine</h3><p>No wrapped browser and no third-party WhatsApp library. The transport, the binary protocol, pairing and Signal encryption are original Rust code, built from public specifications and our own clean-room notes.</p></li>
@@ -84,35 +84,63 @@
 <section class="block alt" id="features" aria-labelledby="features-title">
   <div class="wrap">
     <div class="head">
-      <h2 id="features-title">What works today, and what's next</h2>
-      <p>Everything on the left has been verified against live WhatsApp accounts. Everything on the right is planned or in progress, not available yet.</p>
+      <h2 id="features-title">You ask, WhatsApp answers</h2>
+      <p>Pick an action. On one side, what your system sends; on the other, what people see.</p>
     </div>
-    <div class="two ledger">
-      <div class="done">
-        <h3>Works today</h3>
-        <ul>
-          <li><b>QR pairing as a linked device</b><span>Scan once; paired numbers reconnect on their own when the server restarts.</span></li>
-          <li><b>Send and receive text</b><span>1:1 chats, to phone numbers or WhatsApp ids.</span></li>
-          <li><b>Groups</b><span>Read group metadata and participants, receive group messages, and send with sender keys, including key rotation when members leave.</span></li>
-          <li><b>Media, both ways</b><span>Images, video, audio and voice notes, and documents, with thumbnails. Received files are downloaded and decrypted through the API.</span></li>
-          <li><b>History sync</b><span>Recent chats, messages and contact names arrive from the phone right after pairing and are stored.</span></li>
-          <li><b>Resend requests</b><span>When a message can't be decrypted, wasape asks the sender's device to send it again.</span></li>
-          <li><b>Logout detection and re-pairing</b><span>If the device is unlinked from the phone you get a webhook, and you can pair again.</span></li>
-          <li><b>Receipts in</b><span>Delivery, read and played receipts for messages you sent arrive as webhooks.</span></li>
-        </ul>
-      </div>
-      <div class="next">
-        <h3>On the roadmap</h3>
-        <ul>
-          <li><b>App state sync</b><span>Contacts, archive, mute and pin.</span></li>
-          <li><b>Create and manage groups</b><span>Create groups, add and remove members, change settings.</span></li>
-          <li><b>Message actions</b><span>Reactions, replies, edits and deletes.</span></li>
-          <li><b>Presence</b><span>Sending read receipts and typing indicators.</span></li>
-          <li><b>Statuses and channels</b></li>
-          <li><b>Call detection</b><span>A webhook when someone calls a number. Calls themselves are not supported.</span></li>
-          <li><b>Postgres</b><span>As an alternative to SQLite for larger deployments.</span></li>
-        </ul>
-      </div>
+    <fieldset class="demo">
+      <legend>Action</legend>
+      <input type="radio" name="demo" id="d0" checked><label for="d0">Write</label><input type="radio" name="demo" id="d1"><label for="d1">React</label><input type="radio" name="demo" id="d2"><label for="d2">Group</label><input type="radio" name="demo" id="d3"><label for="d3">Status</label><input type="radio" name="demo" id="d4"><label for="d4">Channel</label><input type="radio" name="demo" id="d5"><label for="d5">Call</label>
+      <div class="pane p0"><pre><code><span class="k">POST /messages</span>
+
+{<span class="s">"type"</span>: <span class="s">"text"</span>,
+ <span class="s">"to"</span>: <span class="s">"+57 300 …"</span>,
+ <span class="s">"text"</span>: <span class="s">"Hi, Ana. Your order 1042 is on its way."</span>}</code></pre><div class="phone"><div class="scr chat"><p class="b me">Hi, Ana. Your order 1042 is on its way.</p><p class="b them">Will it come today?</p></div></div></div>
+      <div class="pane p1"><pre><code><span class="k">POST /messages</span>
+
+{<span class="s">"type"</span>: <span class="s">"reaction"</span>,
+ <span class="s">"to"</span>: <span class="s">"+57 300 …"</span>,
+ <span class="s">"messageId"</span>: <span class="s">"3EB0…"</span>,
+ <span class="s">"emoji"</span>: <span class="s">"❤️"</span>}</code></pre><div class="phone"><div class="scr chat"><p class="b me">Hi, Ana. Your order 1042 is on its way.</p><p class="b them">Will it come today?<span class="re">❤️</span></p></div></div></div>
+      <div class="pane p2"><pre><code><span class="k">POST /groups</span>
+
+{<span class="s">"subject"</span>: <span class="s">"North Team"</span>,
+ <span class="s">"participants"</span>: [<span class="s">"+57 300 …"</span>, <span class="s">"+57 310 …"</span>],
+ <span class="s">"announcement"</span>: true}</code></pre><div class="phone"><div class="scr chat"><p class="bar">North Team</p><p class="sys">wasape created the group</p><p class="sys">wasape added you</p><p class="b me">Welcome! We plan the deliveries here.</p></div></div></div>
+      <div class="pane p3"><pre><code><span class="k">POST /status-updates</span>
+
+{<span class="s">"type"</span>: <span class="s">"text"</span>,
+ <span class="s">"text"</span>: <span class="s">"Open until 9 p.m. today"</span>,
+ <span class="s">"backgroundColor"</span>: <span class="s">"#5B3DF5"</span>,
+ <span class="s">"audience"</span>: <span class="s">"contacts"</span>}</code></pre><div class="phone"><div class="scr story"><span class="time"></span><b>La Espiga Bakery</b><p>Open until 9 p.m. today</p></div></div></div>
+      <div class="pane p4"><pre><code><span class="k">POST /messages</span>
+
+{<span class="s">"type"</span>: <span class="s">"text"</span>,
+ <span class="s">"to"</span>: <span class="s">"1203…@newsletter"</span>,
+ <span class="s">"text"</span>: <span class="s">"From Monday, sourdough bread every day."</span>}</code></pre><div class="phone"><div class="scr chat"><p class="bar">La Espiga News<small>1,204 followers</small></p><p class="b them wide">From Monday, sourdough bread every day.<span class="re"><span>🔥</span><span>👏</span><span>84</span></span></p></div></div></div>
+      <div class="pane p5"><pre><code><span class="k">Your webhook gets</span>
+
+{<span class="s">"type"</span>: <span class="s">"call.update"</span>,
+ <span class="s">"data"</span>: {<span class="s">"from"</span>: <span class="s">"…@lid"</span>,
+          <span class="s">"video"</span>: false,
+          <span class="s">"status"</span>: <span class="s">"rejected"</span>,
+          <span class="s">"reason"</span>: <span class="s">"auto_rejected"</span>}}</code></pre><div class="phone"><div class="scr chat"><p class="b them call"><b>Voice call</b><small>Rejected automatically</small></p><p class="b me">This number does not take calls. Write to us here.</p></div></div></div>
+    </fieldset>
+    <h3 class="all">Everything it does</h3>
+    <dl class="does">
+      <div><dt>Messages</dt><dd>Text, images, video, audio, voice notes and documents, both ways. Quote replies, react, edit and delete.</dd></div>
+      <div><dt>Groups</dt><dd>Create them, change name, description, picture and permissions, manage members, invite links and join requests.</dd></div>
+      <div><dt>Status updates</dt><dd>Post text and photos to the people you choose, delete them, and receive your contacts’ updates.</dd></div>
+      <div><dt>Channels</dt><dd>Create and manage channels, publish, edit, react and read posts.</dd></div>
+      <div><dt>Calls</dt><dd>Know who calls and how it ended, and reject calls with a message.</dd></div>
+      <div><dt>Presence</dt><dd>Mark as read, show “typing” or “recording”, and know when the other person does.</dd></div>
+      <div><dt>Contacts and chats</dt><dd>History on linking, names from your address book, and archived, pinned and muted chats in step with the phone.</dd></div>
+      <div><dt>Linking</dt><dd>With a QR code, or with the phone number when WhatsApp is on that same phone.</dd></div>
+      <div><dt>Sending at a calm pace</dt><dd>A durable queue, and limits per minute, hour and day for each number.</dd></div>
+      <div><dt>Many customers</dt><dd>Separate accounts, their own keys, plan limits, and a web panel in English and Spanish.</dd></div>
+    </dl>
+    <div class="two after">
+      <div><h3>What comes next</h3><p>Postgres as an alternative to SQLite, encryption of the database at rest, and a separate way out to the internet for each number. Voice and video calls are not planned.</p></div>
+      <p>Nearly everything has been checked on live accounts. The <a href="https://github.com/jeronimotech/wasape/tree/main/specs">protocol notes</a> say, feature by feature, what is left to check.</p>
     </div>
   </div>
 </section>
@@ -164,6 +192,7 @@ curl -s -X POST localhost:8080/v1/instances -H <span class="s">"$H"</span> \
 curl -s -X POST localhost:8080/v1/instances/$ID/connect -H <span class="s">"$H"</span>
 curl -s <span class="s">"localhost:8080/v1/instances/$ID/qr?format=svg"</span> -H <span class="s">"$H"</span> &gt; qr.svg</code></pre>
         <p>Open <code>qr.svg</code> and scan it from the phone in <em>Linked devices → Link a device</em>. The QR rotates every 20 seconds. The webhook secret is shown only in the create response, so keep it.</p>
+        <p>You can also do it without commands: open <code>localhost:8080/panel</code> and sign in with your key.</p>
       </div></li>
       <li><div>
         <h3>Send a message</h3>
@@ -194,10 +223,14 @@ curl -s <span class="s">"localhost:8080/v1/instances/$ID/qr?format=svg"</span> -
             <tr><td class="m">POST</td><td><code>/{id}/connect</code></td><td>Start pairing or log in</td></tr>
             <tr><td class="m">GET</td><td><code>/{id}/qr</code></td><td>Current QR, raw or SVG</td></tr>
             <tr><td class="m">GET</td><td><code>/{id}/status</code></td><td>Connection state</td></tr>
-            <tr><td class="m">POST</td><td><code>/{id}/messages</code></td><td>Queue text or media</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/messages</code></td><td>Queue messages, reactions, edits and deletes</td></tr>
             <tr><td class="m">GET</td><td><code>/{id}/messages/{msg}/media</code></td><td>Download a received file, decrypted</td></tr>
             <tr><td class="m">GET</td><td><code>/{id}/chats</code></td><td>Chats from history sync</td></tr>
-            <tr><td class="m">GET</td><td><code>/{id}/groups</code></td><td>Groups and participants</td></tr>
+            <tr><td class="m">GET POST</td><td><code>/{id}/groups</code></td><td>Read and create groups</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/status-updates</code></td><td>Post a status update</td></tr>
+            <tr><td class="m">GET POST</td><td><code>/{id}/channels</code></td><td>Read and create channels</td></tr>
+            <tr><td class="m">GET</td><td><code>/{id}/calls</code></td><td>Incoming calls</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/link-code</code></td><td>Link with the phone number, no QR</td></tr>
             <tr><td class="m">GET PUT</td><td><code>/{id}/limits</code></td><td>Send governor limits</td></tr>
             <tr><td class="m">PUT</td><td><code>/{id}/webhook</code></td><td>Set the webhook URL and events</td></tr>
             <tr><td class="m">POST</td><td><code>/{id}/logout</code></td><td>Unlink the device</td></tr>
@@ -261,17 +294,18 @@ webhook-signature: v1,K5o…=</span>
       </article>
       <article class="plan cloud" aria-labelledby="p-cloud">
         <h3 id="p-cloud">wasape cloud</h3>
-        <p class="price">Coming soon<small>Pricing isn't decided yet</small></p>
+        <p class="price">By invitation<small>Pricing isn't decided yet</small></p>
         <ul>
           <li>Managed wasape, run and updated by the maintainers</li>
-          <li>Multi-tenant: an account for your organization, many numbers inside it</li>
+          <li>A web panel to link numbers, try them and manage your keys</li>
           <li>Nothing to install, back up or keep online</li>
           <li>Built on the same open-source server and API</li>
         </ul>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/jeronimotech/wasape/issues/new?title=wasape%20cloud%20waitlist&amp;body=I%27d%20like%20to%20hear%20when%20wasape%20cloud%20opens.%0A%0AApprox.%20numbers%3A%20%0AUse%20case%3A%20">Join the waitlist on GitHub</a>
+          <a class="btn primary" href="https://github.com/jeronimotech/wasape/issues/new?title=wasape%20cloud%20waitlist&amp;body=I%27d%20like%20to%20hear%20when%20wasape%20cloud%20opens.%0A%0AApprox.%20numbers%3A%20%0AUse%20case%3A%20">Ask for an invitation on GitHub</a>
+          <a class="btn" href="https://app.wasape.com/panel">Sign in</a>
         </div>
-        <p style="margin-top:1rem;font-size:.9rem">Joining opens a GitHub issue. Don't put phone numbers or private details in it: it's public.</p>
+        <p style="margin-top:1rem;font-size:.9rem">Asking opens a GitHub issue. Don't put phone numbers or private details in it: it's public.</p>
       </article>
     </div>
   </div>
@@ -320,7 +354,7 @@ webhook-signature: v1,K5o…=</span>
       </details>
       <details>
         <summary>Can it make or answer calls?</summary>
-        <div><p>No. Voice and video calls are not supported. Detecting incoming calls and reporting them with a webhook is on the roadmap.</p></div>
+        <div><p>No. It does tell you with a webhook who is calling and whether the call was answered, rejected or missed, and it can reject calls for you with a message for the caller.</p></div>
       </details>
       <details>
         <summary>Does it use the official WhatsApp Cloud API?</summary>
@@ -336,11 +370,11 @@ webhook-signature: v1,K5o…=</span>
       </details>
       <details>
         <summary>Is it ready for production?</summary>
-        <div><p>Not yet. wasape is pre-alpha: the features listed above work against live accounts, but APIs may change and there are rough edges. Try it, report what breaks, and follow the repository for releases.</p></div>
+        <div><p>Not yet. wasape is very new: the features listed above work against live accounts, but APIs may change and there are rough edges. Try it, report what breaks, and follow the repository for releases.</p></div>
       </details>
       <details>
         <summary>When will wasape cloud open, and how much will it cost?</summary>
-        <div><p>There's no date or price yet. <a href="https://github.com/jeronimotech/wasape/issues/new?title=wasape%20cloud%20waitlist">Join the waitlist on GitHub</a> and we'll reply there when it opens.</p></div>
+        <div><p>It already works, by invitation. There is no price yet. <a href="https://github.com/jeronimotech/wasape/issues/new?title=wasape%20cloud%20waitlist">Join the waitlist on GitHub</a> and we'll write to you there when there is room.</p></div>
       </details>
     </div>
   </div>

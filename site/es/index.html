@@ -39,7 +39,7 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap">
     <div>
-      <span class="status">Pre-alfa: ya funciona, pero aún no está lista para producción</span>
+      <span class="status">Versión temprana: funciona con cuentas reales, pero aún no la uses para algo crítico</span>
       <h1 id="hero-title">Una API de WhatsApp que corres tú, con motor propio.</h1>
       <p class="lede">wasape se conecta a WhatsApp como dispositivo vinculado, igual que WhatsApp Web, y te da una API REST y webhooks firmados para muchos números en un solo servidor. El motor del protocolo es nuestro, escrito desde cero en Rust. Código abierto y gratis si lo alojas tú.</p>
       <div class="actions">
@@ -71,7 +71,7 @@
   <div class="wrap">
     <div class="head">
       <h2 id="what-title">Qué es wasape</h2>
-      <p class="lede">Un servidor que instalas, vinculas con tus números de WhatsApp escaneando un QR y que le permite a tu propio software enviar y recibir mensajes por HTTP.</p>
+      <p class="lede">Un servidor que instalas, vinculas con tus números de WhatsApp y que le permite a tu propio software enviar y recibir mensajes por HTTP.</p>
     </div>
     <ul class="points">
       <li><h3>Motor propio</h3><p>Sin navegadores embebidos ni librerías de WhatsApp de terceros. El transporte, el protocolo binario, la vinculación y el cifrado Signal son código Rust original, hecho a partir de especificaciones públicas y de nuestras propias notas en sala limpia.</p></li>
@@ -84,35 +84,63 @@
 <section class="block alt" id="funciones" aria-labelledby="features-title">
   <div class="wrap">
     <div class="head">
-      <h2 id="features-title">Lo que ya funciona y lo que viene</h2>
-      <p>Todo lo de la izquierda está probado con cuentas reales de WhatsApp. Lo de la derecha está planeado o en desarrollo; todavía no está disponible.</p>
+      <h2 id="features-title">Tú pides, WhatsApp responde</h2>
+      <p>Elige una acción. A un lado, lo que envía tu sistema; al otro, lo que ve la gente.</p>
     </div>
-    <div class="two ledger">
-      <div class="done">
-        <h3>Ya funciona</h3>
-        <ul>
-          <li><b>Vinculación por QR como dispositivo vinculado</b><span>Escaneas una vez; los números vinculados se reconectan solos cuando reinicias el servidor.</span></li>
-          <li><b>Enviar y recibir texto</b><span>Chats 1:1, a números de teléfono o a identificadores de WhatsApp.</span></li>
-          <li><b>Grupos</b><span>Lee los datos y participantes del grupo, recibe sus mensajes y envía con sender keys, incluida la rotación de claves cuando alguien sale.</span></li>
-          <li><b>Multimedia en ambas direcciones</b><span>Imágenes, video, audio y notas de voz, y documentos, con miniaturas. Los archivos recibidos se descargan y descifran desde la API.</span></li>
-          <li><b>Sincronización del historial</b><span>Los chats recientes, los mensajes y los nombres de contactos llegan del teléfono justo después de vincular y se guardan.</span></li>
-          <li><b>Solicitudes de reenvío</b><span>Si un mensaje no se puede descifrar, wasape le pide al dispositivo que lo envió que lo mande otra vez.</span></li>
-          <li><b>Detección de cierre de sesión y nueva vinculación</b><span>Si desvinculan el dispositivo desde el teléfono, te llega un webhook y puedes volver a vincular.</span></li>
-          <li><b>Confirmaciones recibidas</b><span>Las confirmaciones de entrega, lectura y reproducción de tus mensajes llegan como webhooks.</span></li>
-        </ul>
-      </div>
-      <div class="next">
-        <h3>En la hoja de ruta</h3>
-        <ul>
-          <li><b>Sincronización del estado de la app</b><span>Contactos, archivados, silenciados y fijados.</span></li>
-          <li><b>Crear y administrar grupos</b><span>Crear grupos, agregar y sacar miembros, cambiar la configuración.</span></li>
-          <li><b>Acciones sobre mensajes</b><span>Reacciones, respuestas, ediciones y eliminaciones.</span></li>
-          <li><b>Presencia</b><span>Enviar confirmaciones de lectura e indicador de "escribiendo".</span></li>
-          <li><b>Estados y canales</b></li>
-          <li><b>Detección de llamadas</b><span>Un webhook cuando alguien llama a un número. Las llamadas en sí no están soportadas.</span></li>
-          <li><b>Postgres</b><span>Como alternativa a SQLite para instalaciones grandes.</span></li>
-        </ul>
-      </div>
+    <fieldset class="demo">
+      <legend>Acción</legend>
+      <input type="radio" name="demo" id="d0" checked><label for="d0">Escribir</label><input type="radio" name="demo" id="d1"><label for="d1">Reaccionar</label><input type="radio" name="demo" id="d2"><label for="d2">Grupo</label><input type="radio" name="demo" id="d3"><label for="d3">Estado</label><input type="radio" name="demo" id="d4"><label for="d4">Canal</label><input type="radio" name="demo" id="d5"><label for="d5">Llamada</label>
+      <div class="pane p0"><pre><code><span class="k">POST /messages</span>
+
+{<span class="s">"type"</span>: <span class="s">"text"</span>,
+ <span class="s">"to"</span>: <span class="s">"+57 300 …"</span>,
+ <span class="s">"text"</span>: <span class="s">"Hola, Ana. Tu pedido 1042 ya va en camino."</span>}</code></pre><div class="phone"><div class="scr chat"><p class="b me">Hola, Ana. Tu pedido 1042 ya va en camino.</p><p class="b them">¿Llega hoy?</p></div></div></div>
+      <div class="pane p1"><pre><code><span class="k">POST /messages</span>
+
+{<span class="s">"type"</span>: <span class="s">"reaction"</span>,
+ <span class="s">"to"</span>: <span class="s">"+57 300 …"</span>,
+ <span class="s">"messageId"</span>: <span class="s">"3EB0…"</span>,
+ <span class="s">"emoji"</span>: <span class="s">"❤️"</span>}</code></pre><div class="phone"><div class="scr chat"><p class="b me">Hola, Ana. Tu pedido 1042 ya va en camino.</p><p class="b them">¿Llega hoy?<span class="re">❤️</span></p></div></div></div>
+      <div class="pane p2"><pre><code><span class="k">POST /groups</span>
+
+{<span class="s">"subject"</span>: <span class="s">"Equipo Norte"</span>,
+ <span class="s">"participants"</span>: [<span class="s">"+57 300 …"</span>, <span class="s">"+57 310 …"</span>],
+ <span class="s">"announcement"</span>: true}</code></pre><div class="phone"><div class="scr chat"><p class="bar">Equipo Norte</p><p class="sys">wasape creó el grupo</p><p class="sys">wasape te agregó</p><p class="b me">¡Bienvenidos! Por aquí coordinamos las entregas.</p></div></div></div>
+      <div class="pane p3"><pre><code><span class="k">POST /status-updates</span>
+
+{<span class="s">"type"</span>: <span class="s">"text"</span>,
+ <span class="s">"text"</span>: <span class="s">"Hoy abrimos hasta las 9 p. m."</span>,
+ <span class="s">"backgroundColor"</span>: <span class="s">"#5B3DF5"</span>,
+ <span class="s">"audience"</span>: <span class="s">"contacts"</span>}</code></pre><div class="phone"><div class="scr story"><span class="time"></span><b>Panadería La Espiga</b><p>Hoy abrimos hasta las 9 p. m.</p></div></div></div>
+      <div class="pane p4"><pre><code><span class="k">POST /messages</span>
+
+{<span class="s">"type"</span>: <span class="s">"text"</span>,
+ <span class="s">"to"</span>: <span class="s">"1203…@newsletter"</span>,
+ <span class="s">"text"</span>: <span class="s">"Desde el lunes, pan de masa madre todos los días."</span>}</code></pre><div class="phone"><div class="scr chat"><p class="bar">Novedades La Espiga<small>1.204 seguidores</small></p><p class="b them wide">Desde el lunes, pan de masa madre todos los días.<span class="re"><span>🔥</span><span>👏</span><span>84</span></span></p></div></div></div>
+      <div class="pane p5"><pre><code><span class="k">Tu webhook recibe</span>
+
+{<span class="s">"type"</span>: <span class="s">"call.update"</span>,
+ <span class="s">"data"</span>: {<span class="s">"from"</span>: <span class="s">"…@lid"</span>,
+          <span class="s">"video"</span>: false,
+          <span class="s">"status"</span>: <span class="s">"rejected"</span>,
+          <span class="s">"reason"</span>: <span class="s">"auto_rejected"</span>}}</code></pre><div class="phone"><div class="scr chat"><p class="b them call"><b>Llamada de voz</b><small>Rechazada automáticamente</small></p><p class="b me">Este número no recibe llamadas. Escríbenos por aquí.</p></div></div></div>
+    </fieldset>
+    <h3 class="all">Todo lo que hace</h3>
+    <dl class="does">
+      <div><dt>Mensajes</dt><dd>Texto, imágenes, video, audio, notas de voz y documentos, en ambas direcciones. Responder citando, reaccionar, editar y borrar.</dd></div>
+      <div><dt>Grupos</dt><dd>Crear, cambiar nombre, descripción, foto y permisos, administrar miembros, enlaces de invitación y solicitudes de ingreso.</dd></div>
+      <div><dt>Estados</dt><dd>Publicar texto y fotos para las personas que elijas, borrarlos y recibir los de tus contactos.</dd></div>
+      <div><dt>Canales</dt><dd>Crear y administrar canales, publicar, editar, reaccionar y leer lo publicado.</dd></div>
+      <div><dt>Llamadas</dt><dd>Saber quién llama y cómo terminó, y rechazarlas con un mensaje.</dd></div>
+      <div><dt>Presencia</dt><dd>Marcar como leído, mostrar &quot;escribiendo&quot; o &quot;grabando&quot; y saber cuándo lo hace la otra persona.</dd></div>
+      <div><dt>Contactos y chats</dt><dd>Historial al vincular, nombres de tu libreta, y chats archivados, fijados y silenciados al día con el teléfono.</dd></div>
+      <div><dt>Vincular</dt><dd>Con un código QR o con el número de teléfono, para cuando WhatsApp está en el mismo celular.</dd></div>
+      <div><dt>Envío con calma</dt><dd>Cola persistente y límites por minuto, hora y día para cada número.</dd></div>
+      <div><dt>Varios clientes</dt><dd>Cuentas separadas, llaves propias, límites por plan y un panel web en español e inglés.</dd></div>
+    </dl>
+    <div class="two after">
+      <div><h3>Lo que sigue</h3><p>Postgres como alternativa a SQLite, cifrado de la base de datos en reposo y una salida a internet distinta para cada número. Las llamadas de voz y video no están en los planes.</p></div>
+      <p>Casi todo se ha comprobado con cuentas reales. Las <a href="https://github.com/jeronimotech/wasape/tree/main/specs">notas del protocolo</a> dicen, función por función, qué falta por comprobar.</p>
     </div>
   </div>
 </section>
@@ -164,6 +192,7 @@ curl -s -X POST localhost:8080/v1/instances -H <span class="s">"$H"</span> \
 curl -s -X POST localhost:8080/v1/instances/$ID/connect -H <span class="s">"$H"</span>
 curl -s <span class="s">"localhost:8080/v1/instances/$ID/qr?format=svg"</span> -H <span class="s">"$H"</span> &gt; qr.svg</code></pre>
         <p>Abre <code>qr.svg</code> y escanéalo desde el teléfono en <em>Dispositivos vinculados → Vincular un dispositivo</em>. El QR cambia cada 20 segundos. El secreto del webhook solo aparece en la respuesta de creación, así que guárdalo.</p>
+        <p>También puedes hacerlo sin comandos: abre <code>localhost:8080/panel</code> y entra con tu llave.</p>
       </div></li>
       <li><div>
         <h3>Envía un mensaje</h3>
@@ -194,10 +223,14 @@ curl -s <span class="s">"localhost:8080/v1/instances/$ID/qr?format=svg"</span> -
             <tr><td class="m">POST</td><td><code>/{id}/connect</code></td><td>Inicia la vinculación o el inicio de sesión</td></tr>
             <tr><td class="m">GET</td><td><code>/{id}/qr</code></td><td>QR actual, en texto o SVG</td></tr>
             <tr><td class="m">GET</td><td><code>/{id}/status</code></td><td>Estado de la conexión</td></tr>
-            <tr><td class="m">POST</td><td><code>/{id}/messages</code></td><td>Encola texto o multimedia</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/messages</code></td><td>Encola mensajes, reacciones, ediciones y borrados</td></tr>
             <tr><td class="m">GET</td><td><code>/{id}/messages/{msg}/media</code></td><td>Descarga un archivo recibido, ya descifrado</td></tr>
             <tr><td class="m">GET</td><td><code>/{id}/chats</code></td><td>Chats del historial</td></tr>
-            <tr><td class="m">GET</td><td><code>/{id}/groups</code></td><td>Grupos y participantes</td></tr>
+            <tr><td class="m">GET POST</td><td><code>/{id}/groups</code></td><td>Lee y crea grupos</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/status-updates</code></td><td>Publica un estado</td></tr>
+            <tr><td class="m">GET POST</td><td><code>/{id}/channels</code></td><td>Lee y crea canales</td></tr>
+            <tr><td class="m">GET</td><td><code>/{id}/calls</code></td><td>Llamadas recibidas</td></tr>
+            <tr><td class="m">POST</td><td><code>/{id}/link-code</code></td><td>Vincula con el número, sin QR</td></tr>
             <tr><td class="m">GET PUT</td><td><code>/{id}/limits</code></td><td>Límites del regulador de envíos</td></tr>
             <tr><td class="m">PUT</td><td><code>/{id}/webhook</code></td><td>Define la URL y los eventos del webhook</td></tr>
             <tr><td class="m">POST</td><td><code>/{id}/logout</code></td><td>Desvincula el dispositivo</td></tr>
@@ -261,17 +294,18 @@ webhook-signature: v1,K5o…=</span>
       </article>
       <article class="plan cloud" aria-labelledby="p-cloud">
         <h3 id="p-cloud">wasape cloud</h3>
-        <p class="price">Muy pronto<small>Los precios aún no están definidos</small></p>
+        <p class="price">Por invitación<small>Los precios aún no están definidos</small></p>
         <ul>
           <li>wasape administrada, operada y actualizada por quienes la mantienen</li>
-          <li>Multiinquilino: una cuenta para tu organización, con muchos números adentro</li>
+          <li>Un panel web para vincular números, probarlos y manejar tus llaves</li>
           <li>Nada que instalar, respaldar ni mantener encendido</li>
           <li>Construida sobre el mismo servidor y la misma API de código abierto</li>
         </ul>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/jeronimotech/wasape/issues/new?title=Lista%20de%20espera%20wasape%20cloud&amp;body=Quiero%20saber%20cu%C3%A1ndo%20abre%20wasape%20cloud.%0A%0AN%C3%BAmeros%20aproximados%3A%20%0ACaso%20de%20uso%3A%20">Únete a la lista de espera en GitHub</a>
+          <a class="btn primary" href="https://github.com/jeronimotech/wasape/issues/new?title=Lista%20de%20espera%20wasape%20cloud&amp;body=Quiero%20saber%20cu%C3%A1ndo%20abre%20wasape%20cloud.%0A%0AN%C3%BAmeros%20aproximados%3A%20%0ACaso%20de%20uso%3A%20">Pide una invitación en GitHub</a>
+          <a class="btn" href="https://app.wasape.com/panel">Entrar</a>
         </div>
-        <p style="margin-top:1rem;font-size:.9rem">Unirte abre un issue en GitHub. No pongas números de teléfono ni datos privados: es público.</p>
+        <p style="margin-top:1rem;font-size:.9rem">Pedirla abre un issue en GitHub. No pongas números de teléfono ni datos privados: es público.</p>
       </article>
     </div>
   </div>
@@ -283,7 +317,7 @@ webhook-signature: v1,K5o…=</span>
       <div>
         <h2 id="os-title">Código abierto, con origen limpio</h2>
         <p>El código específico de WhatsApp en wasape está escrito desde cero. Quienes contribuyen no pueden copiar ni traducir código de otras implementaciones de WhatsApp, no pueden leer el código de librerías Signal copyleft y no pueden descompilar las apps de Meta. Lo que aprendemos del protocolo con nuestras propias cuentas de prueba queda en notas de comportamiento, y el motor se escribe a partir de esas notas.</p>
-        <p>Las notas son públicas: <a href="https://github.com/jeronimotech/wasape/tree/main/specs">lee las especificaciones del protocolo</a>, que cubren transporte y Noise, nodos binarios, vinculación, Signal, grupos, multimedia, sincronización del historial y estado de la app. Cada commit va firmado bajo el <a href="https://developercertificate.org/">Developer Certificate of Origin</a>. Los detalles están en <a href="https://github.com/jeronimotech/wasape/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
+        <p>Las notas son públicas: <a href="https://github.com/jeronimotech/wasape/tree/main/specs">lee las especificaciones del protocolo</a>, que cubren transporte y Noise, nodos binarios, vinculación, Signal, grupos, multimedia, historial, estado de la app, estados, canales y llamadas. Cada commit va firmado bajo el <a href="https://developercertificate.org/">Developer Certificate of Origin</a>. Los detalles están en <a href="https://github.com/jeronimotech/wasape/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
       </div>
       <div>
         <h3>Licencias</h3>
@@ -320,7 +354,7 @@ webhook-signature: v1,K5o…=</span>
       </details>
       <details>
         <summary>¿Puede hacer o contestar llamadas?</summary>
-        <div><p>No. Las llamadas de voz y video no están soportadas. Detectar las llamadas entrantes y avisarte con un webhook está en la hoja de ruta.</p></div>
+        <div><p>No. Pero sí te avisa con un webhook quién llama y si la llamada se contestó, se rechazó o se perdió, y puede rechazarla por ti con un mensaje para quien llama.</p></div>
       </details>
       <details>
         <summary>¿Usa la API oficial de WhatsApp Cloud?</summary>
@@ -336,11 +370,11 @@ webhook-signature: v1,K5o…=</span>
       </details>
       <details>
         <summary>¿Está lista para producción?</summary>
-        <div><p>Todavía no. wasape está en pre-alfa: lo que está en la lista de arriba funciona con cuentas reales, pero la API puede cambiar y hay detalles por pulir. Pruébala, reporta lo que falle y sigue el repositorio para enterarte de las versiones.</p></div>
+        <div><p>Todavía no. wasape es muy nueva: lo que está en la lista de arriba funciona con cuentas reales, pero la API puede cambiar y hay detalles por pulir. Pruébala, reporta lo que falle y sigue el repositorio para enterarte de las versiones.</p></div>
       </details>
       <details>
         <summary>¿Cuándo abre wasape cloud y cuánto va a costar?</summary>
-        <div><p>Aún no hay fecha ni precio. <a href="https://github.com/jeronimotech/wasape/issues/new?title=Lista%20de%20espera%20wasape%20cloud">Únete a la lista de espera en GitHub</a> y te avisamos ahí cuando abra.</p></div>
+        <div><p>Ya funciona, por invitación. El precio todavía no está definido. <a href="https://github.com/jeronimotech/wasape/issues/new?title=Lista%20de%20espera%20wasape%20cloud">Únete a la lista de espera en GitHub</a> y te escribimos ahí cuando haya un cupo.</p></div>
       </details>
     </div>
   </div>
