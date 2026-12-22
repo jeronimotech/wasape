@@ -30,7 +30,7 @@ What to know before deploying or calling it:
 
 ## Hosted
 
-- [wasape cloud](https://wasape.com/pricing/): the same software run by its maintainers, by invitation. Starter: US$19 a month, 1 number, 10,000 messages. Team: US$59 a month, 5 numbers, 50,000 messages. Enterprise: contact us.
+- [wasape cloud](https://wasape.com/pricing/): the same software run by its maintainers, by invitation. Starter: US$19 a month, 1 number, 10,000 messages. Team: US$59 a month, 5 numbers, 50,000 messages. Enterprise, for more numbers: contact us. Terms: https://wasape.com/terms/index.md
 
 ## Optional
 

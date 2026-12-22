@@ -28,22 +28,22 @@ OUT: dict[str, str] = {}
 
 UI = {
     "en": {
-        "home": "", "docs": "docs/", "guides": "guides/", "pricing": "pricing/", "api": "docs/api/", "agents": "docs/agents/",
+        "home": "", "docs": "docs/", "guides": "guides/", "pricing": "pricing/", "api": "docs/api/", "agents": "docs/agents/", "terms": "terms/", "privacy": "privacy/",
         "skip": "Skip to content", "homelabel": "wasape home", "main": "Main", "other": "Español", "otherlang": "es",
         "nav": [("Features", "#features"), ("Documentation", "docs/"), ("Deploy", "guides/"), ("Pricing", "pricing/")],
         "signin": "Sign in", "on": "On this page", "all": "All the guides", "crumb": "You are here", "docsname": "Documentation", "guidesname": "Deploy wasape",
         "checked": "How we checked this", "updated": "Updated", "md": "Read as Markdown", "edit": "Suggest a change", "copy": "Copy", "copied": "Copied",
         "legal": 'wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp\'s Terms of Service and can get numbers banned; you are responsible for how you use this software.',
-        "tag": "Open-source, self-hostable WhatsApp API with its own engine in Rust.", "project": "Project", "source": "Source code", "issues": "Issues", "specs": "Protocol specs", "apiref": "API reference", "foragents": "For AI agents",
+        "tag": "Open-source, self-hostable WhatsApp API with its own engine in Rust.", "project": "Project", "source": "Source code", "issues": "Issues", "specs": "Protocol specs", "apiref": "API reference", "foragents": "For AI agents", "termsname": "Terms of service", "privacyname": "Privacy policy",
     },
     "es": {
-        "home": "es/", "docs": "es/docs/", "guides": "es/guias/", "pricing": "es/precios/", "api": "docs/api/", "agents": "es/docs/agentes/",
+        "home": "es/", "docs": "es/docs/", "guides": "es/guias/", "pricing": "es/precios/", "api": "docs/api/", "agents": "es/docs/agentes/", "terms": "es/terminos/", "privacy": "es/privacidad/",
         "skip": "Saltar al contenido", "homelabel": "Inicio de wasape", "main": "Principal", "other": "English", "otherlang": "en",
         "nav": [("Funciones", "es/#funciones"), ("Documentación", "es/docs/"), ("Desplegar", "es/guias/"), ("Precios", "es/precios/")],
         "signin": "Entrar", "on": "En esta página", "all": "Todas las guías", "crumb": "Estás aquí", "docsname": "Documentación", "guidesname": "Desplegar wasape",
         "checked": "Cómo comprobamos esto", "updated": "Actualizada", "md": "Leer en Markdown", "edit": "Sugerir un cambio", "copy": "Copiar", "copied": "Copiado",
         "legal": 'wasape es un proyecto no oficial. No tiene relación con WhatsApp LLC ni con Meta Platforms, Inc., ni cuenta con su respaldo o patrocinio. "WhatsApp" es una marca registrada de WhatsApp LLC, usada aquí solo para describir compatibilidad. Usar clientes no oficiales puede violar los Términos de Servicio de WhatsApp y hacer que bloqueen tus números; tú respondes por el uso que le des.',
-        "tag": "API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.", "project": "Proyecto", "source": "Código fuente", "issues": "Reportes", "specs": "Notas del protocolo", "apiref": "Referencia de la API (en inglés)", "foragents": "Para agentes de IA",
+        "tag": "API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.", "project": "Proyecto", "source": "Código fuente", "issues": "Reportes", "specs": "Notas del protocolo", "apiref": "Referencia de la API (en inglés)", "foragents": "Para agentes de IA", "termsname": "Términos del servicio", "privacyname": "Tratamiento de datos",
     },
 }
 
@@ -200,6 +200,8 @@ def footer(lang: str) -> str:
           <li><a href="{REPO}">{u['source']}</a></li>
           <li><a href="{REPO}/tree/main/specs">{u['specs']}</a></li>
           <li><a href="{REPO}/issues">{u['issues']}</a></li>
+          <li><a href="/{u['terms']}">{u['termsname']}</a></li>
+          <li><a href="/{u['privacy']}">{u['privacyname']}</a></li>
         </ul>
       </nav>
     </div>
@@ -215,14 +217,14 @@ def crumbs(lang: str, trail: list[tuple[str, str]]) -> tuple[str, dict]:
     return f'<nav class="crumbs" aria-label="{UI[lang]["crumb"]}"><ol>{links}</ol></nav>', ld
 
 
-def article(lang: str, path: str, pair: str | None, meta: dict, text: str, trail: list, source: str, edit: str) -> None:
+def article(lang: str, path: str, pair: str | None, meta: dict, text: str, trail: list, source: str, edit: str, kind: str = "TechArticle") -> None:
     u = UI[lang]
     body, toc = render(text, source)
     nav, crumb_ld = crumbs(lang, trail)
     contents = "".join(f'<li><a href="#{i}">{esc(t)}</a></li>' for i, t in toc)
     date = UPDATED.get(path, UPDATED["default"])
     ld = [ORG, crumb_ld, {
-        "@type": "TechArticle", "headline": meta["title"], "description": meta["description"], "inLanguage": lang, "url": f"{SITE}/{path}",
+        "@type": kind, "headline": meta["title"], "description": meta["description"], "inLanguage": lang, "url": f"{SITE}/{path}",
         "image": f"{SITE}/assets/og-{lang}.png", "datePublished": UPDATED["default"], "dateModified": date,
         "author": {"@id": SITE + "/#org"}, "publisher": {"@id": SITE + "/#org"}, "about": {"@id": SITE + "/#software"},
     }]
@@ -277,6 +279,9 @@ def main() -> None:
             path = u[key]
             trail = {"guides": [(u["guidesname"], path)], "docs": [(u["docsname"], path)], "agents": [(u["docsname"], u["docs"]), (u["foragents"], path)]}[n]
             article(lang, path, UI[other][key], meta, text, trail, "", f"{edit}/{n}.md")
+        for n in ("terms", "privacy"):
+            meta, text = load(SRC / lang / f"{n}.md")
+            article(lang, u[n], UI[other][n], meta, text, [(u[n + "name"], u[n])], "", f"{edit}/{n}.md", "Article")
         # Pages written by hand.
         software = {
             "@type": "SoftwareApplication", "@id": SITE + "/#software", "name": "wasape", "url": f"{SITE}/{u['home']}", "description": u["tag"],
@@ -321,7 +326,7 @@ def main() -> None:
     OUT["robots.txt"] = (SRC / "robots.txt").read_text()
 
     urls = []
-    pairs = [(f"{UI['en'][k]}", f"{UI['es'][k]}") for k in ("home", "docs", "guides", "pricing", "agents")]
+    pairs = [(f"{UI['en'][k]}", f"{UI['es'][k]}") for k in ("home", "docs", "guides", "pricing", "agents", "terms", "privacy")]
     pairs += [(a["path"] + "/", b["path"] + "/") for a, b in zip(GUIDES["en"], GUIDES["es"])]
     for en, es in pairs:
         alt = "".join(f'<xhtml:link rel="alternate" hreflang="{h}" href="{SITE}/{p}"/>' for h, p in (("en", en), ("es", es), ("x-default", en)))

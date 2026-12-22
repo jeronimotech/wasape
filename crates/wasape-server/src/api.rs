@@ -34,6 +34,8 @@ pub struct AppState {
     pub billing: Option<Arc<Billing>>,
     /// The public website, if it has a contact form for this server.
     pub site_url: Option<Arc<String>>,
+    /// The terms of service, which new accounts must accept.
+    pub terms_url: Option<Arc<String>>,
 }
 
 /// Largest request: a 16 MB file in base64, plus the JSON around it.
@@ -162,7 +164,7 @@ pub fn router(state: AppState) -> Router {
                 )
             }),
         )
-        .route("/signup", post(sign_up))
+        .route("/signup", get(sign_up_terms).post(sign_up))
         .route("/webhooks/bold", post(bold_webhook))
         .route("/contact", post(contact))
         // Not a redirect: some load balancers check that this answers 200.
@@ -2403,6 +2405,7 @@ async fn account_json(pool: &Pool, a: &accounts::Account) -> ApiResult<serde_jso
     v["usage"] = json!(accounts::usage(pool, &a.id).await?);
     if let Some(until) = a.paid_until {
         v["stopsAt"] = json!(until + billing::GRACE);
+        v["erasedAt"] = json!(until + billing::KEEP);
     }
     Ok(v)
 }
@@ -2481,6 +2484,14 @@ struct SignUp {
     code: String,
     name: String,
     email: String,
+    /// Whether the person accepts the terms, where there are some.
+    #[serde(default, rename = "acceptTerms")]
+    accept_terms: bool,
+}
+
+/// What a person has to accept to open an account.
+async fn sign_up_terms(AxState(state): AxState<AppState>) -> Json<serde_json::Value> {
+    Json(json!({ "termsUrl": state.terms_url.as_deref() }))
 }
 
 /// Opens an account with an invitation; the reply has its first key.
@@ -2496,15 +2507,28 @@ async fn sign_up(
     {
         return Err(Problem::bad_request("that email address is not valid"));
     }
-    let (a, key) = accounts::sign_up(&state.pool, input.code.trim(), &name, &email)
-        .await?
-        .ok_or_else(|| {
-            Problem::new(
-                StatusCode::FORBIDDEN,
-                "bad_invite",
-                "this invitation is not valid, was used, or has expired",
-            )
-        })?;
+    if state.terms_url.is_some() && !input.accept_terms {
+        return Err(Problem::new(
+            StatusCode::BAD_REQUEST,
+            "terms_not_accepted",
+            "the terms of service must be accepted to open an account",
+        ));
+    }
+    let (a, key) = accounts::sign_up(
+        &state.pool,
+        input.code.trim(),
+        &name,
+        &email,
+        input.accept_terms,
+    )
+    .await?
+    .ok_or_else(|| {
+        Problem::new(
+            StatusCode::FORBIDDEN,
+            "bad_invite",
+            "this invitation is not valid, was used, or has expired",
+        )
+    })?;
     let mut v = account_json(&state.pool, &a).await?;
     v["key"] = json!(key);
     Ok((StatusCode::CREATED, Json(v)))

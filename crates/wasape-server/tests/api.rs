@@ -21,6 +21,9 @@ async fn app() -> axum::Router {
 
 fn app_with(pool: db::Pool, billing: Option<Arc<Billing>>) -> axum::Router {
     api::router(AppState {
+        terms_url: billing
+            .as_ref()
+            .map(|_| Arc::new("https://site.example/terms".into())),
         billing,
         site_url: Some(Arc::new("https://site.example".into())),
         manager: Manager::new(pool.clone(), wasape_server::nodes::Node::new(None)),
@@ -601,7 +604,16 @@ async fn plans_are_paid_month_by_month() {
     // An invitation with a trial.
     let inv = json!({"maxInstances": 1, "monthlyMessages": 5, "trialDays": 7});
     let (_, inv) = call(&app, "POST", "/v1/admin/invites", Some(inv), Some(KEY)).await;
-    let form = json!({"code": inv["code"], "name": "C", "email": "c@example.com"});
+    let mut form = json!({"code": inv["code"], "name": "C", "email": "c@example.com"});
+    // The terms come first, and refusing them does not spend the invitation.
+    let (_, terms) = call(&app, "GET", "/signup", None, None).await;
+    assert_eq!(terms["termsUrl"], "https://site.example/terms");
+    let (s, e) = call(&app, "POST", "/signup", Some(form.clone()), None).await;
+    assert_eq!(
+        (s, &e["type"]),
+        (StatusCode::BAD_REQUEST, &json!("terms_not_accepted"))
+    );
+    form["acceptTerms"] = json!(true);
     let (_, acc) = call(&app, "POST", "/signup", Some(form), None).await;
     let key = acc["key"].as_str().unwrap().to_owned();
     let k = Some(key.as_str());
@@ -727,6 +739,16 @@ async fn plans_are_paid_month_by_month() {
         );
     }
     assert_eq!(me().await["status"], "unpaid");
+    // Its numbers wait 90 days for it, and not one more.
+    let left = || async {
+        let (n,): (i64,) = db::query_as("SELECT COUNT(*) FROM instances")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        n
+    };
+    until(db::now() - 89 * DAY).await;
+    assert_eq!(left().await, 2);
     // Paying brings it back; a voided payment ends the time it bought.
     assert_eq!(pay("team").await.0, StatusCode::CREATED);
     let request = asked.lock().unwrap()[2].clone();
@@ -736,6 +758,13 @@ async fn plans_are_paid_month_by_month() {
     assert_eq!(call(&app, "GET", &path, None, k).await.0, StatusCode::OK);
     bold_says(&app, "s3cret", &event("VOID_APPROVED", &request, 60, "USD")).await;
     assert_eq!(days_left(&me().await), 0);
+
+    until(db::now() - 6 * DAY).await;
+    until(db::now() - 91 * DAY).await;
+    assert_eq!(
+        (me().await["status"].clone(), left().await),
+        (json!("unpaid"), 0)
+    );
 
     // Suspended by hand: paying does not undo it. And the operator can let
     // an account go on for free.

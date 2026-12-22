@@ -267,9 +267,10 @@ cargo run -p wasape-server</code></pre>
 <ul>
 <li>A payment counts only when Bold confirms it, with its signed webhook or when wasape asks. Nothing is charged automatically.</li>
 <li>Paying early adds up. When changing plans, what is left of the old one is turned into days of the new one.</li>
-<li>Five days before the end, the account's webhooks get <code>account.payment_due</code> with <code>paidUntil</code> and <code>stopsAt</code>. Five days after it, its numbers disconnect and the API answers <code>402 payment_required</code>. They stay linked, and come back on paying.</li>
+<li>Five days before the end, the account's webhooks get <code>account.payment_due</code> with <code>paidUntil</code> and <code>stopsAt</code>. Five days after it, its numbers disconnect and the API answers <code>402 payment_required</code>. They stay linked, and come back on paying. Ninety days after it (<code>erasedAt</code>), an account that has not paid loses its numbers and their messages for good.</li>
 <li>Accounts without <code>paidUntil</code> never expire: those you had before, or invited without <code>trialDays</code>.</li>
 </ul>
+<p><code>WASAPE_TERMS_URL</code> is a page of terms that new accounts must accept: the panel shows it, and <code>POST /signup</code> then needs <code>&quot;acceptTerms&quot;: true</code>.</p>
 <h3 id="panel">Panel</h3>
 <p><code>/panel</code> is a small web app for the same API, in Spanish and English: add a number, scan its QR code, set its webhook, send a test message and manage keys.</p>
 <h2 id="pair-a-number">Pair a number</h2>
@@ -865,6 +866,8 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
           <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
           <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
           <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+          <li><a href="/terms/">Terms of service</a></li>
+          <li><a href="/privacy/">Privacy policy</a></li>
         </ul>
       </nav>
     </div>

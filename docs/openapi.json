@@ -3564,6 +3564,10 @@
          "email": {
           "type": "string",
           "format": "email"
+         },
+         "acceptTerms": {
+          "type": "boolean",
+          "description": "Required where GET /signup gives a termsUrl."
          }
         }
        }
@@ -3577,6 +3581,45 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/Account"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Get the terms of service",
+    "operationId": "getTheTermsOfService",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "termsUrl": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "What a person must accept to open an account."
+          }
+         }
         }
        }
       }
@@ -5483,6 +5526,10 @@
         "description": "Months are UTC."
        }
       }
+     },
+     "erasedAt": {
+      "type": "integer",
+      "description": "When its numbers and their messages are deleted if it does not pay."
      }
     }
    },

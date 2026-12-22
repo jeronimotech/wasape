@@ -25,6 +25,9 @@ const PERIOD_DAYS: i64 = 30;
 pub const GRACE: i64 = 5 * DAY;
 /// When we say that the time is running out.
 const NOTICE: i64 = 5 * DAY;
+/// How long after its time runs out an unpaid account keeps its numbers and
+/// their messages.
+pub const KEEP: i64 = 90 * DAY;
 /// How long a payment link works.
 const LINK_LIFE: i64 = DAY;
 
@@ -171,7 +174,7 @@ impl Billing {
                 "amount_type": "CLOSE",
                 "amount": {"currency": plan.currency, "total_amount": plan.price, "tip_amount": 0, "taxes": []},
                 "reference": reference,
-                "description": format!("wasape {}, {PERIOD_DAYS} days", plan.name),
+                "description": format!("Acceso a wasape cloud (SaaS), plan {}, {PERIOD_DAYS} dias", plan.name),
                 // Nanoseconds, unlike everything else.
                 "expiration_date": (t + LINK_LIFE) * 1_000_000_000,
                 "callback_url": format!("{}/panel?paid=1", self.public_url),
@@ -387,8 +390,9 @@ pub async fn settle(
     Ok(())
 }
 
-/// Announces the accounts about to run out, and stops the ones that did.
-/// Their numbers disconnect but stay linked: see [`crate::nodes::beat`].
+/// Announces the accounts about to run out, stops the ones that did, and
+/// erases the numbers of those that never paid again. Numbers that stop
+/// disconnect but stay linked: see [`crate::nodes::beat`].
 pub async fn due(pool: &Pool) -> Result<()> {
     let t = now();
     let soon: Vec<(String, i64)> = query_as(
@@ -416,6 +420,17 @@ pub async fn due(pool: &Pool) -> Result<()> {
             .rows_affected();
     if stopped > 0 {
         tracing::info!(accounts = stopped, "stopped for lack of payment");
+    }
+    // One statement, so that a payment coming in right now is not ignored.
+    let erased = query(
+        "DELETE FROM instances WHERE account_id IN (SELECT id FROM accounts WHERE status = 'unpaid' AND paid_until < ?)",
+    )
+    .bind(t - KEEP)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if erased > 0 {
+        tracing::warn!(numbers = erased, "erased: unpaid for 90 days");
     }
     Ok(())
 }

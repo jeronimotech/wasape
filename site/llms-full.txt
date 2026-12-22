@@ -36,7 +36,7 @@ What to know before deploying or calling it:
 
 ## Hosted
 
-- [wasape cloud](https://wasape.com/pricing/): the same software run by its maintainers, by invitation. Starter: US$19 a month, 1 number, 10,000 messages. Team: US$59 a month, 5 numbers, 50,000 messages. Enterprise: contact us.
+- [wasape cloud](https://wasape.com/pricing/): the same software run by its maintainers, by invitation. Starter: US$19 a month, 1 number, 10,000 messages. Team: US$59 a month, 5 numbers, 50,000 messages. Enterprise, for more numbers: contact us. Terms: https://wasape.com/terms/index.md
 
 ## Optional
 
@@ -1131,8 +1131,10 @@ In Bold's panel, point the webhook to `https://<your server>/webhooks/bold`.
 
 - A payment counts only when Bold confirms it, with its signed webhook or when wasape asks. Nothing is charged automatically.
 - Paying early adds up. When changing plans, what is left of the old one is turned into days of the new one.
-- Five days before the end, the account's webhooks get `account.payment_due` with `paidUntil` and `stopsAt`. Five days after it, its numbers disconnect and the API answers `402 payment_required`. They stay linked, and come back on paying.
+- Five days before the end, the account's webhooks get `account.payment_due` with `paidUntil` and `stopsAt`. Five days after it, its numbers disconnect and the API answers `402 payment_required`. They stay linked, and come back on paying. Ninety days after it (`erasedAt`), an account that has not paid loses its numbers and their messages for good.
 - Accounts without `paidUntil` never expire: those you had before, or invited without `trialDays`.
+
+`WASAPE_TERMS_URL` is a page of terms that new accounts must accept: the panel shows it, and `POST /signup` then needs `"acceptTerms": true`.
 
 ### Panel
 

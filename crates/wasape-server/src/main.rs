@@ -22,6 +22,7 @@
 //!   `BOLD_API_KEY`, `BOLD_WEBHOOK_SECRET` and `WASAPE_PUBLIC_URL`. See
 //!   docs/api.md.
 //! - `WASAPE_SITE_URL`: a website whose contact form posts to `/contact`.
+//! - `WASAPE_TERMS_URL`: terms of service that new accounts must accept.
 //! - `RUST_LOG` (default `info`)
 
 use std::sync::Arc;
@@ -131,6 +132,7 @@ async fn main() -> Result<()> {
         site_url: std::env::var("WASAPE_SITE_URL")
             .ok()
             .map(|u| Arc::new(u.trim_end_matches('/').to_owned())),
+        terms_url: std::env::var("WASAPE_TERMS_URL").ok().map(Arc::new),
     });
     tracing::info!(
         "wasape {} listening on http://{addr}",

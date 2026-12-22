@@ -199,6 +199,7 @@ pub async fn sign_up(
     code: &str,
     name: &str,
     email: &str,
+    terms: bool,
 ) -> Result<Option<(Account, String)>> {
     let mut tx = pool.begin().await?;
     // Claims the code first: of two requests at once, one gets it.
@@ -225,7 +226,7 @@ pub async fn sign_up(
         paid_until: trial.map(|days| now() + days * 86_400),
     };
     crate::db::query(
-        "INSERT INTO accounts (id, name, email, max_instances, monthly_messages, created_at, paid_until) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO accounts (id, name, email, max_instances, monthly_messages, created_at, paid_until, terms_accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&a.id)
     .bind(&a.name)
@@ -234,6 +235,7 @@ pub async fn sign_up(
     .bind(a.monthly_messages)
     .bind(a.created_at)
     .bind(a.paid_until)
+    .bind(terms.then_some(a.created_at))
     .execute(&mut *tx)
     .await?;
     crate::db::query("UPDATE invites SET account_id = ? WHERE hash = ?")

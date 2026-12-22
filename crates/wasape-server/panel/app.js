@@ -53,11 +53,12 @@ const ES = {
   until: (d) => `Pagado hasta el ${d}.`, trial: (d) => `De prueba hasta el ${d}.`, forever: 'Tu cuenta no tiene fecha de vencimiento.',
   dueSoon: (d) => `Tu plan vence el ${d}. Paga para que tus números sigan en línea.`,
   late: (d) => `Tu plan ya venció. Tus números se desconectan el ${d}.`,
-  stopped: 'Tu plan venció y tus números están desconectados. Al pagar vuelven solos, sin vincularlos otra vez.',
+  stopped: (d) => `Tu plan venció y tus números están desconectados. Al pagar vuelven solos. Si no pagas antes del ${d}, se borran con sus mensajes.`,
+  terms: 'Acepto los ', termsLink: 'términos del servicio y el tratamiento de datos',
   pay: 'Pagar un mes', paySame: 'Pagar otro mes', payChange: 'Cambiar a este plan', yours: 'Tu plan actual',
-  payHow: 'Pagas en la página de Bold, mes a mes. No hay cobros automáticos: te avisamos antes de que venza. Los precios son en dólares y Bold cobra en pesos con la TRM del día.',
+  payHow: 'Pagas en la página de Bold, mes a mes. No hay cobros automáticos: te avisamos antes de que venza. Los precios son en dólares y Bold cobra en pesos con la TRM del día. No llevan IVA: es un servicio de computación en la nube, excluido por el artículo 476, numeral 21, del Estatuto Tributario.',
   payKeep: 'Si pagas antes de tiempo o cambias de plan, los días que te quedan se suman.',
-  bigger: '¿Necesitas más números o una instalación propia?', talk: 'Escríbenos',
+  bigger: '¿Necesitas más números?', talk: 'Escríbenos',
   waiting: 'Estamos confirmando tu pago con Bold. Puede tardar un par de minutos.', paid: 'Pago recibido. Gracias.',
   history: 'Pagos', voided: 'Anulado', leads: 'Solicitudes', noLeads: 'Todavía nadie ha escrito desde la página.',
 };
@@ -113,11 +114,12 @@ const EN = {
   until: (d) => `Paid until ${d}.`, trial: (d) => `On trial until ${d}.`, forever: 'Your account has no end date.',
   dueSoon: (d) => `Your plan ends on ${d}. Pay to keep your numbers online.`,
   late: (d) => `Your plan has ended. Your numbers disconnect on ${d}.`,
-  stopped: 'Your plan ended and your numbers are disconnected. They come back when you pay, with no need to link them again.',
+  stopped: (d) => `Your plan ended and your numbers are disconnected. They come back when you pay. If you do not pay before ${d}, they are deleted with their messages.`,
+  terms: 'I accept the ', termsLink: 'terms of service and how my data is used',
   pay: 'Pay for a month', paySame: 'Pay for another month', payChange: 'Switch to this plan', yours: 'Your current plan',
   payHow: 'You pay on Bold’s page, month by month. Nothing is charged automatically: we tell you before it ends. Prices are in US dollars; Bold charges in Colombian pesos at the day’s official rate.',
   payKeep: 'If you pay early or change plans, the days you have left are added.',
-  bigger: 'Need more numbers, or an installation of your own?', talk: 'Write to us',
+  bigger: 'Need more numbers?', talk: 'Write to us',
   waiting: 'We are confirming your payment with Bold. It can take a couple of minutes.', paid: 'Payment received. Thank you.',
   history: 'Payments', voided: 'Voided', leads: 'Requests', noLeads: 'Nobody has written from the website yet.',
 };
@@ -301,9 +303,18 @@ function enterPage() {
 function joinPage(code) {
   const name = el('input', { autocomplete: 'organization', required: true, maxlength: 100 });
   const email = el('input', { type: 'email', autocomplete: 'email', required: true, maxlength: 100 });
+  const agree = el('input', { type: 'checkbox', required: true });
+  const terms = el('label', { class: 'check', hidden: true });
+  agree.disabled = true;
+  request('GET', '/signup').then(({ termsUrl }) => {
+    if (!termsUrl) return;
+    agree.disabled = false;
+    terms.append(agree, el('span', {}, T.terms, el('a', { href: termsUrl, target: '_blank', rel: 'noopener' }, T.termsLink)));
+    terms.hidden = false;
+  }).catch((e) => toast(e.message));
   gate(el('div', {}, el('h1', {}, T.joinTitle), el('p', { class: 'soft' }, T.joinText)),
     form(T.join, async () => {
-      const a = await request('POST', '/signup', { code, name: name.value, email: email.value });
+      const a = await request('POST', '/signup', { code, name: name.value, email: email.value, acceptTerms: agree.checked });
       // The code is spent: keep it out of the address bar and history.
       history.replaceState(null, '', location.pathname);
       gate(el('div', {}, el('h1', {}, T.savedTitle), el('p', { class: 'soft' }, T.savedText)),
@@ -314,7 +325,7 @@ function joinPage(code) {
           location.hash = '#/';
           route();
         } }, T.saved)));
-    }, field(T.yourName, null, name), field(T.email, T.emailHint, email)));
+    }, field(T.yourName, null, name), field(T.email, T.emailHint, email), terms));
 }
 
 // ---- the rail ------------------------------------------------------------
@@ -330,7 +341,7 @@ const day = (t) => new Date(t * 1000).toLocaleDateString(lang === 'es' ? 'es-CO'
 function dueText(a) {
   if (!a?.paidUntil) return null;
   const now = Date.now() / 1000;
-  if (a.status === 'unpaid') return T.stopped;
+  if (a.status === 'unpaid') return T.stopped(day(a.erasedAt));
   if (a.paidUntil < now) return T.late(day(a.stopsAt));
   return a.paidUntil < now + 5 * 86400 ? T.dueSoon(day(a.paidUntil)) : null;
 }
