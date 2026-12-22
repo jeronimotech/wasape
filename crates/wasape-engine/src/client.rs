@@ -100,6 +100,28 @@ pub enum Event {
     },
     /// A group changed: members, admins, subject, description, settings.
     GroupUpdate(Box<GroupUpdate>),
+    /// A contact we subscribed to came online or left.
+    #[serde(rename_all = "camelCase")]
+    Presence {
+        from: String,
+        online: bool,
+        /// Unix time last seen, when the contact shares it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_seen: Option<u64>,
+    },
+    /// Someone is typing (`composing`), `recording` audio, or stopped (`paused`).
+    Typing {
+        chat: String,
+        sender: String,
+        state: &'static str,
+    },
+    /// A trust token from a contact, needed to see their presence.
+    TrustToken {
+        from: String,
+        #[serde(skip)]
+        token: Vec<u8>,
+        timestamp: i64,
+    },
 }
 
 /// A `w:gp2` notification: who changed which group, and how.
@@ -142,6 +164,21 @@ pub struct GroupMember {
     pub jid: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phone_number: Option<String>,
+}
+
+/// Reads a `<notification type="privacy_token">`: who, the token, when.
+fn trust_token(node: &Node) -> Option<(String, Vec<u8>, i64)> {
+    let token = node
+        .child("tokens")?
+        .child_nodes()
+        .iter()
+        .find(|t| t.get_attr("type") == Some("trusted_contact"))?;
+    let from: Jid = node.get_attr("from")?.parse().ok()?;
+    Some((
+        from.to_non_device().to_string(),
+        token.content_bytes()?.to_vec(),
+        token.get_attr("t")?.parse().ok()?,
+    ))
 }
 
 /// Reads a `<notification type="w:gp2">`.
@@ -608,6 +645,10 @@ enum Command {
         content: Box<Message>,
         reply: oneshot::Sender<Result<String>>,
     },
+    Resolve {
+        user: Jid,
+        reply: oneshot::Sender<Result<Jid>>,
+    },
     Stop,
 }
 
@@ -714,6 +755,16 @@ impl Client {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Command::Node { node, reply })
+            .await
+            .map_err(|_| anyhow!("client stopped"))?;
+        rx.await.map_err(|_| anyhow!("client stopped"))?
+    }
+
+    /// The LID of a phone-number user; other JIDs as they are.
+    pub async fn resolve(&self, user: Jid) -> Result<Jid> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Resolve { user, reply })
             .await
             .map_err(|_| anyhow!("client stopped"))?;
         rx.await.map_err(|_| anyhow!("client stopped"))?
@@ -893,6 +944,9 @@ impl<S: Store> Runner<S> {
                 Some(Command::Peer { reply, .. }) => {
                     let _ = reply.send(Err(anyhow!("not connected")));
                 }
+                Some(Command::Resolve { reply, .. }) => {
+                    let _ = reply.send(Err(anyhow!("not connected")));
+                }
             }
         }
     }
@@ -964,6 +1018,15 @@ impl<S: Store> Runner<S> {
                         Some(Command::Node { node, reply }) => {
                             let r = if connected {
                                 conn.send(&node).await
+                            } else {
+                                Err(anyhow!("not connected"))
+                            };
+                            let _ = reply.send(r);
+                        }
+                        Some(Command::Resolve { user, reply }) => {
+                            let r = if connected {
+                                let r = send::resolve_lid(conn, session, &user).await;
+                                self.save(session).await.and(r)
                             } else {
                                 Err(anyhow!("not connected"))
                             };
@@ -1048,6 +1111,25 @@ impl<S: Store> Runner<S> {
                     }
                 }
                 ("message", _) => self.on_message(conn, session, &node).await?,
+                ("presence", ty) => {
+                    if let Some(from) = node.get_attr("from") {
+                        self.emit(Event::Presence {
+                            from: from.to_owned(),
+                            online: ty != Some("unavailable"),
+                            last_seen: node.get_attr("last").and_then(|t| t.parse().ok()),
+                        });
+                    }
+                }
+                ("chatstate", _) => {
+                    let state = wasape_core::presence::parse_chat_state(&node);
+                    if let (Some(from), Some(state)) = (node.get_attr("from"), state) {
+                        self.emit(Event::Typing {
+                            chat: from.to_owned(),
+                            sender: node.get_attr("participant").unwrap_or(from).to_owned(),
+                            state: state.as_str(),
+                        });
+                    }
+                }
                 ("receipt", ty) => {
                     conn.send(&stanza::ack(&node)).await?;
                     self.emit(Event::Receipt(receipt(&node, own_users(session))));
@@ -1061,6 +1143,15 @@ impl<S: Store> Runner<S> {
                         .child("count")
                         .and_then(|c| c.get_attr("value"))
                         .and_then(|v| v.parse::<u32>().ok());
+                    if ty == Some("privacy_token") {
+                        if let Some((from, token, timestamp)) = trust_token(&node) {
+                            self.emit(Event::TrustToken {
+                                from,
+                                token,
+                                timestamp,
+                            });
+                        }
+                    }
                     if ty == Some("w:gp2") {
                         if let Some(u) = group_update(&node) {
                             self.emit(Event::GroupUpdate(Box::new(u)));

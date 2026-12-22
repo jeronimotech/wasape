@@ -46,6 +46,9 @@ pub fn event_type(e: &Event) -> &'static str {
         Event::AppStateKeys { .. } => "app_state.keys",
         Event::AppStateChanged { .. } => "app_state.changed",
         Event::GroupUpdate(_) => "group.update",
+        Event::Presence { .. } => "presence.update",
+        Event::Typing { .. } => "chat.typing",
+        Event::TrustToken { .. } => "trust_token",
     }
 }
 
@@ -187,6 +190,20 @@ impl Manager {
                                     tracing::error!(%instance, "storing app state keys: {err:#}");
                                 }
                                 let _ = sync_tx.send(Vec::new());
+                                continue;
+                            }
+                            Event::TrustToken {
+                                from,
+                                token,
+                                timestamp,
+                            } => {
+                                if let Err(err) = crate::history::store_trust_token(
+                                    &pool, &instance, from, token, *timestamp,
+                                )
+                                .await
+                                {
+                                    tracing::error!(%instance, "storing trust token: {err:#}");
+                                }
                                 continue;
                             }
                             Event::AppStateChanged { collections } => {

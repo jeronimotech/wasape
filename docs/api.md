@@ -98,6 +98,21 @@ These also go to `POST /v1/instances/{id}/messages`, through the same queue:
 - `messageId` must be a message this instance sent or received; otherwise the reply is `404`.
 - Only our own messages can be edited. In a group, an admin can delete anyone's message.
 
+## Read receipts, typing and presence
+
+These are sent at once, not queued.
+
+| Method | Path | Body |
+|---|---|---|
+| POST | `/v1/instances/{id}/messages/read` | `{"messageIds": ["…"]}`, 1 to 256 received messages |
+| POST | `/v1/instances/{id}/chats/{chat}/typing` | `{"state": "composing" \| "recording" \| "paused"}` |
+| PUT | `/v1/instances/{id}/presence` | `{"online": true \| false}` |
+| POST | `/v1/instances/{id}/chats/{chat}/presence/subscribe` | none |
+
+- **Read receipts:** if the account has them turned off, senders in 1:1 chats are not told, and the reply says `"senderNotified": false`. Group members are always told.
+- **Typing** fades on its own, so repeat it every few seconds while it applies.
+- **Presence** resets when the instance reconnects: send it, and subscribe, again. Contacts who hide their last seen or online status may send no updates.
+
 ## Groups
 
 **Create a group**
@@ -217,6 +232,8 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `message.reaction` | Someone reacted: `text` is the emoji (`""` when removed), `target.id` the message |
 | `message.edited` | A message was edited: `text` is the new text, `target.id` the message. `text` is missing if the edit was encrypted and we never received the original |
 | `message.deleted` | A message was deleted for everyone: `target.id` |
+| `chat.typing` | `chat`, `sender` and `state` (`composing`, `recording` or `paused`) |
+| `presence.update` | A contact we subscribed to: `from`, `online`, and `lastSeen` when they share it |
 | `message.sent` | A queued message reached the server (`id`, `chat`) |
 | `message.failed` | A queued message gave up (`id`, `chat`, `error`, `detail`) |
 | `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |

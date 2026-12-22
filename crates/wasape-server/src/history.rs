@@ -142,6 +142,28 @@ async fn ack(client: &Client, n: &HistoryNotice) -> Result<()> {
 }
 
 /// Stores a decoded chunk.
+/// Keeps the newest trust token a contact gave us.
+pub async fn store_trust_token<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
+    instance_id: &str,
+    jid: &str,
+    token: &[u8],
+    timestamp: i64,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO trust_tokens (instance_id, jid, token, timestamp) VALUES (?, ?, ?, ?)
+         ON CONFLICT (instance_id, jid) DO UPDATE SET token = excluded.token, timestamp = excluded.timestamp
+         WHERE excluded.timestamp >= trust_tokens.timestamp",
+    )
+    .bind(instance_id)
+    .bind(jid)
+    .bind(token)
+    .bind(timestamp)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 pub async fn store(
     pool: &SqlitePool,
     instance_id: &str,
@@ -176,6 +198,10 @@ pub async fn store(
         .bind(t)
         .execute(&mut *tx)
         .await?;
+        if let Some(token) = &c.tc_token {
+            let at = c.tc_token_timestamp.unwrap_or_default() as i64;
+            store_trust_token(&mut *tx, instance_id, &c.id, token, at).await?;
+        }
         applied.chats += 1;
         for hm in &c.messages {
             let Some(info) = &hm.message else { continue };

@@ -17,6 +17,7 @@ pub mod login;
 pub mod media;
 pub mod noise;
 pub mod pairing;
+pub mod presence;
 pub mod signal;
 pub mod stanza;
 pub mod xeddsa;

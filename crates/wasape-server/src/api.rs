@@ -39,6 +39,13 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/status", get(status))
         .route("/instances/{id}/qr", get(qr))
         .route("/instances/{id}/messages", post(send_message))
+        .route("/instances/{id}/messages/read", post(mark_read))
+        .route("/instances/{id}/presence", axum::routing::put(put_presence))
+        .route("/instances/{id}/chats/{chat}/typing", post(chat_typing))
+        .route(
+            "/instances/{id}/chats/{chat}/presence/subscribe",
+            post(subscribe_presence),
+        )
         .route("/instances/{id}/messages/{msg}", get(get_message))
         .route("/instances/{id}/messages/{msg}/media", get(get_media))
         .route("/instances/{id}/chats", get(list_chats))
@@ -1442,6 +1449,134 @@ async fn answer_join_requests(
         .map(|a| wasape_core::groups::parse_member_results(a, tag))
         .unwrap_or_default();
     Ok(Json(json!({ "data": member_results_json(&results) })))
+}
+
+// ---- read receipts, typing, presence ------------------------------------
+
+async fn cast(client: &wasape_engine::Client, node: wasape_core::binary::Node) -> ApiResult<()> {
+    client
+        .send_node(node)
+        .await
+        .map_err(|e| Problem::new(StatusCode::BAD_GATEWAY, "send_failed", format!("{e:#}")))
+}
+
+/// A chat from the path, as the server addresses it (a LID for users).
+async fn chat_param(client: &wasape_engine::Client, chat: &str) -> ApiResult<Jid> {
+    let jid = parse_chat(chat)
+        .ok_or_else(|| Problem::bad_request("chat must be a JID or a phone number"))?;
+    client
+        .resolve(jid)
+        .await
+        .map_err(|e| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", format!("{e:#}")))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReadInput {
+    message_ids: Vec<String>,
+}
+
+/// Marks received messages as read. In 1:1 chats the sender is told only if
+/// the account shares read receipts; otherwise only our own devices are.
+async fn mark_read(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<ReadInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use wasape_core::presence as p;
+    row(&state.pool, &id).await?;
+    if input.message_ids.is_empty() || input.message_ids.len() > p::MAX_RECEIPT_IDS {
+        return Err(Problem::bad_request("messageIds must have 1 to 256 ids"));
+    }
+    // (chat, author in groups) -> ids
+    let mut groups: std::collections::BTreeMap<(String, Option<String>), Vec<String>> =
+        std::collections::BTreeMap::new();
+    for msg in &input.message_ids {
+        let t = target(&state.pool, &id, msg).await?;
+        if t.from_me {
+            return Err(Problem::bad_request(format!("{msg} is our own message")));
+        }
+        let author = t.chat.ends_with("@g.us").then_some(t.sender).flatten();
+        let ids = groups.entry((t.chat, author)).or_default();
+        if !ids.contains(msg) {
+            ids.push(msg.clone());
+        }
+    }
+    let client = connected_client(&state, &id).await?;
+    let private = if groups.keys().any(|(chat, _)| !chat.ends_with("@g.us")) {
+        !p::shares_read_receipts(&group_iq(&client, p::privacy_settings()).await?)
+    } else {
+        false
+    };
+    let bad = |_| Problem::bad_request("stored chat id is not a JID");
+    for ((chat, author), ids) in &groups {
+        let chat: Jid = chat.parse().map_err(bad)?;
+        let author: Option<Jid> = author.as_deref().map(str::parse).transpose().map_err(bad)?;
+        let private = private && !chat.is_group();
+        if let Some(n) = p::read_receipt(&chat, author.as_ref(), ids, now(), private) {
+            cast(&client, n).await?;
+        }
+    }
+    Ok(Json(json!({ "senderNotified": !private })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypingInput {
+    /// `composing`, `recording` or `paused`.
+    state: String,
+}
+
+async fn chat_typing(
+    AxState(state): AxState<AppState>,
+    Path((id, chat)): Path<(String, String)>,
+    Json(input): Json<TypingInput>,
+) -> ApiResult<StatusCode> {
+    row(&state.pool, &id).await?;
+    let typing = wasape_core::presence::ChatState::parse(&input.state)
+        .ok_or_else(|| Problem::bad_request("state must be composing, recording or paused"))?;
+    let client = connected_client(&state, &id).await?;
+    let jid = chat_param(&client, &chat).await?;
+    cast(&client, wasape_core::presence::chat_state(&jid, typing)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresenceInput {
+    online: bool,
+}
+
+/// Shows the account as online or not, until changed or disconnected.
+async fn put_presence(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<PresenceInput>,
+) -> ApiResult<StatusCode> {
+    row(&state.pool, &id).await?;
+    let client = connected_client(&state, &id).await?;
+    cast(&client, wasape_core::presence::availability(input.online)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Starts `presence.update` webhooks for a contact, until we disconnect.
+async fn subscribe_presence(
+    AxState(state): AxState<AppState>,
+    Path((id, chat)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    row(&state.pool, &id).await?;
+    let client = connected_client(&state, &id).await?;
+    let jid = chat_param(&client, &chat).await?;
+    let token: Option<(Vec<u8>,)> =
+        sqlx::query_as("SELECT token FROM trust_tokens WHERE instance_id = ? AND jid = ?")
+            .bind(&id)
+            .bind(jid.to_string())
+            .fetch_optional(&state.pool)
+            .await?;
+    let token = token.as_ref().map(|t| t.0.as_slice());
+    tracing::debug!(has_token = token.is_some(), "presence subscription");
+    cast(&client, wasape_core::presence::subscribe(&jid, token)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---- webhook ------------------------------------------------------------
