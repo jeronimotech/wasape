@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy wasape: your own WhatsApp API on Docker, AWS, Azure or Google Cloud</title>
+<meta name="description" content="Step-by-step guides to run wasape, the open-source WhatsApp API, on your own server, on serverless containers or on Kubernetes, in AWS, Azure and Google Cloud.">
+<link rel="canonical" href="https://wasape.com/guides/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/">
+<link rel="alternate" type="text/markdown" href="/guides/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_CO">
+<meta property="og:title" content="Deploy wasape: your own WhatsApp API on Docker, AWS, Azure or Google Cloud">
+<meta property="og:description" content="Step-by-step guides to run wasape, the open-source WhatsApp API, on your own server, on serverless containers or on Kubernetes, in AWS, Azure and Google Cloud.">
+<meta property="og:url" content="https://wasape.com/guides/">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Deploy wasape", "item": "https://wasape.com/guides/"}]}, {"@type": "TechArticle", "headline": "Deploy wasape: your own WhatsApp API on Docker, AWS, Azure or Google Cloud", "description": "Step-by-step guides to run wasape, the open-source WhatsApp API, on your own server, on serverless containers or on Kubernetes, in AWS, Azure and Google Cloud.", "inLanguage": "en", "url": "https://wasape.com/guides/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="wasape home"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="/#features">Features</a>
+      <a class="sec" href="/docs/">Documentation</a>
+      <a class="sec" href="/guides/" aria-current=page>Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
+      <a class="lang" href="/es/guias/" hreflang="es" lang="es">Español</a>
+      <a href="https://app.wasape.com/panel">Sign in</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>On this page</summary><ul><li><a href="#which-one">Which one</a></li><li><a href="#what-every-installation-needs">What every installation needs</a></li><li><a href="#how-much-machine">How much machine</a></li><li><a href="#with-an-ai-agent">With an AI agent</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li></ol></nav>
+    <h1>Deploy wasape: your own WhatsApp API on Docker, AWS, Azure or Google Cloud</h1>
+<p>wasape is one program and one database. It runs wherever a container runs, as long as it <strong>stays on all the time</strong>: it keeps a connection to WhatsApp open, and messages arrive through it.</p>
+<h2 id="which-one">Which one</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Where</th>
+<th>Serverless</th>
+<th>Kubernetes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>AWS</strong></td>
+<td><a href="/guides/aws-ecs/">ECS Express Mode with Fargate</a></td>
+<td><a href="/guides/aws-eks/">EKS</a></td>
+</tr>
+<tr>
+<td><strong>Azure</strong></td>
+<td><a href="/guides/azure-container-apps/">Container Apps</a></td>
+<td><a href="/guides/azure-aks/">AKS</a></td>
+</tr>
+<tr>
+<td><strong>Google Cloud</strong></td>
+<td><a href="/guides/google-cloud-run/">Cloud Run</a></td>
+<td><a href="/guides/google-gke/">GKE Autopilot</a></td>
+</tr>
+<tr>
+<td><strong>Any server</strong></td>
+<td><a href="/guides/docker/">Docker Compose</a>: the simplest and cheapest</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Starting out, or a few numbers:</strong> <a href="/guides/docker/">Docker</a> on a small server.</li>
+<li><strong>You do not want to look after servers:</strong> the serverless option of the cloud you already use.</li>
+<li><strong>It must go on if a machine fails:</strong> <a href="/guides/aws-ecs/">AWS Fargate</a> or any Kubernetes. There, two servers take over from each other. On Cloud Run and Container Apps only one runs, and the platform restarts it if it fails.</li>
+<li><strong>You would rather not run it:</strong> <a href="/pricing/">wasape cloud</a> is the same software, run by us.</li>
+</ul>
+<h2 id="what-every-installation-needs">What every installation needs</h2>
+<ul>
+<li><strong>A process that never sleeps.</strong> That is why AWS Lambda, Azure Functions and Cloud Run functions do not work, and why every guide sets a minimum of one instance.</li>
+<li><strong>A database.</strong> SQLite for a single server, or Postgres 14 or newer for one or several.</li>
+<li><strong>Two keys, made by you.</strong> <code>WASAPE_API_KEY</code> opens the API. <code>WASAPE_ENCRYPTION_KEY</code> encrypts sessions and messages in the database.</li>
+<li><strong>HTTPS in front.</strong> wasape speaks plain HTTP on port 8080 and leaves certificates to the platform. Its health check is <code>GET /health</code>.</li>
+</ul>
+<h2 id="how-much-machine">How much machine</h2>
+<p>One server with half a CPU and 512 MB to 1 GB of memory is a comfortable start. What limits sending is not the machine but the pace each number should keep: by default, up to 12 messages a minute and 1,000 a day, to look after the number.</p>
+<h2 id="with-an-ai-agent">With an AI agent</h2>
+<p>Your coding agent can follow these guides: see <a href="/docs/agents/">how to point it here</a>.</p>
+
+    
+    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/guides/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/guides.md">Suggest a change</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
+  </div>
+</footer>
+</body>
+</html>

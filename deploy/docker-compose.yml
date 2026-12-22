@@ -1,0 +1,24 @@
+# wasape on one machine, with HTTPS. Needs a domain that points to it.
+#
+#   echo "DOMAIN=wasape.example.com" > .env
+#   echo "WASAPE_API_KEY=$(openssl rand -hex 24)" >> .env
+#   echo "WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> .env
+#   docker compose up -d
+services:
+  wasape:
+    image: ghcr.io/jeronimotech/wasape:latest
+    restart: unless-stopped
+    environment:
+      WASAPE_API_KEY: ${WASAPE_API_KEY:?missing in .env}
+      WASAPE_ENCRYPTION_KEY: ${WASAPE_ENCRYPTION_KEY:?missing in .env}
+    volumes: ["wasape:/data"]
+    stop_grace_period: 30s
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:?missing in .env} --to wasape:8080
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+volumes:
+  wasape:
+  caddy:

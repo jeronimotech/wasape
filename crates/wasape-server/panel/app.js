@@ -667,7 +667,7 @@ async function planPage(me) {
   const wait = el('p', { class: 'wait', role: 'status', hidden: true });
   sheet(back(), el('div', { class: 'panel' }, el('h1', {}, T.planTitle), status, wait), plans,
     el('div', { class: 'panel' }, el('p', { class: 'soft' }, T.payHow), el('p', { class: 'soft' }, T.payKeep),
-      el('p', { class: 'soft' }, T.bigger, ' ', el('a', { href: `https://wasape.com/${lang === 'es' ? 'es/precios' : 'pricing'}/#enterprise` }, T.talk))), past);
+      el('p', { class: 'soft' }, T.bigger, ' ', el('a', { href: `https://wasape.com/${lang === "es" ? "es/precios" : "pricing"}/#enterprise` }, T.talk))), past);
   const known = (await draw()).length;
   // Back from Bold: its address says nothing we can trust, so ask our own server.
   if (!new URLSearchParams(location.search).has('paid')) return;

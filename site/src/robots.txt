@@ -1,0 +1,6 @@
+# Everyone is welcome here: search engines, AI assistants and their crawlers.
+User-agent: *
+Allow: /
+
+# For language models: https://wasape.com/llms.txt
+Sitemap: https://wasape.com/sitemap.xml

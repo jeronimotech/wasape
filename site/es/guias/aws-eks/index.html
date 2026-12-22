@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monta una API de WhatsApp en Amazon EKS (Kubernetes en AWS) | wasape</title>
+<meta name="description" content="Corre wasape, la API de WhatsApp de código abierto, en un clúster EKS Auto Mode con RDS para PostgreSQL, dos pods que se relevan entre sí y HTTPS.">
+<link rel="canonical" href="https://wasape.com/es/guias/aws-eks/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/aws-eks/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/aws-eks/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/aws-eks/">
+<link rel="alternate" type="text/markdown" href="/es/guias/aws-eks/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="es_CO">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="Monta una API de WhatsApp en Amazon EKS (Kubernetes en AWS) | wasape">
+<meta property="og:description" content="Corre wasape, la API de WhatsApp de código abierto, en un clúster EKS Auto Mode con RDS para PostgreSQL, dos pods que se relevan entre sí y HTTPS.">
+<meta property="og:url" content="https://wasape.com/es/guias/aws-eks/">
+<meta property="og:image" content="https://wasape.com/assets/og-es.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/es/"}, {"@type": "ListItem", "position": 2, "name": "Desplegar wasape", "item": "https://wasape.com/es/guias/"}, {"@type": "ListItem", "position": 3, "name": "AWS, Kubernetes", "item": "https://wasape.com/es/guias/aws-eks/"}]}, {"@type": "TechArticle", "headline": "Monta una API de WhatsApp en Amazon EKS (Kubernetes en AWS)", "description": "Corre wasape, la API de WhatsApp de código abierto, en un clúster EKS Auto Mode con RDS para PostgreSQL, dos pods que se relevan entre sí y HTTPS.", "inLanguage": "es", "url": "https://wasape.com/es/guias/aws-eks/", "image": "https://wasape.com/assets/og-es.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copiar" data-copied="Copiado">
+<a class="skip" href="#main">Saltar al contenido</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/es/" aria-label="Inicio de wasape"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Principal">
+      <a class="sec" href="/es/#funciones">Funciones</a>
+      <a class="sec" href="/es/docs/">Documentación</a>
+      <a class="sec" href="/es/guias/" aria-current=page>Desplegar</a>
+      <a class="sec" href="/es/precios/">Precios</a>
+      <a class="lang" href="/guides/aws-eks/" hreflang="en" lang="en">English</a>
+      <a href="https://app.wasape.com/panel">Entrar</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>En esta página</summary><ul><li><a href="#crea-el-cluster">Crea el clúster</a></li><li><a href="#crea-la-base-de-datos">Crea la base de datos</a></li><li><a href="#instala-wasape">Instala wasape</a></li><li><a href="#abrelo-a-internet-con-https">Ábrelo a internet, con HTTPS</a></li><li><a href="#vincula-tu-primer-numero">Vincula tu primer número</a></li><li><a href="#actualiza">Actualiza</a></li><li><a href="#borralo-todo">Bórralo todo</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="Estás aquí"><ol><li><a href="/es/">wasape</a></li><li><a href="/es/guias/">Desplegar wasape</a></li></ol></nav>
+    <h1>Monta una API de WhatsApp en Amazon EKS (Kubernetes en AWS)</h1>
+<p>Te conviene si tus sistemas ya viven en Kubernetes o si quieres wasape al lado de ellos. Si no, <a href="/es/guias/aws-ecs/">Fargate</a> da menos trabajo.</p>
+<p><strong>Necesitas</strong> la <a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">AWS CLI</a>, <a href="https://docs.aws.amazon.com/eks/latest/eksctl/installation.html">eksctl</a> 0.195 o más nuevo, kubectl y un dominio.</p>
+<h2 id="crea-el-cluster">Crea el clúster</h2>
+<pre tabindex="0"><code>export AWS_REGION=us-east-1
+eksctl create cluster --name=wasape --enable-auto-mode      <span class="c"># unos 15 minutos</span></code></pre>
+<p>Auto Mode se encarga de las máquinas y del balanceador. Si ya tienes un clúster, salta este paso.</p>
+<h2 id="crea-la-base-de-datos">Crea la base de datos</h2>
+<p>En la red del mismo clúster, en sus subredes privadas:</p>
+<pre tabindex="0"><code>VPC=$(aws eks describe-cluster --name wasape --query cluster.resourcesVpcConfig.vpcId --output text)
+CIDR=$(aws ec2 describe-vpcs --vpc-ids $VPC --query &#x27;Vpcs[0].CidrBlock&#x27; --output text)
+SUBNETS=($(aws ec2 describe-subnets --filters Name=vpc-id,Values=$VPC \
+  Name=tag-key,Values=kubernetes.io/role/internal-elb --query &#x27;Subnets[].SubnetId&#x27; --output text))
+aws rds create-db-subnet-group --db-subnet-group-name wasape \
+  --db-subnet-group-description wasape --subnet-ids &quot;${SUBNETS[@]}&quot;
+
+DB_SG=$(aws ec2 create-security-group --group-name wasape-db --description &quot;wasape database&quot; \
+  --vpc-id $VPC --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id $DB_SG --protocol tcp --port 5432 --cidr $CIDR
+
+DB_PASSWORD=$(openssl rand -hex 24)
+aws rds create-db-instance --db-instance-identifier wasape \
+  --engine postgres --db-instance-class db.t4g.micro \
+  --allocated-storage 20 --storage-type gp3 --storage-encrypted \
+  --db-name wasape --master-username wasape --master-user-password $DB_PASSWORD \
+  --backup-retention-period 7 --no-publicly-accessible \
+  --db-subnet-group-name wasape --vpc-security-group-ids $DB_SG
+aws rds wait db-instance-available --db-instance-identifier wasape
+DB_HOST=$(aws rds describe-db-instances --db-instance-identifier wasape \
+  --query &#x27;DBInstances[0].Endpoint.Address&#x27; --output text)</code></pre>
+<h2 id="instala-wasape">Instala wasape</h2>
+<pre tabindex="0"><code>WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+kubectl create secret generic wasape \
+  --from-literal=WASAPE_API_KEY=&quot;$WASAPE_API_KEY&quot; \
+  --from-literal=WASAPE_ENCRYPTION_KEY=&quot;$WASAPE_ENCRYPTION_KEY&quot; \
+  --from-literal=WASAPE_DATABASE_URL=&quot;postgres://wasape:$DB_PASSWORD@$DB_HOST:5432/wasape?sslmode=require&quot;
+
+kubectl apply -f https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/kubernetes/wasape.yaml
+kubectl rollout status deployment/wasape</code></pre>
+<blockquote>
+<p><strong>Guarda una copia de las dos llaves en un lugar seguro.</strong> Sin <code>WASAPE_ENCRYPTION_KEY</code> la base de datos no se puede leer, y habría que vincular otra vez todos los números.</p>
+</blockquote>
+<p><a href="https://github.com/jeronimotech/wasape/blob/main/deploy/kubernetes/wasape.yaml">El manifiesto</a> corre dos pods, sin root y con el disco en solo lectura. Cada número corre en un pod a la vez. Los pods se encuentran por medio de la base de datos, le pasan las peticiones al que tiene el número y se relevan si uno falla. Si usas políticas de red, permite el puerto 8080 entre ellos.</p>
+<h2 id="abrelo-a-internet-con-https">Ábrelo a internet, con HTTPS</h2>
+<p>Pide un certificado para tu dominio. AWS te da un registro DNS para probar que el dominio es tuyo; agrégalo y espera a que emita el certificado.</p>
+<pre tabindex="0"><code>DOMAIN=wasape.example.com
+CERT=$(aws acm request-certificate --domain-name $DOMAIN --validation-method DNS --query CertificateArn --output text)
+aws acm describe-certificate --certificate-arn $CERT \
+  --query &#x27;Certificate.DomainValidationOptions[0].ResourceRecord&#x27;
+aws acm wait certificate-validated --certificate-arn $CERT
+
+kubectl apply -f - &lt;&lt;END
+apiVersion: eks.amazonaws.com/v1
+kind: IngressClassParams
+metadata: {name: alb}
+spec:
+  scheme: internet-facing
+  certificateARNs: [&quot;$CERT&quot;]
+---
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata: {name: alb}
+spec:
+  controller: eks.amazonaws.com/alb
+  parameters: {apiGroup: eks.amazonaws.com, kind: IngressClassParams, name: alb}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wasape
+  annotations:
+    alb.ingress.kubernetes.io/listen-ports: &#x27;[{&quot;HTTPS&quot;: 443}]&#x27;
+spec:
+  ingressClassName: alb
+  rules:
+    - host: $DOMAIN
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: wasape, port: {number: 80}}}}
+END
+kubectl get ingress wasape</code></pre>
+<p>Apunta tu dominio, con un registro CNAME, a la dirección de la columna <code>ADDRESS</code>.</p>
+<h2 id="vincula-tu-primer-numero">Vincula tu primer número</h2>
+<p>Abre <code>https://TU_DIRECCION/panel</code> y entra con tu <code>WASAPE_API_KEY</code>. Agrega un número y escanea el código QR, o vincúlalo con el número de teléfono si WhatsApp está en ese mismo celular.</p>
+<p>También puedes hacerlo con la API:</p>
+<pre tabindex="0"><code>URL=https://TU_DIRECCION
+H=&quot;Authorization: Bearer $WASAPE_API_KEY&quot;
+curl -X POST $URL/v1/instances -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; -d &#x27;{&quot;name&quot;: &quot;ventas&quot;}&#x27;
+<span class="c"># Con el &quot;id&quot; que devuelve:</span>
+curl -X POST $URL/v1/instances/$ID/link-code -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;phone&quot;: &quot;+57 300 123 4567&quot;}&#x27;
+<span class="c"># Ya vinculado:</span>
+curl -X POST $URL/v1/instances/$ID/messages -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 765 4321&quot;, &quot;text&quot;: &quot;Hola desde wasape&quot;}&#x27;</code></pre>
+<p>Lo demás está en la <a href="/docs/api/">referencia de la API</a> (en inglés).</p>
+<blockquote>
+<p><strong>Antes de vincular un número:</strong> wasape no tiene relación con WhatsApp ni con Meta, y WhatsApp puede bloquear números que usan clientes no oficiales. Empieza con uno que puedas perder y escribe solo a quien espera tu mensaje.</p>
+</blockquote>
+<h2 id="actualiza">Actualiza</h2>
+<pre tabindex="0"><code>kubectl rollout restart deployment/wasape</code></pre>
+<p>Un pod nuevo arranca antes de que salga uno viejo, y el viejo entrega sus números. En producción pon en el manifiesto una <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">versión publicada</a> en lugar de <code>latest</code>, para decidir tú cuándo actualizar.</p>
+<h2 id="borralo-todo">Bórralo todo</h2>
+<p>Borra primero el Ingress, para que se vaya su balanceador. Después la base de datos, y al final el clúster.</p>
+<pre tabindex="0"><code>kubectl delete ingress wasape &amp;&amp; kubectl delete ingressclass alb &amp;&amp; kubectl delete ingressclassparams alb
+aws rds delete-db-instance --db-instance-identifier wasape --final-db-snapshot-identifier wasape-final
+aws rds wait db-instance-deleted --db-instance-identifier wasape
+aws rds delete-db-subnet-group --db-subnet-group-name wasape
+aws ec2 delete-security-group --group-id $DB_SG
+eksctl delete cluster --name=wasape</code></pre>
+
+    <p class="checked"><strong>Cómo comprobamos esto.</strong> Corrimos el manifiesto de wasape en un clúster de Kubernetes con Postgres. Los comandos de AWS los revisamos contra su documentación en diciembre de 2026, pero no los corrimos de principio a fin en una cuenta de AWS.</p>
+    <p class="meta">Actualizada: <time datetime="2026-12-22">2026-12-22</time>. <a href="/es/guias/aws-eks/index.md">Leer en Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/es/aws-eks.md">Sugerir un cambio</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/es/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Desplegar wasape</h2>
+        <ul>
+          <li><a href="/es/guias/docker/">Docker, cualquier servidor</a></li>
+          <li><a href="/es/guias/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/es/guias/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/es/guias/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/es/guias/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/es/guias/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/es/guias/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Proyecto</h2>
+        <ul>
+          <li><a href="/es/docs/">Documentación</a></li>
+          <li><a href="/docs/api/">Referencia de la API (en inglés)</a></li>
+          <li><a href="/es/docs/agentes/">Para agentes de IA</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Código fuente</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Notas del protocolo</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Reportes</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape es un proyecto no oficial. No tiene relación con WhatsApp LLC ni con Meta Platforms, Inc., ni cuenta con su respaldo o patrocinio. "WhatsApp" es una marca registrada de WhatsApp LLC, usada aquí solo para describir compatibilidad. Usar clientes no oficiales puede violar los Términos de Servicio de WhatsApp y hacer que bloqueen tus números; tú respondes por el uso que le des.</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -3,17 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- build:head -->
 <title>wasape — open-source, self-hostable WhatsApp API in Rust</title>
 <meta name="description" content="wasape is an unofficial, open-source WhatsApp API with its own protocol engine written from scratch in Rust. Self-host it for free, many numbers per server. Not affiliated with WhatsApp or Meta.">
 <link rel="canonical" href="https://wasape.com/">
 <link rel="alternate" hreflang="en" href="https://wasape.com/">
 <link rel="alternate" hreflang="es" href="https://wasape.com/es/">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
-<meta name="theme-color" content="#2A1F7A">
-<meta property="og:title" content="wasape — open-source WhatsApp API in Rust">
-<meta property="og:description" content="Own engine written from scratch in Rust. REST API, signed webhooks, many numbers per server. Unofficial; not affiliated with WhatsApp or Meta.">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_CO">
+<meta property="og:title" content="wasape — open-source, self-hostable WhatsApp API in Rust">
+<meta property="og:description" content="wasape is an unofficial, open-source WhatsApp API with its own protocol engine written from scratch in Rust. Self-host it for free, many numbers per server. Not affiliated with WhatsApp or Meta.">
 <meta property="og:url" content="https://wasape.com/">
-<link rel="stylesheet" href="assets/style.css">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "WebSite", "@id": "https://wasape.com/#site", "url": "https://wasape.com/", "name": "wasape", "inLanguage": ["en", "es"], "publisher": {"@id": "https://wasape.com/#org"}}, {"@type": "SoftwareApplication", "@id": "https://wasape.com/#software", "name": "wasape", "url": "https://wasape.com/", "description": "Open-source, self-hostable WhatsApp API with its own engine in Rust.", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Docker, Kubernetes", "softwareHelp": "https://wasape.com/docs/", "license": "https://www.apache.org/licenses/LICENSE-2.0", "isAccessibleForFree": true, "image": "https://wasape.com/assets/og-en.png", "publisher": {"@id": "https://wasape.com/#org"}, "offers": [{"@type": "Offer", "name": "Self-hosted", "price": "0", "priceCurrency": "USD"}, {"@type": "Offer", "name": "wasape cloud Starter", "price": "19", "priceCurrency": "USD", "url": "https://wasape.com/pricing/"}, {"@type": "Offer", "name": "wasape cloud Team", "price": "59", "priceCurrency": "USD", "url": "https://wasape.com/pricing/"}]}, {"@type": "SoftwareSourceCode", "name": "wasape", "codeRepository": "https://github.com/jeronimotech/wasape", "programmingLanguage": "Rust", "license": "https://www.apache.org/licenses/LICENSE-2.0"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can my number get banned?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. WhatsApp can restrict or ban numbers that use unofficial clients, and the risk goes up sharply with bulk or unsolicited messaging, brand-new numbers and sudden spikes in volume. wasape's send governor paces messages and caps new chats per day to lower that risk, but it can't remove it. Message people who expect to hear from you, warm new numbers up slowly, and don't use a number you can't afford to lose."}}, {"@type": "Question", "name": "Is this legal? Is it allowed by WhatsApp?", "acceptedAnswer": {"@type": "Answer", "text": "wasape is independent software, not affiliated with WhatsApp or Meta. Using an unofficial client may violate WhatsApp's Terms of Service, and depending on where you are and what you do, laws on privacy, consent and marketing also apply. We can't give legal advice. If you need an officially sanctioned channel, use Meta's WhatsApp Business Platform."}}, {"@type": "Question", "name": "Can it make or answer calls?", "acceptedAnswer": {"@type": "Answer", "text": "No. It does tell you with a webhook who is calling and whether the call was answered, rejected or missed, and it can reject calls for you with a message for the caller."}}, {"@type": "Question", "name": "Does it use the official WhatsApp Cloud API?", "acceptedAnswer": {"@type": "Answer", "text": "No. wasape connects the way WhatsApp Web does, as a device linked to a phone that has WhatsApp installed. That's also why the ban risk above applies."}}, {"@type": "Question", "name": "Why write a new engine instead of using an existing library?", "acceptedAnswer": {"@type": "Answer", "text": "To own every line: a single, memory-safe Rust codebase with a clear license and a documented, clean-room origin, designed from the start for many numbers per server."}}, {"@type": "Question", "name": "Can I read my messages? Where is my data?", "acceptedAnswer": {"@type": "Answer", "text": "Messages are end-to-end encrypted between WhatsApp devices, and your wasape server is one of those devices, so it decrypts what it receives and stores it in its database, along with the session keys. With an encryption key set, message contents and sessions are encrypted there; phone numbers, contact names and dates are not. On your own server, that data stays with you."}}, {"@type": "Question", "name": "Is it ready for production?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. wasape is very new: the features listed above work against live accounts, but APIs may change and there are rough edges. Try it, report what breaks, and follow the repository for releases."}}, {"@type": "Question", "name": "How much does it cost?", "acceptedAnswer": {"@type": "Answer", "text": "Running it yourself is free: you pay only for your server. wasape cloud, which we run for you, costs US$19 a month for 1 number and 10,000 messages, or US$59 for 5 numbers and 50,000 messages. For more, write to us. For now it is open by invitation."}}, {"@type": "Question", "name": "Can I deploy it on AWS, Azure or Google Cloud?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. There are step-by-step guides for the three, both on serverless containers (ECS Express Mode with Fargate, Container Apps, Cloud Run) and on Kubernetes (EKS, AKS, GKE). It has to be on all the time, so functions such as AWS Lambda do not work."}}, {"@type": "Question", "name": "Can an AI agent use it or deploy it?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The documentation comes as llms.txt, in Markdown and as an OpenAPI specification, and there are prompts ready to copy. A person still has to link each number from the phone."}}]}]}</script>
+<!-- /build -->
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -23,11 +39,11 @@
     <a class="brand" href="index.html" aria-label="wasape home"><img src="assets/mark.svg" alt="" width="30" height="30">wasape</a>
     <nav class="nav" aria-label="Main">
       <a class="sec" href="#features">Features</a>
-      <a class="sec" href="#quick-start">Quick start</a>
-      <a class="sec" href="#api">API</a>
-      <a class="sec" href="#hosting">Self-host or hosted</a>
+      <a class="sec" href="/docs/">Documentation</a>
+      <a class="sec" href="/guides/">Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
       <a class="sec" href="#faq">FAQ</a>
-      <a class="lang" href="es/index.html" hreflang="es" lang="es">Español</a>
+      <a class="lang" href="/es/" hreflang="es" lang="es">Español</a>
       <a href="https://app.wasape.com/panel">Sign in</a>
       <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
     </nav>
@@ -137,10 +153,11 @@
       <div><dt>Linking</dt><dd>With a QR code, or with the phone number when WhatsApp is on that same phone.</dd></div>
       <div><dt>Sending at a calm pace</dt><dd>A durable queue, and limits per minute, hour and day for each number.</dd></div>
       <div><dt>One server or several</dt><dd>SQLite to start in a minute. With Postgres, several servers share the numbers and take over from each other if one fails.</dd></div>
-      <div><dt>Many customers</dt><dd>Separate accounts, their own keys, plan limits, and a web panel in English and Spanish.</dd></div>
+      <div><dt>Encrypted at rest</dt><dd>Sessions and message contents are encrypted in the database with a key only you have.</dd></div>
+      <div><dt>Many customers</dt><dd>Separate accounts, their own keys, plans they can pay for, and a web panel in English and Spanish.</dd></div>
     </dl>
     <div class="two after">
-      <div><h3>What comes next</h3><p>Encryption of the database at rest, and a separate way out to the internet for each number. Voice and video calls are not planned.</p></div>
+      <div><h3>What comes next</h3><p>A separate way out to the internet for each number. Voice and video calls are not planned.</p></div>
       <p>Nearly everything has been checked on live accounts. The <a href="https://github.com/jeronimotech/wasape/tree/main/specs">protocol notes</a> say, feature by feature, what is left to check.</p>
     </div>
   </div>
@@ -166,7 +183,7 @@
   <div class="wrap">
     <div class="head">
       <h2 id="qs-title">Quick start</h2>
-      <p>You need Rust 1.85 or newer. The server keeps everything, including private keys, in one SQLite file.</p>
+      <p>From source, with Rust 1.85 or newer. For a server, the <a href="/guides/docker/">Docker guide</a> is shorter and comes with HTTPS.</p>
     </div>
     <ol class="steps">
       <li><div>
@@ -210,7 +227,7 @@ curl -s <span class="s">"localhost:8080/v1/instances/$ID/qr?format=svg"</span> -
   <div class="wrap">
     <div class="head">
       <h2 id="api-title">The API at a glance</h2>
-      <p>JSON over HTTP under <code>/v1</code>. Authenticate with <code>Authorization: Bearer &lt;key&gt;</code> or <code>X-Api-Key</code>. Errors are <a href="https://www.rfc-editor.org/rfc/rfc9457">RFC 9457</a> problem documents with a stable <code>type</code>, such as <code>instance_not_connected</code> or <code>recipient_not_on_whatsapp</code>. The full reference is in <a href="https://github.com/jeronimotech/wasape/blob/main/docs/api.md">docs/api.md</a>.</p>
+      <p>JSON over HTTP under <code>/v1</code>. Authenticate with <code>Authorization: Bearer &lt;key&gt;</code> or <code>X-Api-Key</code>. Errors are <a href="https://www.rfc-editor.org/rfc/rfc9457">RFC 9457</a> problem documents with a stable <code>type</code>, such as <code>instance_not_connected</code> or <code>recipient_not_on_whatsapp</code>. There is a <a href="/docs/api/">full reference</a> and an <a href="/openapi.json">OpenAPI specification</a>.</p>
     </div>
     <div class="two">
       <div>
@@ -276,37 +293,35 @@ webhook-signature: v1,K5o…=</span>
 <section class="block alt" id="hosting" aria-labelledby="hosting-title">
   <div class="wrap">
     <div class="head">
-      <h2 id="hosting-title">Self-host it, or let us run it</h2>
-      <p>The software is the same either way. Self-hosting is and will stay free.</p>
+      <h2 id="hosting-title">Run it yourself, or let us run it</h2>
+      <p>The software is the same either way. Running it yourself is and will stay free.</p>
     </div>
     <div class="plans">
       <article class="plan self" aria-labelledby="p-self">
-        <h3 id="p-self">Self-hosted</h3>
-        <p class="price">Free<small>Open source, on your own server</small></p>
+        <h3 id="p-self">On your servers</h3>
+        <p class="price">Free<small>Open source, no "pro" edition</small></p>
         <ul>
-          <li>Full source code, MIT or Apache-2.0 for the engine, Apache-2.0 for the server</li>
-          <li>As many numbers as your server can handle</li>
-          <li>Your data and session keys stay on your machine</li>
-          <li>No telemetry, no license server, no paid "pro" edition</li>
-          <li>You run updates, backups and monitoring</li>
-          <li>Community support through GitHub issues</li>
+          <li>All the features, and as many numbers as your server can handle</li>
+          <li>Your messages and session keys stay with you, encrypted in your database</li>
+          <li>No telemetry and no license server</li>
+          <li>You look after updates and backups</li>
         </ul>
-        <div class="actions"><a class="btn primary" href="#quick-start">Read the quick start</a></div>
+        <p class="where">Guides for <a href="/guides/docker/">Docker</a>, AWS (<a href="/guides/aws-ecs/">serverless</a>, <a href="/guides/aws-eks/">Kubernetes</a>), Azure (<a href="/guides/azure-container-apps/">serverless</a>, <a href="/guides/azure-aks/">Kubernetes</a>) and Google Cloud (<a href="/guides/google-cloud-run/">serverless</a>, <a href="/guides/google-gke/">Kubernetes</a>).</p>
+        <div class="actions"><a class="btn primary" href="/guides/">Choose where to deploy it</a></div>
       </article>
       <article class="plan cloud" aria-labelledby="p-cloud">
         <h3 id="p-cloud">wasape cloud</h3>
-        <p class="price">By invitation<small>Pricing isn't decided yet</small></p>
+        <p class="price">From US$19 a month<small>By invitation for now</small></p>
         <ul>
-          <li>Managed wasape, run and updated by the maintainers</li>
+          <li>We install it, update it and back it up</li>
+          <li>1 number and 10,000 messages a month for US$19, or 5 numbers and 50,000 for US$59</li>
           <li>A web panel to link numbers, try them and manage your keys</li>
-          <li>Nothing to install, back up or keep online</li>
-          <li>Built on the same open-source server and API</li>
+          <li>You pay month by month, with no automatic charges</li>
         </ul>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/jeronimotech/wasape/issues/new?title=wasape%20cloud%20waitlist&amp;body=I%27d%20like%20to%20hear%20when%20wasape%20cloud%20opens.%0A%0AApprox.%20numbers%3A%20%0AUse%20case%3A%20">Ask for an invitation on GitHub</a>
+          <a class="btn primary" href="/pricing/">See plans</a>
           <a class="btn" href="https://app.wasape.com/panel">Sign in</a>
         </div>
-        <p style="margin-top:1rem;font-size:.9rem">Asking opens a GitHub issue. Don't put phone numbers or private details in it: it's public.</p>
       </article>
     </div>
   </div>
@@ -367,15 +382,23 @@ webhook-signature: v1,K5o…=</span>
       </details>
       <details>
         <summary>Can I read my messages? Where is my data?</summary>
-        <div><p>Messages are end-to-end encrypted between WhatsApp devices, and your wasape server is one of those devices, so it decrypts what it receives and stores it in its SQLite database, along with the session keys. On a self-hosted server that data never leaves your machine. Protect the database file like a password.</p></div>
+        <div><p>Messages are end-to-end encrypted between WhatsApp devices, and your wasape server is one of those devices, so it decrypts what it receives and stores it in its database, along with the session keys. With an encryption key set, message contents and sessions are encrypted there; phone numbers, contact names and dates are not. On your own server, that data stays with you.</p></div>
       </details>
       <details>
         <summary>Is it ready for production?</summary>
         <div><p>Not yet. wasape is very new: the features listed above work against live accounts, but APIs may change and there are rough edges. Try it, report what breaks, and follow the repository for releases.</p></div>
       </details>
       <details>
-        <summary>When will wasape cloud open, and how much will it cost?</summary>
-        <div><p>It already works, by invitation. There is no price yet. <a href="https://github.com/jeronimotech/wasape/issues/new?title=wasape%20cloud%20waitlist">Join the waitlist on GitHub</a> and we'll write to you there when there is room.</p></div>
+        <summary>How much does it cost?</summary>
+        <div><p>Running it yourself is free: you pay only for your server. wasape cloud, which we run for you, costs US$19 a month for 1 number and 10,000 messages, or US$59 for 5 numbers and 50,000 messages. For more, <a href="/pricing/#contact">write to us</a>. For now it is open by invitation.</p></div>
+      </details>
+      <details>
+        <summary>Can I deploy it on AWS, Azure or Google Cloud?</summary>
+        <div><p>Yes. There are <a href="/guides/">step-by-step guides</a> for the three, both on serverless containers (ECS Express Mode with Fargate, Container Apps, Cloud Run) and on Kubernetes (EKS, AKS, GKE). It has to be on all the time, so functions such as AWS Lambda do not work.</p></div>
+      </details>
+      <details>
+        <summary>Can an AI agent use it or deploy it?</summary>
+        <div><p>Yes. The documentation comes as <a href="/llms.txt">llms.txt</a>, in Markdown and as an <a href="/openapi.json">OpenAPI specification</a>, and there are <a href="/docs/agents/">prompts ready to copy</a>. A person still has to link each number from the phone.</p></div>
       </details>
     </div>
   </div>
@@ -383,34 +406,41 @@ webhook-signature: v1,K5o…=</span>
 
 </main>
 
+<!-- build:footer -->
 <footer>
   <div class="wrap">
     <div class="cols">
       <div>
-        <a class="brand" href="index.html"><img src="assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
         <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
       </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
       <nav aria-labelledby="f-proj">
         <h2 id="f-proj">Project</h2>
         <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
           <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
-          <li><a href="https://github.com/jeronimotech/wasape/blob/main/docs/api.md">API reference</a></li>
           <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
           <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
-          <li><a href="https://github.com/jeronimotech/wasape/blob/main/CONTRIBUTING.md">Contributing</a></li>
-        </ul>
-      </nav>
-      <nav aria-labelledby="f-lic">
-        <h2 id="f-lic">License</h2>
-        <ul>
-          <li><a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-MIT">MIT license</a></li>
-          <li><a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-APACHE">Apache License 2.0</a></li>
-          <li><a href="es/index.html" hreflang="es" lang="es">Leer en español</a></li>
         </ul>
       </nav>
     </div>
-    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software. Engine crates are MIT or Apache-2.0; the server is Apache-2.0.</p>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
   </div>
 </footer>
+<!-- /build -->
 </body>
 </html>

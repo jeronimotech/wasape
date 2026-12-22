@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monta una API de WhatsApp con Docker en cualquier servidor | wasape</title>
+<meta name="description" content="Corre wasape, la API de WhatsApp de código abierto, en una sola máquina con Docker Compose, HTTPS y una base SQLite cifrada. Cinco minutos, sin cuenta en ninguna nube.">
+<link rel="canonical" href="https://wasape.com/es/guias/docker/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/docker/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/docker/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/docker/">
+<link rel="alternate" type="text/markdown" href="/es/guias/docker/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="es_CO">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="Monta una API de WhatsApp con Docker en cualquier servidor | wasape">
+<meta property="og:description" content="Corre wasape, la API de WhatsApp de código abierto, en una sola máquina con Docker Compose, HTTPS y una base SQLite cifrada. Cinco minutos, sin cuenta en ninguna nube.">
+<meta property="og:url" content="https://wasape.com/es/guias/docker/">
+<meta property="og:image" content="https://wasape.com/assets/og-es.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/es/"}, {"@type": "ListItem", "position": 2, "name": "Desplegar wasape", "item": "https://wasape.com/es/guias/"}, {"@type": "ListItem", "position": 3, "name": "Docker, cualquier servidor", "item": "https://wasape.com/es/guias/docker/"}]}, {"@type": "TechArticle", "headline": "Monta una API de WhatsApp con Docker en cualquier servidor", "description": "Corre wasape, la API de WhatsApp de código abierto, en una sola máquina con Docker Compose, HTTPS y una base SQLite cifrada. Cinco minutos, sin cuenta en ninguna nube.", "inLanguage": "es", "url": "https://wasape.com/es/guias/docker/", "image": "https://wasape.com/assets/og-es.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copiar" data-copied="Copiado">
+<a class="skip" href="#main">Saltar al contenido</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/es/" aria-label="Inicio de wasape"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Principal">
+      <a class="sec" href="/es/#funciones">Funciones</a>
+      <a class="sec" href="/es/docs/">Documentación</a>
+      <a class="sec" href="/es/guias/" aria-current=page>Desplegar</a>
+      <a class="sec" href="/es/precios/">Precios</a>
+      <a class="lang" href="/guides/docker/" hreflang="en" lang="en">English</a>
+      <a href="https://app.wasape.com/panel">Entrar</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>En esta página</summary><ul><li><a href="#arrancalo">Arráncalo</a></li><li><a href="#vincula-tu-primer-numero">Vincula tu primer número</a></li><li><a href="#actualiza">Actualiza</a></li><li><a href="#copias-de-seguridad">Copias de seguridad</a></li><li><a href="#solo-para-probar">Solo para probar</a></li><li><a href="#cuando-una-maquina-no-alcance">Cuando una máquina no alcance</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="Estás aquí"><ol><li><a href="/es/">wasape</a></li><li><a href="/es/guias/">Desplegar wasape</a></li></ol></nav>
+    <h1>Monta una API de WhatsApp con Docker en cualquier servidor</h1>
+<p>La forma más simple de correr wasape: una máquina, un archivo y HTTPS automático. Cabe en un VPS pequeño y atiende muchos números. Todo se guarda en un archivo SQLite, así que no hay base de datos que montar.</p>
+<p><strong>Necesitas</strong> un servidor Linux con <a href="https://docs.docker.com/engine/install/">Docker</a>, los puertos 80 y 443 abiertos, y un dominio que apunte a él.</p>
+<h2 id="arrancalo">Arráncalo</h2>
+<pre tabindex="0"><code>mkdir wasape &amp;&amp; cd wasape
+curl -fsSLO https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/docker-compose.yml
+
+echo &quot;DOMAIN=wasape.example.com&quot; &gt; .env          <span class="c"># tu dominio</span>
+echo &quot;WASAPE_API_KEY=$(openssl rand -hex 24)&quot; &gt;&gt; .env
+echo &quot;WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)&quot; &gt;&gt; .env
+chmod 600 .env
+
+docker compose up -d
+curl https://wasape.example.com/health           <span class="c"># ok</span></code></pre>
+<blockquote>
+<p><strong>Guarda una copia de las dos llaves en un lugar seguro.</strong> Sin <code>WASAPE_ENCRYPTION_KEY</code> la base de datos no se puede leer, y habría que vincular otra vez todos los números.</p>
+</blockquote>
+<h2 id="vincula-tu-primer-numero">Vincula tu primer número</h2>
+<p>Abre <code>https://TU_DIRECCION/panel</code> y entra con tu <code>WASAPE_API_KEY</code>. Agrega un número y escanea el código QR, o vincúlalo con el número de teléfono si WhatsApp está en ese mismo celular.</p>
+<p>También puedes hacerlo con la API:</p>
+<pre tabindex="0"><code>URL=https://TU_DIRECCION
+H=&quot;Authorization: Bearer $WASAPE_API_KEY&quot;
+curl -X POST $URL/v1/instances -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; -d &#x27;{&quot;name&quot;: &quot;ventas&quot;}&#x27;
+<span class="c"># Con el &quot;id&quot; que devuelve:</span>
+curl -X POST $URL/v1/instances/$ID/link-code -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;phone&quot;: &quot;+57 300 123 4567&quot;}&#x27;
+<span class="c"># Ya vinculado:</span>
+curl -X POST $URL/v1/instances/$ID/messages -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 765 4321&quot;, &quot;text&quot;: &quot;Hola desde wasape&quot;}&#x27;</code></pre>
+<p>Lo demás está en la <a href="/docs/api/">referencia de la API</a> (en inglés).</p>
+<blockquote>
+<p><strong>Antes de vincular un número:</strong> wasape no tiene relación con WhatsApp ni con Meta, y WhatsApp puede bloquear números que usan clientes no oficiales. Empieza con uno que puedas perder y escribe solo a quien espera tu mensaje.</p>
+</blockquote>
+<h2 id="actualiza">Actualiza</h2>
+<pre tabindex="0"><code>docker compose pull &amp;&amp; docker compose up -d</code></pre>
+<p>Los números vinculados se reconectan solos. Los mensajes que envíes mientras tanto esperan en la cola.</p>
+<h2 id="copias-de-seguridad">Copias de seguridad</h2>
+<p>Detén wasape un momento, para que la copia quede completa:</p>
+<pre tabindex="0"><code>docker compose stop wasape
+docker compose cp wasape:/data ./copia-$(date +%F)
+docker compose start wasape</code></pre>
+<p>Nunca corras dos copias de la misma base al tiempo: las dos usarían la misma sesión de WhatsApp y se dañaría.</p>
+<h2 id="solo-para-probar">Solo para probar</h2>
+<p>Sin dominio ni HTTPS, en tu computador:</p>
+<pre tabindex="0"><code>docker run --rm -p 127.0.0.1:8080:8080 -v wasape:/data \
+  -e WASAPE_API_KEY=$(openssl rand -hex 24 | tee /dev/stderr) ghcr.io/jeronimotech/wasape</code></pre>
+<p>Imprime tu llave. Abre <code>http://localhost:8080/panel</code>.</p>
+<h2 id="cuando-una-maquina-no-alcance">Cuando una máquina no alcance</h2>
+<p>Pasa a Postgres y varios servidores, que se relevan entre sí si uno falla. Así corre en <a href="/es/guias/#cual-elegir">Kubernetes</a> y en <a href="/es/guias/aws-ecs/">AWS</a>, y <code>WASAPE_IMPORT_SQLITE</code> copia tus datos con los números vinculados: mira <a href="/docs/api/#several-servers">Several servers</a> (en inglés).</p>
+
+    <p class="checked"><strong>Cómo comprobamos esto.</strong> Corrimos este archivo de Compose, menos la emisión del certificado HTTPS, que necesita un dominio público.</p>
+    <p class="meta">Actualizada: <time datetime="2026-12-22">2026-12-22</time>. <a href="/es/guias/docker/index.md">Leer en Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/es/docker.md">Sugerir un cambio</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/es/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Desplegar wasape</h2>
+        <ul>
+          <li><a href="/es/guias/docker/">Docker, cualquier servidor</a></li>
+          <li><a href="/es/guias/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/es/guias/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/es/guias/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/es/guias/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/es/guias/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/es/guias/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Proyecto</h2>
+        <ul>
+          <li><a href="/es/docs/">Documentación</a></li>
+          <li><a href="/docs/api/">Referencia de la API (en inglés)</a></li>
+          <li><a href="/es/docs/agentes/">Para agentes de IA</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Código fuente</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Notas del protocolo</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Reportes</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape es un proyecto no oficial. No tiene relación con WhatsApp LLC ni con Meta Platforms, Inc., ni cuenta con su respaldo o patrocinio. "WhatsApp" es una marca registrada de WhatsApp LLC, usada aquí solo para describir compatibilidad. Usar clientes no oficiales puede violar los Términos de Servicio de WhatsApp y hacer que bloqueen tus números; tú respondes por el uso que le des.</p>
+  </div>
+</footer>
+</body>
+</html>

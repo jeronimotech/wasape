@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monta una API de WhatsApp en Google Kubernetes Engine (GKE Autopilot) | wasape</title>
+<meta name="description" content="Corre wasape, la API de WhatsApp de código abierto, en GKE Autopilot con una base Cloud SQL privada, dos pods que se relevan entre sí y un certificado administrado por Google.">
+<link rel="canonical" href="https://wasape.com/es/guias/google-gke/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/google-gke/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/google-gke/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/google-gke/">
+<link rel="alternate" type="text/markdown" href="/es/guias/google-gke/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="es_CO">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="Monta una API de WhatsApp en Google Kubernetes Engine (GKE Autopilot) | wasape">
+<meta property="og:description" content="Corre wasape, la API de WhatsApp de código abierto, en GKE Autopilot con una base Cloud SQL privada, dos pods que se relevan entre sí y un certificado administrado por Google.">
+<meta property="og:url" content="https://wasape.com/es/guias/google-gke/">
+<meta property="og:image" content="https://wasape.com/assets/og-es.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/es/"}, {"@type": "ListItem", "position": 2, "name": "Desplegar wasape", "item": "https://wasape.com/es/guias/"}, {"@type": "ListItem", "position": 3, "name": "Google Cloud, Kubernetes", "item": "https://wasape.com/es/guias/google-gke/"}]}, {"@type": "TechArticle", "headline": "Monta una API de WhatsApp en Google Kubernetes Engine (GKE Autopilot)", "description": "Corre wasape, la API de WhatsApp de código abierto, en GKE Autopilot con una base Cloud SQL privada, dos pods que se relevan entre sí y un certificado administrado por Google.", "inLanguage": "es", "url": "https://wasape.com/es/guias/google-gke/", "image": "https://wasape.com/assets/og-es.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copiar" data-copied="Copiado">
+<a class="skip" href="#main">Saltar al contenido</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/es/" aria-label="Inicio de wasape"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Principal">
+      <a class="sec" href="/es/#funciones">Funciones</a>
+      <a class="sec" href="/es/docs/">Documentación</a>
+      <a class="sec" href="/es/guias/" aria-current=page>Desplegar</a>
+      <a class="sec" href="/es/precios/">Precios</a>
+      <a class="lang" href="/guides/google-gke/" hreflang="en" lang="en">English</a>
+      <a href="https://app.wasape.com/panel">Entrar</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>En esta página</summary><ul><li><a href="#crea-el-cluster">Crea el clúster</a></li><li><a href="#crea-la-base-de-datos">Crea la base de datos</a></li><li><a href="#instala-wasape">Instala wasape</a></li><li><a href="#abrelo-a-internet-con-https">Ábrelo a internet, con HTTPS</a></li><li><a href="#vincula-tu-primer-numero">Vincula tu primer número</a></li><li><a href="#actualiza">Actualiza</a></li><li><a href="#borralo-todo">Bórralo todo</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="Estás aquí"><ol><li><a href="/es/">wasape</a></li><li><a href="/es/guias/">Desplegar wasape</a></li></ol></nav>
+    <h1>Monta una API de WhatsApp en Google Kubernetes Engine (GKE Autopilot)</h1>
+<p>En Autopilot, Google se encarga de las máquinas y pagas por lo que piden los pods. A diferencia de <a href="/es/guias/google-cloud-run/">Cloud Run</a>, aquí wasape corre en varios servidores al tiempo.</p>
+<p><strong>Necesitas</strong> la <a href="https://cloud.google.com/sdk/docs/install">CLI gcloud</a> con su <code>gke-gcloud-auth-plugin</code>, kubectl, un proyecto con facturación activa y un dominio.</p>
+<h2 id="crea-el-cluster">Crea el clúster</h2>
+<pre tabindex="0"><code>REGION=us-central1
+gcloud services enable container.googleapis.com sqladmin.googleapis.com servicenetworking.googleapis.com
+gcloud container clusters create-auto wasape --location=$REGION
+gcloud container clusters get-credentials wasape --location=$REGION</code></pre>
+<h2 id="crea-la-base-de-datos">Crea la base de datos</h2>
+<p>Solo con dirección privada, en la misma red del clúster:</p>
+<pre tabindex="0"><code>gcloud compute addresses create wasape-sql --global --purpose=VPC_PEERING --prefix-length=16 --network=default
+gcloud services vpc-peerings connect --service=servicenetworking.googleapis.com \
+  --ranges=wasape-sql --network=default
+
+gcloud sql instances create wasape --database-version=POSTGRES_17 --edition=enterprise \
+  --tier=db-g1-small --region=$REGION --backup-start-time=05:00 \
+  --network=default --no-assign-ip
+gcloud sql databases create wasape --instance=wasape
+DB_PASSWORD=$(openssl rand -hex 24)
+gcloud sql users create wasape --instance=wasape --password=$DB_PASSWORD
+DB_HOST=$(gcloud sql instances describe wasape --format=&#x27;value(ipAddresses[0].ipAddress)&#x27;)</code></pre>
+<h2 id="instala-wasape">Instala wasape</h2>
+<pre tabindex="0"><code>WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+kubectl create secret generic wasape \
+  --from-literal=WASAPE_API_KEY=&quot;$WASAPE_API_KEY&quot; \
+  --from-literal=WASAPE_ENCRYPTION_KEY=&quot;$WASAPE_ENCRYPTION_KEY&quot; \
+  --from-literal=WASAPE_DATABASE_URL=&quot;postgres://wasape:$DB_PASSWORD@$DB_HOST:5432/wasape?sslmode=require&quot;
+
+kubectl apply -f https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/kubernetes/wasape.yaml
+kubectl rollout status deployment/wasape</code></pre>
+<blockquote>
+<p><strong>Guarda una copia de las dos llaves en un lugar seguro.</strong> Sin <code>WASAPE_ENCRYPTION_KEY</code> la base de datos no se puede leer, y habría que vincular otra vez todos los números.</p>
+</blockquote>
+<p><a href="https://github.com/jeronimotech/wasape/blob/main/deploy/kubernetes/wasape.yaml">El manifiesto</a> corre dos pods, sin root y con el disco en solo lectura. Cada número corre en un pod a la vez. Los pods se encuentran por medio de la base de datos, le pasan las peticiones al que tiene el número y se relevan si uno falla. Si usas políticas de red, permite el puerto 8080 entre ellos.</p>
+<h2 id="abrelo-a-internet-con-https">Ábrelo a internet, con HTTPS</h2>
+<p>Reserva una dirección y apunta a ella tu dominio con un registro A:</p>
+<pre tabindex="0"><code>DOMAIN=wasape.example.com
+gcloud compute addresses create wasape --global
+gcloud compute addresses describe wasape --global --format=&#x27;value(address)&#x27;
+
+kubectl apply -f - &lt;&lt;END
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata: {name: wasape}
+spec:
+  domains: [&quot;$DOMAIN&quot;]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wasape
+  annotations:
+    kubernetes.io/ingress.class: gce
+    kubernetes.io/ingress.global-static-ip-name: wasape
+    kubernetes.io/ingress.allow-http: &quot;false&quot;
+    networking.gke.io/managed-certificates: wasape
+spec:
+  defaultBackend: {service: {name: wasape, port: {number: 80}}}
+END
+kubectl describe managedcertificate wasape</code></pre>
+<p>El certificado puede tardar hasta una hora desde que el dominio apunta a la dirección.</p>
+<h2 id="vincula-tu-primer-numero">Vincula tu primer número</h2>
+<p>Abre <code>https://TU_DIRECCION/panel</code> y entra con tu <code>WASAPE_API_KEY</code>. Agrega un número y escanea el código QR, o vincúlalo con el número de teléfono si WhatsApp está en ese mismo celular.</p>
+<p>También puedes hacerlo con la API:</p>
+<pre tabindex="0"><code>URL=https://TU_DIRECCION
+H=&quot;Authorization: Bearer $WASAPE_API_KEY&quot;
+curl -X POST $URL/v1/instances -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; -d &#x27;{&quot;name&quot;: &quot;ventas&quot;}&#x27;
+<span class="c"># Con el &quot;id&quot; que devuelve:</span>
+curl -X POST $URL/v1/instances/$ID/link-code -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;phone&quot;: &quot;+57 300 123 4567&quot;}&#x27;
+<span class="c"># Ya vinculado:</span>
+curl -X POST $URL/v1/instances/$ID/messages -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 765 4321&quot;, &quot;text&quot;: &quot;Hola desde wasape&quot;}&#x27;</code></pre>
+<p>Lo demás está en la <a href="/docs/api/">referencia de la API</a> (en inglés).</p>
+<blockquote>
+<p><strong>Antes de vincular un número:</strong> wasape no tiene relación con WhatsApp ni con Meta, y WhatsApp puede bloquear números que usan clientes no oficiales. Empieza con uno que puedas perder y escribe solo a quien espera tu mensaje.</p>
+</blockquote>
+<h2 id="actualiza">Actualiza</h2>
+<pre tabindex="0"><code>kubectl rollout restart deployment/wasape</code></pre>
+<p>Un pod nuevo arranca antes de que salga uno viejo, y el viejo entrega sus números. En producción pon en el manifiesto una <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">versión publicada</a> en lugar de <code>latest</code>, para decidir tú cuándo actualizar.</p>
+<h2 id="borralo-todo">Bórralo todo</h2>
+<pre tabindex="0"><code>kubectl delete ingress wasape
+gcloud container clusters delete wasape --location=$REGION
+gcloud sql instances delete wasape      <span class="c"># con sus copias de seguridad</span>
+gcloud compute addresses delete wasape wasape-sql --global</code></pre>
+
+    <p class="checked"><strong>Cómo comprobamos esto.</strong> Corrimos el manifiesto de wasape en un clúster de Kubernetes con Postgres. Los comandos de Google Cloud los revisamos contra su documentación en diciembre de 2026, pero no los corrimos de principio a fin en un proyecto.</p>
+    <p class="meta">Actualizada: <time datetime="2026-12-22">2026-12-22</time>. <a href="/es/guias/google-gke/index.md">Leer en Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/es/google-gke.md">Sugerir un cambio</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/es/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Desplegar wasape</h2>
+        <ul>
+          <li><a href="/es/guias/docker/">Docker, cualquier servidor</a></li>
+          <li><a href="/es/guias/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/es/guias/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/es/guias/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/es/guias/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/es/guias/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/es/guias/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Proyecto</h2>
+        <ul>
+          <li><a href="/es/docs/">Documentación</a></li>
+          <li><a href="/docs/api/">Referencia de la API (en inglés)</a></li>
+          <li><a href="/es/docs/agentes/">Para agentes de IA</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Código fuente</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Notas del protocolo</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Reportes</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape es un proyecto no oficial. No tiene relación con WhatsApp LLC ni con Meta Platforms, Inc., ni cuenta con su respaldo o patrocinio. "WhatsApp" es una marca registrada de WhatsApp LLC, usada aquí solo para describir compatibilidad. Usar clientes no oficiales puede violar los Términos de Servicio de WhatsApp y hacer que bloqueen tus números; tú respondes por el uso que le des.</p>
+  </div>
+</footer>
+</body>
+</html>

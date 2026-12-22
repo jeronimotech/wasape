@@ -2,7 +2,7 @@
 
 **Open-source, self-hostable, multi-tenant WhatsApp API — with its own protocol engine written from scratch in Rust.**
 
-> ⚠️ **Status: early.** It works with live accounts, but APIs may change; do not rely on it for anything critical yet. What it does: messages and media both ways, replies, reactions, edits and deletes; groups; status updates; channels; incoming calls (detect and reject); read receipts and typing; history, contacts and chat state in step with the phone; linking by QR code or phone number; a durable send queue with a governor; signed webhooks; customer accounts and a web panel; SQLite for one server, or Postgres for several. See [docs/api.md](docs/api.md) and [wasape.com](https://wasape.com). [`specs/`](specs) says what was checked live and what was not.
+> ⚠️ **Status: early.** It works with live accounts, but APIs may change; do not rely on it for anything critical yet. What it does: messages and media both ways, replies, reactions, edits and deletes; groups; status updates; channels; incoming calls (detect and reject); read receipts and typing; history, contacts and chat state in step with the phone; linking by QR code or phone number; a durable send queue with a governor; signed webhooks; customer accounts, paid plans and a web panel; encryption at rest; SQLite for one server, or Postgres for several. [`specs/`](specs) says what was checked live and what was not.
 
 wasape takes the best ideas of the existing ecosystem (Baileys, whatsmeow, Evolution API, WAHA, WPPConnect and others) and implements them as original code:
 
@@ -12,6 +12,24 @@ wasape takes the best ideas of the existing ecosystem (Baileys, whatsmeow, Evolu
 - **Safe sending by default**: built-in send governor (rate limits, warm-up, time-lock handling).
 - **Identity-first**: phone number, LID, username and BSUID as first-class identifiers.
 - **No telemetry, no license server, no open-core.**
+
+## Run it
+
+```sh
+docker run -p 127.0.0.1:8080:8080 -v wasape:/data \
+  -e WASAPE_API_KEY=$(openssl rand -hex 24 | tee /dev/stderr) ghcr.io/jeronimotech/wasape
+```
+
+It prints your key. Open <http://localhost:8080/panel>, sign in with it and link a number.
+
+| To deploy it on | Serverless | Kubernetes |
+|---|---|---|
+| Any server | [Docker Compose](https://wasape.com/guides/docker/) | [Manifest](deploy/kubernetes/wasape.yaml) |
+| AWS | [ECS Express Mode, Fargate](https://wasape.com/guides/aws-ecs/) | [EKS](https://wasape.com/guides/aws-eks/) |
+| Azure | [Container Apps](https://wasape.com/guides/azure-container-apps/) | [AKS](https://wasape.com/guides/azure-aks/) |
+| Google Cloud | [Cloud Run](https://wasape.com/guides/google-cloud-run/) | [GKE Autopilot](https://wasape.com/guides/google-gke/) |
+
+**Documentation:** [wasape.com/docs](https://wasape.com/docs/), [API reference](docs/api.md), [OpenAPI](docs/openapi.json). **For AI agents:** [llms.txt](https://wasape.com/llms.txt) and [AGENTS.md](AGENTS.md).
 
 ## Layout
 
@@ -28,7 +46,6 @@ Start with [`docs/research/00-consolidado.md`](docs/research/00-consolidado.md) 
 
 ## Roadmap
 
-- Encryption of the database at rest.
 - A separate way out to the internet (proxy) for each number.
 - Later: communities, passkey pairing, an MCP server.
 

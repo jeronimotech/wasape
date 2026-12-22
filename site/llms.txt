@@ -1,0 +1,45 @@
+# wasape
+
+> wasape is an open-source, self-hostable, multi-tenant WhatsApp API written in Rust, with its own protocol engine. It links WhatsApp numbers as devices, the way WhatsApp Web does, and exposes them through a REST API and signed webhooks. It is unofficial: not affiliated with WhatsApp or Meta. Free to self-host (server Apache-2.0; engine MIT or Apache-2.0).
+
+What to know before deploying or calling it:
+
+- Image: `ghcr.io/jeronimotech/wasape:latest` (amd64 and arm64). It listens on port 8080 (`WASAPE_ADDR`); the health check is `GET /health`; the web panel is at `/panel`.
+- Required settings: `WASAPE_API_KEY` (16 characters or more), `WASAPE_ENCRYPTION_KEY` (`openssl rand -base64 32`; cannot be recovered if lost) and `WASAPE_DATABASE_URL` (`sqlite:///data/wasape.db`, or `postgres://…?sslmode=require`).
+- It must run all the time: never scale to zero, and do not use functions such as Lambda. It keeps a connection to WhatsApp open.
+- Several servers need one Postgres database and must reach each other on their port. Where they cannot (Cloud Run, Azure Container Apps), run exactly one with `WASAPE_TAKE_OVER=1`.
+- Never run two installations on copies of the same database.
+- A person has to link each number, by scanning a QR code or typing a link code on the phone.
+- Every call needs `Authorization: Bearer <key>`. Sending answers `202` with `status: "queued"`; the result comes as a `message.sent` or `message.failed` webhook. Use `idempotencyKey` instead of sending again.
+- WhatsApp can ban numbers that use unofficial clients. Do not use it for spam or for people who did not agree to be contacted, and keep the default send limits.
+- The project is young: APIs may still change.
+
+## Documentation
+
+- [API reference](https://wasape.com/docs/api/index.md): every endpoint, webhook and setting
+- [OpenAPI 3.1 specification](https://wasape.com/openapi.json): every operation and webhook, for clients and tools
+- [Using wasape with AI agents](https://wasape.com/docs/agents/index.md): prompts and rules for agents
+- [Everything in one file](https://wasape.com/llms-full.txt)
+
+## Deployment guides
+
+- [Which option to choose](https://wasape.com/guides/index.md): comparison of all of them, and what every installation needs
+- [Deploy a WhatsApp API with Docker on any server](https://wasape.com/guides/docker/index.md): Run wasape, the open-source WhatsApp API, on one machine with Docker Compose, HTTPS and an encrypted SQLite database. Five minutes, no cloud account.
+- [Deploy a WhatsApp API on AWS without servers (ECS Express Mode and Fargate)](https://wasape.com/guides/aws-ecs/index.md): Run wasape, the open-source WhatsApp API, on AWS Fargate with ECS Express Mode, RDS for PostgreSQL, HTTPS and two tasks that take over from each other.
+- [Deploy a WhatsApp API on Amazon EKS (Kubernetes on AWS)](https://wasape.com/guides/aws-eks/index.md): Run wasape, the open-source WhatsApp API, on an EKS Auto Mode cluster with RDS for PostgreSQL, two pods that take over from each other, and HTTPS.
+- [Deploy a WhatsApp API on Azure Container Apps](https://wasape.com/guides/azure-container-apps/index.md): Run wasape, the open-source WhatsApp API, on Azure Container Apps with Azure Database for PostgreSQL and automatic HTTPS, with the settings that keep its WhatsApp connection alive.
+- [Deploy a WhatsApp API on Azure Kubernetes Service (AKS)](https://wasape.com/guides/azure-aks/index.md): Run wasape, the open-source WhatsApp API, on AKS with Azure Database for PostgreSQL, two pods that take over from each other, and HTTPS through the Gateway API.
+- [Deploy a WhatsApp API on Google Cloud Run](https://wasape.com/guides/google-cloud-run/index.md): Run wasape, the open-source WhatsApp API, on Cloud Run with Cloud SQL for PostgreSQL. The settings that keep its WhatsApp connection alive, and why it needs exactly one instance.
+- [Deploy a WhatsApp API on Google Kubernetes Engine (GKE Autopilot)](https://wasape.com/guides/google-gke/index.md): Run wasape, the open-source WhatsApp API, on GKE Autopilot with a private Cloud SQL database, two pods that take over from each other, and a Google-managed certificate.
+- [Kubernetes manifest](https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/kubernetes/wasape.yaml): Deployment, Service and PodDisruptionBudget for any cluster
+- [Docker Compose file](https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/docker-compose.yml): one machine with automatic HTTPS
+
+## Hosted
+
+- [wasape cloud](https://wasape.com/pricing/): the same software run by its maintainers, by invitation. Starter: US$19 a month, 1 number, 10,000 messages. Team: US$59 a month, 5 numbers, 50,000 messages. Enterprise: contact us.
+
+## Optional
+
+- [Source code](https://github.com/jeronimotech/wasape)
+- [Protocol notes](https://github.com/jeronimotech/wasape/tree/main/specs): how the engine works, and what was checked with live accounts
+- [Documentation in Spanish](https://wasape.com/es/docs/index.md)

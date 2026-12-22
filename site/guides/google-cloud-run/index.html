@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy a WhatsApp API on Google Cloud Run | wasape</title>
+<meta name="description" content="Run wasape, the open-source WhatsApp API, on Cloud Run with Cloud SQL for PostgreSQL. The settings that keep its WhatsApp connection alive, and why it needs exactly one instance.">
+<link rel="canonical" href="https://wasape.com/guides/google-cloud-run/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/google-cloud-run/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/google-cloud-run/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/google-cloud-run/">
+<link rel="alternate" type="text/markdown" href="/guides/google-cloud-run/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_CO">
+<meta property="og:title" content="Deploy a WhatsApp API on Google Cloud Run | wasape">
+<meta property="og:description" content="Run wasape, the open-source WhatsApp API, on Cloud Run with Cloud SQL for PostgreSQL. The settings that keep its WhatsApp connection alive, and why it needs exactly one instance.">
+<meta property="og:url" content="https://wasape.com/guides/google-cloud-run/">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Deploy wasape", "item": "https://wasape.com/guides/"}, {"@type": "ListItem", "position": 3, "name": "Google Cloud, serverless", "item": "https://wasape.com/guides/google-cloud-run/"}]}, {"@type": "TechArticle", "headline": "Deploy a WhatsApp API on Google Cloud Run", "description": "Run wasape, the open-source WhatsApp API, on Cloud Run with Cloud SQL for PostgreSQL. The settings that keep its WhatsApp connection alive, and why it needs exactly one instance.", "inLanguage": "en", "url": "https://wasape.com/guides/google-cloud-run/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="wasape home"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="/#features">Features</a>
+      <a class="sec" href="/docs/">Documentation</a>
+      <a class="sec" href="/guides/" aria-current=page>Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
+      <a class="lang" href="/es/guias/google-cloud-run/" hreflang="es" lang="es">Español</a>
+      <a href="https://app.wasape.com/panel">Sign in</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>On this page</summary><ul><li><a href="#create-the-database">Create the database</a></li><li><a href="#store-the-secrets">Store the secrets</a></li><li><a href="#deploy">Deploy</a></li><li><a href="#link-your-first-number">Link your first number</a></li><li><a href="#update">Update</a></li><li><a href="#remove-everything">Remove everything</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li><li><a href="/guides/">Deploy wasape</a></li></ol></nav>
+    <h1>Deploy a WhatsApp API on Google Cloud Run</h1>
+<p>Cloud Run gives you HTTPS and an address with one command. wasape needs three settings that are not the usual ones there:</p>
+<ul>
+<li><strong>It never sleeps</strong> (<code>--min-instances=1 --no-cpu-throttling</code>). wasape keeps a connection to WhatsApp open all the time. If the instance slept, your messages would stop arriving.</li>
+<li><strong>One instance</strong> (<code>--max-instances=1</code>). Several wasape servers must be able to call each other, and the instances of a Cloud Run service have no address for that.</li>
+<li><strong>It takes over when updating</strong> (<code>WASAPE_TAKE_OVER=1</code>). Cloud Run can keep the previous version around for a while; with this, the new one gets its numbers at once.</li>
+</ul>
+<p>If you need several servers at once, use <a href="/guides/google-gke/">GKE</a>.</p>
+<p><strong>You need</strong> the <a href="https://cloud.google.com/sdk/docs/install">gcloud CLI</a> and a project with billing enabled.</p>
+<h2 id="create-the-database">1. Create the database</h2>
+<pre tabindex="0"><code>PROJECT=$(gcloud config get-value project)
+REGION=us-central1
+gcloud services enable run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com
+
+gcloud sql instances create wasape --database-version=POSTGRES_17 --edition=enterprise \
+  --tier=db-g1-small --region=$REGION --backup-start-time=05:00
+gcloud sql databases create wasape --instance=wasape
+DB_PASSWORD=$(openssl rand -hex 24)
+gcloud sql users create wasape --instance=wasape --password=$DB_PASSWORD
+CONNECTION=$(gcloud sql instances describe wasape --format=&#x27;value(connectionName)&#x27;)</code></pre>
+<h2 id="store-the-secrets">2. Store the secrets</h2>
+<pre tabindex="0"><code>WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+put() { printf %s &quot;$2&quot; | gcloud secrets create &quot;$1&quot; --data-file=-; }
+put wasape-api-key &quot;$WASAPE_API_KEY&quot;
+put wasape-encryption-key &quot;$WASAPE_ENCRYPTION_KEY&quot;
+put wasape-database-url &quot;postgres://wasape:$DB_PASSWORD@localhost/wasape?host=/cloudsql/$CONNECTION&quot;</code></pre>
+<blockquote>
+<p><strong>Keep a copy of both keys somewhere safe.</strong> Without <code>WASAPE_ENCRYPTION_KEY</code>, the database cannot be read and every number has to be linked again.</p>
+</blockquote>
+<p>An identity for wasape, which can only read those secrets and connect to the database:</p>
+<pre tabindex="0"><code>gcloud iam service-accounts create wasape
+SA=wasape@$PROJECT.iam.gserviceaccount.com
+gcloud projects add-iam-policy-binding $PROJECT --member=serviceAccount:$SA --role=roles/cloudsql.client --condition=None
+for s in wasape-api-key wasape-encryption-key wasape-database-url; do
+  gcloud secrets add-iam-policy-binding $s --member=serviceAccount:$SA --role=roles/secretmanager.secretAccessor
+done</code></pre>
+<h2 id="deploy">3. Deploy</h2>
+<pre tabindex="0"><code>gcloud run deploy wasape --image=ghcr.io/jeronimotech/wasape:latest --region=$REGION \
+  --service-account=$SA --port=8080 --memory=512Mi --cpu=1 \
+  --min-instances=1 --max-instances=1 --no-cpu-throttling \
+  --add-cloudsql-instances=$CONNECTION \
+  --set-secrets=WASAPE_API_KEY=wasape-api-key:latest,WASAPE_ENCRYPTION_KEY=wasape-encryption-key:latest,WASAPE_DATABASE_URL=wasape-database-url:latest \
+  --set-env-vars=WASAPE_ADDR=0.0.0.0:8080,WASAPE_TAKE_OVER=1,WASAPE_PUBLIC_URLS_ONLY=1 \
+  --allow-unauthenticated</code></pre>
+<p><code>--allow-unauthenticated</code> lets requests reach wasape, which then asks for its own key. The command ends by printing your address.</p>
+<h2 id="link-your-first-number">Link your first number</h2>
+<p>Open <code>https://YOUR_ADDRESS/panel</code> and sign in with your <code>WASAPE_API_KEY</code>. Add a number and scan the QR code, or link it with its phone number if WhatsApp is on that same phone.</p>
+<p>Or do it with the API:</p>
+<pre tabindex="0"><code>URL=https://YOUR_ADDRESS
+H=&quot;Authorization: Bearer $WASAPE_API_KEY&quot;
+curl -X POST $URL/v1/instances -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; -d &#x27;{&quot;name&quot;: &quot;sales&quot;}&#x27;
+<span class="c"># With the &quot;id&quot; it returns:</span>
+curl -X POST $URL/v1/instances/$ID/link-code -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;phone&quot;: &quot;+57 300 123 4567&quot;}&#x27;
+<span class="c"># Once linked:</span>
+curl -X POST $URL/v1/instances/$ID/messages -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 765 4321&quot;, &quot;text&quot;: &quot;Hello from wasape&quot;}&#x27;</code></pre>
+<p>The rest is in the <a href="/docs/api/">API reference</a>.</p>
+<blockquote>
+<p><strong>Before you link a number:</strong> wasape is not affiliated with WhatsApp or Meta, and WhatsApp can ban numbers that use unofficial clients. Start with one you can afford to lose, and write only to people who expect it.</p>
+</blockquote>
+<h2 id="update">Update</h2>
+<p>Run the deploy command again. The new version takes the numbers in about 15 seconds; meanwhile, messages wait in the queue and some requests may answer <code>503 moving</code>. In production, replace <code>latest</code> with a <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">published version</a>.</p>
+<h2 id="remove-everything">Remove everything</h2>
+<pre tabindex="0"><code>gcloud run services delete wasape --region=$REGION
+gcloud sql instances delete wasape      <span class="c"># with its backups</span>
+for s in wasape-api-key wasape-encryption-key wasape-database-url; do gcloud secrets delete $s; done
+gcloud iam service-accounts delete $SA</code></pre>
+
+    <p class="checked"><strong>How we checked this.</strong> Commands were checked against the gcloud CLI 573 and the Google Cloud documentation in December 2026. We have not run this guide from start to end on a Google Cloud project.</p>
+    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/guides/google-cloud-run/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/google-cloud-run.md">Suggest a change</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
+  </div>
+</footer>
+</body>
+</html>

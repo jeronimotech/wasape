@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wasape API reference</title>
+<meta name="description" content="Every endpoint, webhook and setting of wasape, the open-source WhatsApp API: sending, receiving, groups, channels, status updates, calls, accounts and running it.">
+<link rel="canonical" href="https://wasape.com/docs/api/">
+<link rel="alternate" type="text/markdown" href="/docs/api/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="wasape API reference">
+<meta property="og:description" content="Every endpoint, webhook and setting of wasape, the open-source WhatsApp API: sending, receiving, groups, channels, status updates, calls, accounts and running it.">
+<meta property="og:url" content="https://wasape.com/docs/api/">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Documentation", "item": "https://wasape.com/docs/"}, {"@type": "ListItem", "position": 3, "name": "API reference", "item": "https://wasape.com/docs/api/"}]}, {"@type": "TechArticle", "headline": "wasape API reference", "description": "Every endpoint, webhook and setting of wasape, the open-source WhatsApp API: sending, receiving, groups, channels, status updates, calls, accounts and running it.", "inLanguage": "en", "url": "https://wasape.com/docs/api/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="wasape home"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="/#features">Features</a>
+      <a class="sec" href="/docs/" aria-current=page>Documentation</a>
+      <a class="sec" href="/guides/">Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
+      <a class="lang" href="/es/docs/" hreflang="es" lang="es">Español</a>
+      <a href="https://app.wasape.com/panel">Sign in</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>On this page</summary><ul><li><a href="#run-the-server">Run the server</a></li><li><a href="#pair-a-number">Pair a number</a></li><li><a href="#endpoints">Endpoints</a></li><li><a href="#reactions-replies-edits-and-deletes">Reactions, replies, edits and deletes</a></li><li><a href="#read-receipts-typing-and-presence">Read receipts, typing and presence</a></li><li><a href="#status-updates">Status updates</a></li><li><a href="#channels">Channels</a></li><li><a href="#calls">Calls</a></li><li><a href="#groups">Groups</a></li><li><a href="#media">Media</a></li><li><a href="#history">History</a></li><li><a href="#sending-queue-and-governor">Sending: queue and governor</a></li><li><a href="#webhooks">Webhooks</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li><li><a href="/docs/">Documentation</a></li></ol></nav>
+    <h1>wasape API reference</h1>
+<blockquote>
+<p>Early version: this page covers what works today, and it may still change.</p>
+</blockquote>
+<h2 id="run-the-server">Run the server</h2>
+<pre tabindex="0"><code>export WASAPE_API_KEY=$(openssl rand -hex 24)   <span class="c"># required on every /v1 call</span>
+cargo run -p wasape-server</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>WASAPE_ADDR</code></td>
+<td><code>127.0.0.1:8080</code></td>
+<td>Listen address</td>
+</tr>
+<tr>
+<td><code>WASAPE_DATABASE_URL</code></td>
+<td><code>sqlite://.wasape/wasape.db</code></td>
+<td>The database: a SQLite file or a <code>postgres://</code> URL. It holds private keys (a SQLite file is created with mode 0600)</td>
+</tr>
+<tr>
+<td><code>WASAPE_NODE_ADDR</code></td>
+<td>found on its own</td>
+<td>Several servers: where the others reach this one, as <code>http://host:port</code></td>
+</tr>
+<tr>
+<td><code>WASAPE_IMPORT_SQLITE</code></td>
+<td>none</td>
+<td>A SQLite file to copy into Postgres, once, while Postgres is empty</td>
+</tr>
+<tr>
+<td><code>WASAPE_API_KEY</code></td>
+<td>random, printed at start</td>
+<td>API key, at least 16 characters</td>
+</tr>
+<tr>
+<td><code>WASAPE_ENCRYPTION_KEY</code></td>
+<td>none</td>
+<td>Encrypts sessions and messages in the database: see <a href="#encryption-at-rest">below</a></td>
+</tr>
+<tr>
+<td><code>WASAPE_PUBLIC_URLS_ONLY</code></td>
+<td>off</td>
+<td><code>1</code> keeps webhooks and media URLs from reaching your private network</td>
+</tr>
+<tr>
+<td><code>WASAPE_TAKE_OVER</code></td>
+<td>off</td>
+<td><code>1</code> for platforms that run a single server: see <a href="#several-servers">below</a></td>
+</tr>
+<tr>
+<td><code>RUST_LOG</code></td>
+<td><code>info</code></td>
+<td>Log filter, e.g. <code>wasape_engine=debug</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Every <code>/v1</code> call needs <code>Authorization: Bearer &lt;key&gt;</code> (or <code>X-Api-Key: &lt;key&gt;</code>). Errors are
+<a href="https://www.rfc-editor.org/rfc/rfc9457">RFC 9457</a> problem documents with a <code>type</code> such as
+<code>unauthorized</code>, <code>not_found</code>, <code>invalid_request</code>, <code>instance_not_connected</code>, <code>qr_not_available</code>,
+<code>recipient_not_on_whatsapp</code>, <code>capability_not_supported</code> or <code>send_failed</code>.</p>
+<p>Paired instances reconnect on their own when the server starts.</p>
+<h3 id="several-servers">Several servers</h3>
+<p>Start any number of servers with the same <code>postgres://</code> database, <code>WASAPE_API_KEY</code> and version. Put a load balancer in front; it needs no sticky sessions.</p>
+<ul>
+<li>Each number runs on one server at a time, which holds a 30-second lease on it. Any server answers any request: it passes on what belongs to another. For that, servers must reach each other over your private network.</li>
+<li>Stopping a server normally (<code>SIGTERM</code>) hands its numbers over within seconds. If it dies, the others take them once their leases run out, in about 30 to 40 seconds.</li>
+<li>Numbers are shared out as servers start. Adding a server does not move numbers that are already running.</li>
+<li>A request may get <code>503 moving</code> during a handover: try again in a few seconds.</li>
+</ul>
+<p><strong>When servers cannot reach each other</strong> (Cloud Run, Azure Container Apps), run exactly one, with <code>WASAPE_TAKE_OVER=1</code>. After an update, the new server tells the old one to let go of its numbers, which takes about 15 seconds.</p>
+<p><strong>From SQLite to Postgres:</strong> stop the server, then start it with the <code>postgres://</code> URL and <code>WASAPE_IMPORT_SQLITE=/path/to/wasape.db</code>. Everything is copied, linked numbers included. Do not run the old database again afterwards: its sessions are out of date.</p>
+<h3 id="encryption-at-rest">Encryption at rest</h3>
+<p>Set <code>WASAPE_ENCRYPTION_KEY</code> to 32 random bytes in base64 (<code>openssl rand -base64 32</code>). Whoever gets only the database, or a backup of it, then cannot read messages nor use your linked numbers.</p>
+<ul>
+<li><strong>Encrypted</strong>, with AES-256-GCM: sessions, message contents, media keys, queued files, and webhook payloads and secrets. <strong>Not encrypted</strong>, because queries need them: phone numbers, chat ids, contact names and dates.</li>
+<li>What is already in the database is encrypted when the server starts. Backups from before stay as they were.</li>
+<li><strong>Keep the key apart from the database, and do not lose it:</strong> without it, wasape will not start, and every number must be linked again on a new database.</li>
+<li>To change it, put the new key first and the old one after a comma: <code>new,old</code>. Once the log says that everything is encrypted, remove the old one.</li>
+<li>With several servers on one database, first update all of them, then set the key.</li>
+</ul>
+<h3 id="hosting-it-for-others">Hosting it for others</h3>
+<p><code>WASAPE_API_KEY</code> is the operator's key: it sees every number. To let others in, give each an account.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path (operator's key)</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST</td>
+<td><code>/v1/admin/invites</code></td>
+<td><code>{&quot;maxInstances&quot;: 2, &quot;monthlyMessages&quot;: 5000, &quot;trialDays&quot;?: 7, &quot;days&quot;?: 14, &quot;note&quot;?: &quot;…&quot;}</code>. Returns a single-use <code>code</code>, once. <code>days</code> is how long the invitation works; <code>trialDays</code>, how long the account works before it has to pay</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/admin/accounts</code>, <code>/v1/admin/accounts/{account}</code></td>
+<td>Accounts, with their plan and usage</td>
+</tr>
+<tr>
+<td>PATCH</td>
+<td><code>/v1/admin/accounts/{account}</code></td>
+<td>Change <code>maxInstances</code>, <code>monthlyMessages</code>, <code>status</code> (<code>active</code>, <code>suspended</code>) or <code>paidUntil</code> (unix time; <code>0</code> for no end)</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/admin/leads</code></td>
+<td>Messages from the website's contact form</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>Send the person <code>https://&lt;your server&gt;/panel#join=&lt;code&gt;</code>. They open their account there and get their key.</li>
+<li>An account sees only its own numbers. Another account's number answers <code>404</code>, as if it did not exist.</li>
+<li>Suspending an account stops its keys and disconnects its numbers. They stay linked, and reconnect when you reactivate it.</li>
+<li>Set <code>WASAPE_PUBLIC_URLS_ONLY=1</code>, so that webhooks and media URLs cannot reach your private network.</li>
+</ul>
+<p>With an account's key:</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/v1/account</code></td>
+<td>Plan and usage</td>
+</tr>
+<tr>
+<td>GET, POST</td>
+<td><code>/v1/account/keys</code></td>
+<td>List keys, or create one with <code>{&quot;name&quot;: &quot;…&quot;}</code>. The key is shown once</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/v1/account/keys/{key}</code></td>
+<td>Revoke a key</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>Beyond the plan, the reply is <code>402 plan_limit</code>.</li>
+<li>Texts, files and status updates count as messages when queued. Reactions, edits and deletes do not. Months are UTC.</li>
+</ul>
+<h3 id="charging-for-plans">Charging for plans</h3>
+<p>wasape can charge accounts through <a href="https://bold.co">Bold</a> (Colombia), month by month, with payment links. Set all of these:</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>WASAPE_PLANS</code></td>
+<td><code>[{&quot;id&quot;: &quot;starter&quot;, &quot;name&quot;: &quot;Starter&quot;, &quot;price&quot;: 19, &quot;currency&quot;: &quot;USD&quot;, &quot;maxInstances&quot;: 1, &quot;monthlyMessages&quot;: 10000}]</code>. <code>currency</code> is <code>USD</code> or <code>COP</code>; <code>price</code> is a whole number</td>
+</tr>
+<tr>
+<td><code>BOLD_API_KEY</code></td>
+<td>The identity key of your Bold payment button</td>
+</tr>
+<tr>
+<td><code>BOLD_WEBHOOK_SECRET</code></td>
+<td>Its secret key</td>
+</tr>
+<tr>
+<td><code>WASAPE_PUBLIC_URL</code></td>
+<td>Where customers reach this server, such as <code>https://app.example.com</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>In Bold's panel, point the webhook to <code>https://&lt;your server&gt;/webhooks/bold</code>.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/v1/account/plans</code></td>
+<td>The plans</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/account/checkout</code></td>
+<td><code>{&quot;plan&quot;: &quot;starter&quot;}</code> returns the <code>url</code> of a page to pay for 30 days</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/account/payments</code></td>
+<td>Payments made</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>A payment counts only when Bold confirms it, with its signed webhook or when wasape asks. Nothing is charged automatically.</li>
+<li>Paying early adds up. When changing plans, what is left of the old one is turned into days of the new one.</li>
+<li>Five days before the end, the account's webhooks get <code>account.payment_due</code> with <code>paidUntil</code> and <code>stopsAt</code>. Five days after it, its numbers disconnect and the API answers <code>402 payment_required</code>. They stay linked, and come back on paying.</li>
+<li>Accounts without <code>paidUntil</code> never expire: those you had before, or invited without <code>trialDays</code>.</li>
+</ul>
+<h3 id="panel">Panel</h3>
+<p><code>/panel</code> is a small web app for the same API, in Spanish and English: add a number, scan its QR code, set its webhook, send a test message and manage keys.</p>
+<h2 id="pair-a-number">Pair a number</h2>
+<pre tabindex="0"><code>H=&quot;authorization: Bearer $WASAPE_API_KEY&quot;
+<span class="c"># 1. Create an instance (the webhook is optional; its secret is shown only here).</span>
+curl -s -X POST localhost:8080/v1/instances -H &quot;$H&quot; -H &#x27;content-type: application/json&#x27; \
+  -d &#x27;{&quot;name&quot;: &quot;ventas&quot;, &quot;webhook&quot;: {&quot;url&quot;: &quot;https://example.com/hook&quot;}}&#x27;
+<span class="c"># 2. Connect: answers with the state, e.g. {&quot;status&quot;: &quot;qr_required&quot;, &quot;qr&quot;: &quot;...&quot;}</span>
+curl -s -X POST localhost:8080/v1/instances/$ID/connect -H &quot;$H&quot;
+<span class="c"># 3. Show the QR (open it in a browser, or render the raw text yourself) and scan it</span>
+<span class="c">#    with WhatsApp &gt; Linked devices &gt; Link a device. It rotates every 20 s.</span>
+curl -s &quot;localhost:8080/v1/instances/$ID/qr?format=svg&quot; -H &quot;$H&quot; &gt; qr.svg
+<span class="c"># 4. Wait for {&quot;status&quot;: &quot;connected&quot;, ...}</span>
+curl -s localhost:8080/v1/instances/$ID/status -H &quot;$H&quot;</code></pre>
+<p>States: <code>starting</code>, <code>connecting</code>, <code>qr_required</code>, <code>connected</code>, <code>reconnecting</code> (with <code>attempt</code>,
+<code>retryInSecs</code>, <code>error</code>), <code>logged_out</code>, <code>stopped</code>.</p>
+<h2 id="endpoints">Endpoints</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances</code></td>
+<td>Create: <code>name</code>, optional <code>webhook: {url, events?}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances</code></td>
+<td>List</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}</code></td>
+<td>Detail with current state</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/v1/instances/{id}</code></td>
+<td>Log out if connected, stop, delete everything</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/connect</code></td>
+<td>Start (pairing or login)</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/stop</code></td>
+<td>Disconnect without logging out</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/logout</code></td>
+<td>Unlink the device</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/status</code></td>
+<td>Current state</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/qr?format=raw|svg</code></td>
+<td>Current QR (409 when there is none)</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/messages</code></td>
+<td>Queue: <code>{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 …&quot; | &quot;…@lid&quot; | &quot;…@s.whatsapp.net&quot; | &quot;…@g.us&quot;, &quot;text&quot;: &quot;…&quot;, &quot;idempotencyKey&quot;?: &quot;…&quot;}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/messages/{msg}</code></td>
+<td>A queued or sent message and its status</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/messages/{msg}/media</code></td>
+<td>Download a received attachment, decrypted</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/chats</code></td>
+<td>Chats from history sync, pinned and most recent first</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/chats/{chat}/messages?before=&amp;limit=</code></td>
+<td>Stored messages of a chat, newest first</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/contacts</code></td>
+<td>Contact names learned from history</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/outbox?status=&amp;limit=</code></td>
+<td>Recent outgoing messages, newest first</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/v1/instances/{id}/outbox/{msg}</code></td>
+<td>Cancel a queued message (409 once it is sending or sent)</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/limits</code></td>
+<td>Send limits and current usage</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/v1/instances/{id}/limits</code></td>
+<td>Change send limits (omitted fields take the defaults)</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/link-code</code></td>
+<td>Link without a QR code: <code>{&quot;phone&quot;: &quot;+57 300 …&quot;}</code> returns an 8-character <code>code</code>, good for 3 minutes. Type it on that phone, in WhatsApp &gt; Linked devices &gt; Link a device &gt; Link with phone number</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/groups</code></td>
+<td>Groups the account belongs to, with participants</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/groups/{group}</code></td>
+<td>One group (<code>…@g.us</code> or the bare id)</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/groups</code></td>
+<td>Create a group</td>
+</tr>
+<tr>
+<td>PATCH</td>
+<td><code>/v1/instances/{id}/groups/{group}</code></td>
+<td>Change subject, description or settings</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/groups/{group}/participants</code></td>
+<td>Add, remove, promote or demote members</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/groups/{group}/leave</code></td>
+<td>Leave the group</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/groups/{group}/invite</code></td>
+<td>Read the invite link (admins only)</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/groups/{group}/invite/reset</code></td>
+<td>Replace the invite link</td>
+</tr>
+<tr>
+<td>PUT, DELETE</td>
+<td><code>/v1/instances/{id}/groups/{group}/picture</code></td>
+<td>Set the group picture (<code>{&quot;media&quot;:{&quot;data&quot;|&quot;url&quot;}}</code>), or remove it</td>
+</tr>
+<tr>
+<td>GET, POST</td>
+<td><code>/v1/instances/{id}/groups/{group}/requests</code></td>
+<td>List join requests; answer them with <code>{&quot;action&quot;:&quot;approve&quot;|&quot;reject&quot;,&quot;participants&quot;:[…]}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/groups/join</code></td>
+<td>Join with <code>{&quot;code&quot;: &quot;&lt;code or link&gt;&quot;}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/invites/{code}</code></td>
+<td>Look up the group behind an invite code</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/v1/instances/{id}/webhook</code></td>
+<td>Set <code>{url, events?}</code> (keeps the secret; returns it)</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/v1/instances/{id}/webhook</code></td>
+<td>Remove the webhook</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="reactions-replies-edits-and-deletes">Reactions, replies, edits and deletes</h2>
+<p>These also go to <code>POST /v1/instances/{id}/messages</code>, through the same queue:</p>
+<pre tabindex="0"><code>{&quot;type&quot;: &quot;reaction&quot;, &quot;to&quot;: &quot;…&quot;, &quot;messageId&quot;: &quot;…&quot;, &quot;emoji&quot;: &quot;👍&quot;}
+{&quot;type&quot;: &quot;edit&quot;,     &quot;to&quot;: &quot;…&quot;, &quot;messageId&quot;: &quot;…&quot;, &quot;text&quot;: &quot;New text&quot;}
+{&quot;type&quot;: &quot;delete&quot;,   &quot;to&quot;: &quot;…&quot;, &quot;messageId&quot;: &quot;…&quot;}
+{&quot;type&quot;: &quot;text&quot;,     &quot;to&quot;: &quot;…&quot;, &quot;text&quot;: &quot;…&quot;, &quot;replyTo&quot;: &quot;&lt;messageId&gt;&quot;}</code></pre>
+<ul>
+<li><code>&quot;emoji&quot;: &quot;&quot;</code> removes our reaction.</li>
+<li><code>replyTo</code> also works on images, videos, audio and documents.</li>
+<li><code>messageId</code> must be a message this instance sent or received; otherwise the reply is <code>404</code>.</li>
+<li>Only our own messages can be edited. In a group, an admin can delete anyone's message.</li>
+</ul>
+<h2 id="read-receipts-typing-and-presence">Read receipts, typing and presence</h2>
+<p>These are sent at once, not queued.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Body</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/messages/read</code></td>
+<td><code>{&quot;messageIds&quot;: [&quot;…&quot;]}</code>, 1 to 256 received messages</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/chats/{chat}/typing</code></td>
+<td><code>{&quot;state&quot;: &quot;composing&quot; | &quot;recording&quot; | &quot;paused&quot;}</code></td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/v1/instances/{id}/presence</code></td>
+<td><code>{&quot;online&quot;: true | false}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/chats/{chat}/presence/subscribe</code></td>
+<td>none</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Read receipts:</strong> if the account has them turned off, senders in 1:1 chats are not told, and the reply says <code>&quot;senderNotified&quot;: false</code>. Group members are always told.</li>
+<li><strong>Typing</strong> fades on its own, so repeat it every few seconds while it applies.</li>
+<li><strong>Presence</strong> resets when the instance reconnects: send it, and subscribe, again. Contacts who hide their last seen or online status may send no updates.</li>
+</ul>
+<h2 id="status-updates">Status updates</h2>
+<pre tabindex="0"><code>POST /v1/instances/{id}/status-updates
+{&quot;type&quot;: &quot;text&quot;, &quot;text&quot;: &quot;…&quot;, &quot;backgroundColor&quot;: &quot;#128C7E&quot;, &quot;recipients&quot;: [&quot;+57 300 …&quot;]}
+{&quot;type&quot;: &quot;image&quot;, &quot;media&quot;: {&quot;url&quot;: &quot;…&quot;}, &quot;caption&quot;: &quot;…&quot;, &quot;audience&quot;: &quot;contacts&quot;}</code></pre>
+<ul>
+<li><code>type</code> is <code>text</code> (up to 700 characters), <code>image</code> or <code>video</code>.</li>
+<li>The audience is always explicit. Give one of these:
+<ul>
+<li><code>recipients</code>: exactly these people, up to 1000.</li>
+<li><code>&quot;audience&quot;: &quot;contacts&quot;</code>: the saved contacts, following the status privacy set on the phone. If that setting is not known, or uses close friends or custom lists, the post fails. An instance paired before this feature must pair again to learn it.</li>
+</ul>
+</li>
+<li>People see an update only if they have the account's number saved, and it has theirs.</li>
+<li>Updates go through the queue and expire after 24 hours, like any status.</li>
+<li><code>DELETE /v1/instances/{id}/status-updates/{messageId}</code> deletes one for the people who got it.</li>
+</ul>
+<p>Contacts' updates arrive as <code>status.received</code>, with media downloadable like any message, and <code>status.deleted</code>.</p>
+<h2 id="channels">Channels</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET, POST</td>
+<td><code>/v1/instances/{id}/channels</code></td>
+<td>List the channels we own or follow; create one with <code>{&quot;name&quot;, &quot;description&quot;?, &quot;picture&quot;?: {&quot;data&quot; | &quot;url&quot;}}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/channels/{channel}</code></td>
+<td>One channel, by id or by the code in its link</td>
+</tr>
+<tr>
+<td>PATCH, DELETE</td>
+<td><code>/v1/instances/{id}/channels/{channel}</code></td>
+<td>Change it, or delete it for good</td>
+</tr>
+<tr>
+<td>POST, DELETE</td>
+<td><code>/v1/instances/{id}/channels/{channel}/follow</code></td>
+<td>Follow or unfollow</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/channels/{channel}/messages</code></td>
+<td>Posts, with <code>?limit</code> (up to 100) and <code>?before=&lt;serverId&gt;</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Publish</strong> with <code>POST …/messages</code>, using the channel id (<code>…@newsletter</code>) as <code>to</code>. Text, images, video, audio, documents, edits, deletes and reactions all work as in chats. To react to a post, wasape must have published, received or listed it first.</p>
+<p>Channels are public: anyone with the link can read them, and <strong>posts are not end-to-end encrypted</strong>.</p>
+<p>New posts arrive as <code>channel.post</code>, <code>channel.post_edited</code> and <code>channel.post_deleted</code>.</p>
+<h2 id="calls">Calls</h2>
+<p>Wasape reports incoming calls and can reject them. It cannot answer them or place them.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/v1/instances/{id}/calls</code></td>
+<td>The latest 100 incoming calls</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/instances/{id}/calls/{callId}/reject</code></td>
+<td>Reject a call that is still ringing</td>
+</tr>
+<tr>
+<td>GET, PUT</td>
+<td><code>/v1/instances/{id}/call-settings</code></td>
+<td><code>{&quot;autoReject&quot;: true, &quot;message&quot;: &quot;…&quot;}</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>With <code>autoReject</code>, one-to-one calls are rejected as they come in, on every device of the account. <code>message</code> is optional: a text for the caller. Group calls are left alone.</li>
+<li><code>status</code> is <code>ringing</code>, <code>accepted</code>, <code>rejected</code> or <code>missed</code>. When a call is answered on the phone, wasape does not learn when it ends.</li>
+</ul>
+<h2 id="groups">Groups</h2>
+<p><strong>Create a group</strong></p>
+<pre tabindex="0"><code>POST /v1/instances/{id}/groups
+{
+  &quot;subject&quot;: &quot;Equipo&quot;,
+  &quot;participants&quot;: [&quot;+57 300 000 0000&quot;],
+  &quot;description&quot;: &quot;…&quot;,
+  &quot;announcement&quot;: false,
+  &quot;locked&quot;: false,
+  &quot;ephemeral&quot;: 86400,
+  &quot;approvalRequired&quot;: false
+}</code></pre>
+<p>The reply is <code>201</code> with the group plus <code>participantResults</code>.</p>
+<ul>
+<li>Each participant gets <code>ok</code>, or an <code>error</code> code.</li>
+<li><code>403</code> means their privacy settings block adds, so send them the invite link instead.</li>
+<li><code>408</code> means they left recently, and <code>409</code> means they are already in.</li>
+</ul>
+<p><strong>Change a group</strong></p>
+<p><code>PATCH</code> accepts any of <code>subject</code>, <code>description</code>, <code>announcement</code>, <code>locked</code>, <code>ephemeral</code> and <code>approvalRequired</code>.</p>
+<ul>
+<li><code>announcement: true</code> means only admins send messages.</li>
+<li><code>locked: true</code> means only admins edit the group's info.</li>
+<li><code>&quot;description&quot;: null</code> clears the description, and <code>&quot;ephemeral&quot;: 0</code> turns disappearing messages off.</li>
+</ul>
+<p><strong>Errors</strong></p>
+<p>When WhatsApp refuses a change, the error code maps to HTTP:</p>
+<ul>
+<li><code>403 not_allowed</code>: we are not an admin.</li>
+<li><code>404 not_found</code></li>
+<li><code>429 rate_limited</code></li>
+</ul>
+<p><strong>Changes made elsewhere</strong></p>
+<p>Changes made by anyone, from any device, arrive as the <code>group.update</code> webhook.</p>
+<h2 id="media">Media</h2>
+<p>Send images, video, audio and documents with the same endpoint:</p>
+<pre tabindex="0"><code>{&quot;type&quot;: &quot;image&quot;, &quot;to&quot;: &quot;+57 300 …&quot;, &quot;caption&quot;: &quot;…&quot;, &quot;media&quot;: {&quot;url&quot;: &quot;https://…&quot;}}
+{&quot;type&quot;: &quot;document&quot;, &quot;to&quot;: &quot;…@lid&quot;, &quot;fileName&quot;: &quot;factura.pdf&quot;, &quot;media&quot;: {&quot;data&quot;: &quot;&lt;base64&gt;&quot;}}
+{&quot;type&quot;: &quot;audio&quot;, &quot;to&quot;: &quot;…&quot;, &quot;ptt&quot;: true, &quot;media&quot;: {&quot;data&quot;: &quot;&lt;base64 ogg/opus&gt;&quot;}}</code></pre>
+<p><code>media</code> takes exactly one of <code>data</code> (base64) or <code>url</code> (fetched by the server when the
+message is queued). Files up to 16 MB. <code>mimetype</code> is optional (sniffed from the file);
+<code>fileName</code> names documents. Images get a preview (<code>jpegThumbnail</code>) made automatically;
+for videos and documents pass <code>thumbnail</code> (base64 JPEG, at most 512 KB). The file is kept with the queued message and uploaded,
+encrypted, when it is sent. A voice note must be Ogg/Opus to play as one.</p>
+<p>Received media arrive in <code>message.received</code> with <code>kind</code> (<code>image</code>, <code>video</code>, <code>audio</code>, <code>ptt</code>,
+<code>document</code>, <code>sticker</code>), <code>text</code> (the caption) and <code>media</code> (<code>mimetype</code>, <code>fileName</code>,
+<code>fileLength</code>, <code>seconds</code>, and <code>url</code>, the API path that downloads and decrypts it).</p>
+<h2 id="history">History</h2>
+<p>Right after pairing, the phone sends the recent chat history in chunks. Each chunk is
+downloaded, decrypted and stored (chats, messages, contact names), and reported with a
+<code>history.sync</code> webhook: <code>syncType</code>, <code>chunkOrder</code>, <code>progress</code> (%), <code>status</code> (<code>applied</code> or
+<code>failed</code>), and the number of <code>chats</code>, <code>messages</code> and <code>pushNames</code>. Then read it with
+<code>GET …/chats</code> and <code>GET …/chats/{chat}/messages</code>. Messages received live are stored too.</p>
+<h2 id="sending-queue-and-governor">Sending: queue and governor</h2>
+<p><code>POST …/messages</code> stores the message and answers <code>202</code> with <code>status: &quot;queued&quot;</code> and the
+WhatsApp message id, which is fixed from then on. A worker per instance sends queued
+messages in order, only while connected; the result arrives as a <code>message.sent</code> or
+<code>message.failed</code> webhook, and <code>GET …/messages/{msg}</code> shows the status
+(<code>queued</code>, <code>sending</code>, <code>sent</code>, <code>failed</code>, <code>canceled</code>). Messages wait in the queue while the
+instance is disconnected, and survive restarts (one caught mid-send goes out again with
+the same id, which the recipient sees as one message). A failed send is retried up to 5
+times with growing delays; a recipient without WhatsApp fails at once
+(<code>recipient_not_on_whatsapp</code>). Repeating a request with the same <code>idempotencyKey</code> returns
+the first message (<code>200</code>) instead of queuing another.</p>
+<p>The send governor paces each instance. Defaults (change them with <code>PUT …/limits</code>):</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Default</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>minGapMs</code> / <code>maxGapMs</code></td>
+<td>2000 / 5000</td>
+<td>Random pause between two sends</td>
+</tr>
+<tr>
+<td><code>perMinute</code></td>
+<td>12</td>
+<td></td>
+</tr>
+<tr>
+<td><code>perHour</code></td>
+<td>200</td>
+<td></td>
+</tr>
+<tr>
+<td><code>perDay</code></td>
+<td>1000</td>
+<td></td>
+</tr>
+<tr>
+<td><code>newChatsPerDay</code></td>
+<td>50</td>
+<td>First messages to chats this instance never wrote to</td>
+</tr>
+</tbody>
+</table></div>
+<p>A message over a limit waits until a slot frees up; it is not dropped.</p>
+<h2 id="webhooks">Webhooks</h2>
+<p>Deliveries follow <a href="https://www.standardwebhooks.com/">Standard Webhooks</a>: headers
+<code>webhook-id</code>, <code>webhook-timestamp</code> and <code>webhook-signature: v1,&lt;base64 HMAC-SHA256&gt;</code> over
+<code>{id}.{timestamp}.{body}</code>, keyed with the base64 part of the <code>whsec_…</code> secret. Any
+Standard Webhooks library verifies them. Failed deliveries are retried after 5 s, 30 s,
+2 min, 10 min, 30 min, 1 h, 3 h and 6 h, then marked failed. They are kept in the database
+(<code>webhook_outbox</code>), so a restart loses nothing.</p>
+<pre tabindex="0"><code>{&quot;type&quot;: &quot;message.received&quot;, &quot;timestamp&quot;: 1797881019, &quot;instanceId&quot;: &quot;…&quot;,
+ &quot;data&quot;: {&quot;id&quot;: &quot;3EB0…&quot;, &quot;chat&quot;: &quot;…@lid&quot;, &quot;sender&quot;: &quot;…@lid&quot;, &quot;fromMe&quot;: false,
+          &quot;timestamp&quot;: 1797881019, &quot;pushName&quot;: &quot;Ana&quot;, &quot;kind&quot;: &quot;text&quot;, &quot;text&quot;: &quot;hola&quot;}}</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Type</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>instance.qr</code></td>
+<td>A new QR to scan</td>
+</tr>
+<tr>
+<td><code>instance.paired</code></td>
+<td>The QR was scanned</td>
+</tr>
+<tr>
+<td><code>instance.connected</code></td>
+<td>Logged in and ready</td>
+</tr>
+<tr>
+<td><code>instance.disconnected</code></td>
+<td>Connection lost (it reconnects with backoff)</td>
+</tr>
+<tr>
+<td><code>instance.logged_out</code></td>
+<td>The device was unlinked; the session is deleted</td>
+</tr>
+<tr>
+<td><code>message.received</code></td>
+<td>A message in a 1:1 chat or a group (<code>chat</code> is the group, <code>sender</code> the member), including ones we sent from the phone (<code>fromMe</code>). Replies carry <code>replyTo</code> (<code>id</code>, <code>sender</code>, <code>text</code>)</td>
+</tr>
+<tr>
+<td><code>message.reaction</code></td>
+<td>Someone reacted: <code>text</code> is the emoji (<code>&quot;&quot;</code> when removed), <code>target.id</code> the message</td>
+</tr>
+<tr>
+<td><code>message.edited</code></td>
+<td>A message was edited: <code>text</code> is the new text, <code>target.id</code> the message. <code>text</code> is missing if the edit was encrypted and we never received the original</td>
+</tr>
+<tr>
+<td><code>message.deleted</code></td>
+<td>A message was deleted for everyone: <code>target.id</code></td>
+</tr>
+<tr>
+<td><code>status.received</code></td>
+<td>A contact posted a status: the same fields as <code>message.received</code></td>
+</tr>
+<tr>
+<td><code>status.deleted</code></td>
+<td>A contact deleted one: <code>target.id</code></td>
+</tr>
+<tr>
+<td><code>channel.post</code></td>
+<td>A post in a channel we own or follow: the same fields as <code>message.received</code>, plus <code>serverId</code></td>
+</tr>
+<tr>
+<td><code>channel.post_edited</code>, <code>channel.post_deleted</code></td>
+<td>A post changed: <code>target.id</code>, and <code>text</code> for edits</td>
+</tr>
+<tr>
+<td><code>call.update</code></td>
+<td>An incoming call started or changed: <code>id</code>, <code>from</code>, <code>video</code>, <code>group</code>, <code>status</code>, <code>reason</code>, <code>startedAt</code>, <code>endedAt</code></td>
+</tr>
+<tr>
+<td><code>chat.typing</code></td>
+<td><code>chat</code>, <code>sender</code> and <code>state</code> (<code>composing</code>, <code>recording</code> or <code>paused</code>)</td>
+</tr>
+<tr>
+<td><code>presence.update</code></td>
+<td>A contact we subscribed to: <code>from</code>, <code>online</code>, and <code>lastSeen</code> when they share it</td>
+</tr>
+<tr>
+<td><code>message.sent</code></td>
+<td>A queued message reached the server (<code>id</code>, <code>chat</code>)</td>
+</tr>
+<tr>
+<td><code>message.failed</code></td>
+<td>A queued message gave up (<code>id</code>, <code>chat</code>, <code>error</code>, <code>detail</code>)</td>
+</tr>
+<tr>
+<td><code>message.receipt</code></td>
+<td>A contact's delivery, read, played or retry receipt (<code>kind</code>) for messages we sent</td>
+</tr>
+<tr>
+<td><code>message.self_receipt</code></td>
+<td>Our own account's devices syncing what they did: e.g. the phone read an incoming message (<code>kind: read</code>), or <code>kind: sender</code> when our phone got a copy of a message we sent</td>
+</tr>
+<tr>
+<td><code>group.update</code></td>
+<td>A group changed: <code>group</code>, <code>author</code>, <code>authorPn</code>, <code>timestamp</code>, and <code>changes[]</code>, each with an <code>action</code> (<code>create</code>, <code>add</code>, <code>remove</code>, <code>leave</code>, <code>promote</code>, <code>demote</code>, <code>subject</code>, <code>description</code>, <code>announcement</code>, <code>not_announcement</code>, <code>locked</code>, <code>unlocked</code>, <code>ephemeral</code>, <code>not_ephemeral</code>, …), plus <code>participants</code>, <code>subject</code>, <code>description</code> or <code>expiration</code></td>
+</tr>
+<tr>
+<td><code>account.payment_due</code></td>
+<td>The plan ends in five days or less: <code>paidUntil</code>, <code>stopsAt</code></td>
+</tr>
+<tr>
+<td><code>app_state.sync</code></td>
+<td>An app state collection was loaded from a snapshot (<code>collection</code>, <code>version</code>, <code>mutations</code>)</td>
+</tr>
+<tr>
+<td><code>app_state.update</code></td>
+<td>A change made on the phone: <code>action</code> (<code>contact</code>, <code>archive</code>, <code>pin_v1</code>, <code>mute</code>, <code>markChatAsRead</code>, labels, settings…), <code>operation</code>, <code>index</code>, <code>value</code></td>
+</tr>
+<tr>
+<td><code>history.sync</code></td>
+<td>A chunk of chat history from the phone was applied (or failed); see History</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>events</code> on the webhook limits deliveries to those types (<code>[&quot;*&quot;]</code> or omitted: all).</p>
+
+    
+    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/docs/api/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/docs/api.md">Suggest a change</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
+  </div>
+</footer>
+</body>
+</html>

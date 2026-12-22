@@ -63,8 +63,17 @@ code, pre, kbd { font-family: var(--mono); font-size: .9em; }
 .nav .lang { border: 1px solid var(--line); border-radius: 999px; padding: .2rem .7rem; color: var(--ink); }
 .nav .gh { background: var(--ink); color: #fff; border-radius: 999px; padding: .35rem .9rem; }
 .nav .gh:hover { color: #fff; background: var(--indigo); }
-@media (max-width: 860px) { .nav .sec { display: none; } }
-@media (max-width: 560px) { .nav .gh { display: none; } .nav { flex-wrap: nowrap; gap: .9rem; } }
+/* On phones, the site's sections take a second line under the brand. */
+@media (max-width: 860px) {
+  .top .wrap { flex-wrap: wrap; gap: 0 1.1rem; padding-block: .4rem 0; }
+  .nav { display: contents !important; }
+  .nav .lang { margin-left: auto; }
+  .nav .sec { order: 1; font-weight: 500; }
+  .nav .sec[href*="#"] { display: none; }
+  .nav .gh { display: none !important; }
+  .top .wrap::after { content: ""; flex-basis: 100%; order: 0; }
+  [id] { scroll-margin-top: 120px !important; }
+}
 @media (max-width: 1040px) { .nav { gap: .9rem; } }
 
 /* Buttons */
@@ -241,3 +250,64 @@ footer .legal { border-top: 1px solid #3A3466; margin-top: 2.5rem; padding-top: 
 
 [id] { scroll-margin-top: 80px; }
 .two > *, .plans > *, .hero .wrap > *, .points > * { min-width: 0; }
+
+/* Documentation: what is on the page to one side, the text at reading width. */
+.nav a[aria-current] { color: var(--ink); font-weight: 600; }
+.doc { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: clamp(2rem, 5vw, 4.5rem); padding-block: clamp(1.6rem, 4vw, 3rem) 5rem; }
+.doc aside { font-size: .95rem; }
+.doc aside details { position: sticky; top: 88px; max-height: calc(100vh - 110px); overflow-y: auto; }
+.doc aside summary { font-weight: 600; cursor: pointer; padding: .4rem 0; }
+.doc aside ul { list-style: none; margin: .3rem 0 0; padding: 0; }
+.doc aside a { display: block; padding: .38rem 0; color: var(--ink-2); text-decoration: none; line-height: 1.35; }
+.doc aside a:hover { color: var(--violet); }
+.doc article { max-width: 800px; min-width: 0; }
+.doc h1 { font-size: clamp(1.9rem, 4.4vw, 2.9rem); line-height: 1.12; text-wrap: balance; }
+.doc h2 { font-size: 1.65rem; margin: 2.8rem 0 .7rem; }
+.doc h3 { font-size: 1.25rem; margin: 2rem 0 .5rem; }
+.doc p, .doc li { max-width: 72ch; }
+.doc li { margin-bottom: .35rem; }
+.doc ul, .doc ol { padding-left: 1.3rem; }
+.doc blockquote { margin: 1.5rem 0; padding: 1rem 1.2rem; background: #FFF1D6; border-radius: 14px; color: #3A2600; }
+.doc blockquote p { margin: 0; }
+.doc code { overflow-wrap: anywhere; }
+.doc pre code { overflow-wrap: normal; }
+.doc td { min-width: 7rem; }
+.crumbs ol { list-style: none; display: flex; flex-wrap: wrap; gap: 0 .5rem; margin: 0 0 1rem; padding: 0; font-size: .95rem; }
+.crumbs li { margin: 0; }
+.crumbs li + li::before { content: "/"; margin-right: .5rem; color: var(--ink-2); }
+.crumbs a, .doc .meta a { display: inline-block; padding: .35rem 0; }
+.checked { margin-top: 3rem; padding-top: 1.2rem; border-top: 1px solid var(--line); color: var(--ink-2); }
+.meta { color: var(--ink-2); font-size: .95rem; }
+.code { position: relative; margin-bottom: 1.2rem; }
+.code pre { margin: 0; padding-top: 3.1rem; }
+.code button { position: absolute; right: .5rem; top: .5rem; min-height: 36px; padding: .3rem .9rem; font: 500 .9rem/1 var(--body); color: var(--code-ink); background: #33298A; border: 0; border-radius: 9px; cursor: pointer; }
+.code button:hover { background: var(--violet); }
+@media (max-width: 900px) { .doc { grid-template-columns: minmax(0, 1fr); gap: .5rem; } .doc aside details { position: static; max-height: none; } .doc aside a { padding: .6rem 0; } }
+
+/* Pricing */
+.price-top { border-top: 0; }
+.price-top h1 { max-width: 16ch; }
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 2.6rem 0 1.6rem; border-radius: 30px; overflow: hidden; background: var(--paper-2); }
+.tiers article { padding: clamp(1.5rem, 3vw, 2.3rem); display: flex; flex-direction: column; }
+.tiers .mid { background: var(--indigo); color: #EDEAFF; }
+.tiers .mid h2 { color: #fff; }
+.tiers h2 { font-size: 1.4rem; margin-bottom: .5rem; }
+.tiers .amount { margin-bottom: .6rem; }
+.tiers .amount b { font-size: 2.6rem; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; }
+.tiers ul, .has { padding-left: 1.1rem; margin: 0 0 1.8rem; }
+.tiers li, .has li { margin-bottom: .5rem; }
+.tiers .btn { margin-top: auto; justify-content: center; text-align: center; }
+.tiers .mid .btn { background: var(--amber); border-color: var(--amber); color: #2B1B00; }
+@media (max-width: 860px) { .tiers { grid-template-columns: minmax(0, 1fr); } }
+.contact { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
+.contact label { font-weight: 500; display: block; min-width: 0; }
+.contact .full { grid-column: 1 / -1; }
+.contact input:not([type=checkbox]), .contact textarea { display: block; width: 100%; margin-top: .35rem; font: 400 1.0625rem/1.4 var(--body); color: var(--ink); background: var(--paper); border: 2px solid var(--line); border-radius: 12px; padding: .75rem .9rem; }
+.contact input:focus, .contact textarea:focus { border-color: var(--violet); outline: none; }
+.contact .agree { display: grid; grid-template-columns: auto 1fr; gap: .7rem; font-weight: 400; align-items: start; }
+.contact .agree input { width: 1.25rem; height: 1.25rem; margin: .15rem 0 0; accent-color: var(--violet); }
+.contact .btn { font: 650 1.0625rem/1.2 var(--body); cursor: pointer; justify-content: center; }
+.trap { position: absolute; left: -9999px; }
+@media (max-width: 560px) { .contact { grid-template-columns: minmax(0, 1fr); } }
+.plan .where { font-size: .97rem; }
+.doc td:first-child code { white-space: nowrap; }

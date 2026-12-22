@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wasape documentation</title>
+<meta name="description" content="How to install wasape, link WhatsApp numbers, send and receive messages through its REST API and webhooks, and deploy it on any cloud.">
+<link rel="canonical" href="https://wasape.com/docs/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/docs/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/docs/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/docs/">
+<link rel="alternate" type="text/markdown" href="/docs/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_CO">
+<meta property="og:title" content="wasape documentation">
+<meta property="og:description" content="How to install wasape, link WhatsApp numbers, send and receive messages through its REST API and webhooks, and deploy it on any cloud.">
+<meta property="og:url" content="https://wasape.com/docs/">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Documentation", "item": "https://wasape.com/docs/"}]}, {"@type": "TechArticle", "headline": "wasape documentation", "description": "How to install wasape, link WhatsApp numbers, send and receive messages through its REST API and webhooks, and deploy it on any cloud.", "inLanguage": "en", "url": "https://wasape.com/docs/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="wasape home"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="/#features">Features</a>
+      <a class="sec" href="/docs/" aria-current=page>Documentation</a>
+      <a class="sec" href="/guides/">Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
+      <a class="lang" href="/es/docs/" hreflang="es" lang="es">Español</a>
+      <a href="https://app.wasape.com/panel">Sign in</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>On this page</summary><ul><li><a href="#start-here">Start here</a></li><li><a href="#use-the-api">Use the API</a></li><li><a href="#run-it">Run it</a></li><li><a href="#for-ai-agents">For AI agents</a></li><li><a href="#how-it-works-inside">How it works inside</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li></ol></nav>
+    <h1>wasape documentation</h1>
+<p>wasape is an open-source WhatsApp API that you can run yourself. It links your numbers as devices, the way WhatsApp Web does, and lets your software send and receive messages over HTTP.</p>
+<h2 id="start-here">Start here</h2>
+<ul>
+<li><a href="/guides/docker/">Run it with Docker</a> in five minutes.</li>
+<li><a href="/guides/">Deploy it</a> on AWS, Azure or Google Cloud, with or without Kubernetes.</li>
+<li><a href="/pricing/">Use wasape cloud</a> if you would rather not run it.</li>
+</ul>
+<h2 id="use-the-api">Use the API</h2>
+<ul>
+<li><a href="/docs/api/">API reference</a>: every endpoint, webhook and setting.</li>
+<li><a href="/openapi.json">OpenAPI 3.1 specification</a>: to generate a client, or to import into Postman or Insomnia.</li>
+<li><a href="/docs/api/#pair-a-number">Pair a number</a>, by QR code or with its phone number.</li>
+<li><a href="/docs/api/#webhooks">Receive messages</a> with signed webhooks.</li>
+<li><a href="/docs/api/#media">Send media</a>: images, video, voice notes and documents.</li>
+<li><a href="/docs/api/#sending-queue-and-governor">How sending is paced</a>, and how to change the limits.</li>
+<li><a href="/docs/api/#groups">Groups</a>, <a href="/docs/api/#status-updates">status updates</a>, <a href="/docs/api/#channels">channels</a> and <a href="/docs/api/#calls">calls</a>.</li>
+</ul>
+<h2 id="run-it">Run it</h2>
+<ul>
+<li><a href="/docs/api/#run-the-server">Settings</a>, as environment variables.</li>
+<li><a href="/docs/api/#several-servers">Several servers</a> on one Postgres database.</li>
+<li><a href="/docs/api/#encryption-at-rest">Encryption at rest</a>, and how to change the key.</li>
+<li><a href="/docs/api/#hosting-it-for-others">Hosting it for others</a>: accounts, plans and payments.</li>
+</ul>
+<h2 id="for-ai-agents">For AI agents</h2>
+<p><a href="/docs/agents/">How to give this documentation to your agent</a>, with <code>llms.txt</code>, Markdown versions of every page and the OpenAPI specification.</p>
+<h2 id="how-it-works-inside">How it works inside</h2>
+<p>wasape's engine is written from scratch in Rust, from <a href="https://github.com/jeronimotech/wasape/tree/main/specs">our own notes of the protocol</a>. They say, feature by feature, what was checked with live accounts and what was not.</p>
+
+    
+    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/docs/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/docs.md">Suggest a change</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
+  </div>
+</footer>
+</body>
+</html>

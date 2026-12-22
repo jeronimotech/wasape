@@ -1,0 +1,4 @@
+[
+  {"id": "starter", "name": {"en": "Starter", "es": "Inicial"}, "price": 19, "maxInstances": 1, "monthlyMessages": 10000},
+  {"id": "team", "name": {"en": "Team", "es": "Equipo"}, "price": 59, "maxInstances": 5, "monthlyMessages": 50000}
+]

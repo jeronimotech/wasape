@@ -56,7 +56,7 @@ input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--violet
 #rail .add { border: 2px dashed #7466CC; color: #fff; text-align: center; border-radius: 18px; padding: .95rem; text-decoration: none; }
 #rail .add:hover { border-color: var(--lilac); background: none; }
 .foot { margin-top: auto; padding-top: 2rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.3rem; }
-.foot nav { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; color: var(--lilac); }
+.foot nav { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem 1.2rem; color: var(--lilac); }
 .gauge { color: var(--lilac); font-size: .97rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; }
 .gauge b { color: #fff; font-weight: 500; }
 progress { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: 3px; background: #43379A; overflow: hidden; }
@@ -140,6 +140,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: .8rem 0; width: 100%;
 
 /* Plans, side by side when they fit. */
 .plans { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.2rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); max-width: 720px; }
+.page > .plans { margin-top: 1.8rem; }
 .plans li { background: var(--paper-2); border-radius: 26px; padding: 1.5rem; display: grid; gap: .8rem; align-content: start; }
 .plans .mine { box-shadow: inset 0 0 0 3px var(--violet); }
 .plans .price b { font-size: 2rem; font-weight: 700; letter-spacing: -.02em; }

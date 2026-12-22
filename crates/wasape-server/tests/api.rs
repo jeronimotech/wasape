@@ -781,3 +781,42 @@ async fn contact_form() {
     assert_eq!(leads["data"].as_array().unwrap().len(), 1);
     assert_eq!(leads["data"][0]["message"], "Hola");
 }
+
+/// The published specification has every operation of the router, and none
+/// that does not exist.
+#[test]
+fn the_specification_is_complete() {
+    let spec: Value = serde_json::from_str(include_str!("../../../docs/openapi.json")).unwrap();
+    let mut documented: Vec<String> = Vec::new();
+    for (path, ops) in spec["paths"].as_object().unwrap() {
+        for method in ops.as_object().unwrap().keys() {
+            documented.push(format!("{method} {path}"));
+        }
+    }
+    let src = include_str!("../src/api.rs");
+    let router = &src[src.find("pub fn router").unwrap()..src.find("// ---- errors").unwrap()];
+    let mut routes: Vec<String> = Vec::new();
+    for part in router.split(".route(").skip(1) {
+        let path = part.split('"').nth(1).unwrap();
+        let prefix = match path {
+            p if p.starts_with("/accounts") || p == "/invites" || p == "/leads" => "/v1/admin",
+            p if p.starts_with("/instances") || p.starts_with("/account") => "/v1",
+            "/health" | "/signup" => "",
+            // Pages, and what only browsers and Bold call.
+            _ => continue,
+        };
+        let handlers = part.split_once(',').unwrap().1;
+        for m in ["get", "post", "put", "patch", "delete"] {
+            let call = format!("{m}(");
+            let called = handlers
+                .match_indices(&call)
+                .any(|(i, _)| !handlers[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+            if called {
+                routes.push(format!("{m} {prefix}{path}"));
+            }
+        }
+    }
+    documented.sort();
+    routes.sort();
+    assert_eq!(documented, routes);
+}

@@ -1,0 +1,5515 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "wasape API",
+  "version": "0.0.1",
+  "summary": "Unofficial, open-source, self-hostable WhatsApp API.",
+  "description": "wasape links WhatsApp numbers as devices, the way WhatsApp Web does, and offers them over HTTP with signed webhooks. It is not affiliated with WhatsApp or Meta, and unofficial clients can get numbers banned: message only people who expect it.\n\nWebhooks follow Standard Webhooks. Guides: https://wasape.com/docs/",
+  "license": {
+   "name": "Apache-2.0",
+   "identifier": "Apache-2.0"
+  },
+  "contact": {
+   "name": "wasape",
+   "url": "https://github.com/jeronimotech/wasape"
+  }
+ },
+ "externalDocs": {
+  "description": "Reference and guides",
+  "url": "https://wasape.com/docs/api/"
+ },
+ "servers": [
+  {
+   "url": "http://localhost:8080",
+   "description": "Your own server"
+  },
+  {
+   "url": "https://api.wasape.com",
+   "description": "wasape cloud, by invitation"
+  }
+ ],
+ "security": [
+  {
+   "bearer": []
+  },
+  {
+   "apiKey": []
+  }
+ ],
+ "tags": [
+  {
+   "name": "Numbers"
+  },
+  {
+   "name": "Messages"
+  },
+  {
+   "name": "Chats and contacts"
+  },
+  {
+   "name": "Groups"
+  },
+  {
+   "name": "Status updates"
+  },
+  {
+   "name": "Channels"
+  },
+  {
+   "name": "Calls"
+  },
+  {
+   "name": "Account"
+  },
+  {
+   "name": "Operator"
+  }
+ ],
+ "paths": {
+  "/v1/instances": {
+   "post": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Create a number",
+    "operationId": "createANumber",
+    "description": "The webhook secret is in this reply only. Then connect it, and scan the QR code or use a link code.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string",
+          "maxLength": 100
+         },
+         "webhook": {
+          "type": "object",
+          "required": [
+           "url"
+          ],
+          "properties": {
+           "url": {
+            "type": "string",
+            "format": "uri"
+           },
+           "events": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Instance"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "List numbers",
+    "operationId": "listNumbers",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Instance"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}": {
+   "get": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Get a number",
+    "operationId": "getANumber",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Instance"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Delete a number",
+    "operationId": "deleteANumber",
+    "description": "Unlinks it, and deletes everything stored about it.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/connect": {
+   "post": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Connect a number",
+    "operationId": "connectANumber",
+    "description": "Starts linking, or logs in if it is already linked.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/State"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/stop": {
+   "post": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Disconnect a number",
+    "operationId": "disconnectANumber",
+    "description": "It stays linked, and does not reconnect until you connect it.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/State"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/logout": {
+   "post": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Unlink a number",
+    "operationId": "unlinkANumber",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/State"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/status": {
+   "get": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Get the connection state",
+    "operationId": "getTheConnectionState",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/State"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/qr": {
+   "get": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Get the QR code",
+    "operationId": "getTheQrCode",
+    "description": "409 qr_not_available when there is none. It changes every 20 seconds.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "raw",
+        "svg"
+       ],
+       "default": "raw"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {}
+       },
+       "image/svg+xml": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/link-code": {
+   "post": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Link with a phone number",
+    "operationId": "linkWithAPhoneNumber",
+    "description": "Instead of a QR code. Type the code in WhatsApp > Linked devices > Link a device > Link with phone number.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "phone"
+        ],
+        "properties": {
+         "phone": {
+          "type": "string",
+          "description": "The number of the phone to link, with its country code."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "code": {
+           "type": "string",
+           "description": "8 characters, good for 3 minutes."
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/webhook": {
+   "put": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Set the webhook",
+    "operationId": "setTheWebhook",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "url"
+        ],
+        "properties": {
+         "url": {
+          "type": "string",
+          "format": "uri"
+         },
+         "events": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "Omit for all events."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Webhook"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Remove the webhook",
+    "operationId": "removeTheWebhook",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/limits": {
+   "get": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Get send limits",
+    "operationId": "getSendLimits",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Change send limits",
+    "operationId": "changeSendLimits",
+    "description": "Omitted fields take the defaults. Messages over a limit wait; they are not dropped.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Limits"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/messages": {
+   "post": {
+    "tags": [
+     "Messages"
+    ],
+    "summary": "Send a message",
+    "operationId": "sendAMessage",
+    "description": "Queues text, media, a reaction, an edit or a delete. The result arrives as a message.sent or message.failed webhook. 200 if the idempotency key was already used.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SendMessage"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Queued",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OutMessage"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/messages/{msg}": {
+   "get": {
+    "tags": [
+     "Messages"
+    ],
+    "summary": "Get a sent message",
+    "operationId": "getASentMessage",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "msg",
+      "in": "path",
+      "required": true,
+      "description": "A message id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OutMessage"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/messages/{msg}/media": {
+   "get": {
+    "tags": [
+     "Messages"
+    ],
+    "summary": "Download a received file",
+    "operationId": "downloadAReceivedFile",
+    "description": "Downloaded from WhatsApp and decrypted.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "msg",
+      "in": "path",
+      "required": true,
+      "description": "A message id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/octet-stream": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/messages/read": {
+   "post": {
+    "tags": [
+     "Messages"
+    ],
+    "summary": "Mark messages as read",
+    "operationId": "markMessagesAsRead",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "messageIds"
+        ],
+        "properties": {
+         "messageIds": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 256
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "senderNotified": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/outbox": {
+   "get": {
+    "tags": [
+     "Messages"
+    ],
+    "summary": "List outgoing messages",
+    "operationId": "listOutgoingMessages",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "queued",
+        "sending",
+        "sent",
+        "failed",
+        "canceled"
+       ]
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/OutMessage"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/outbox/{msg}": {
+   "delete": {
+    "tags": [
+     "Messages"
+    ],
+    "summary": "Cancel a queued message",
+    "operationId": "cancelAQueuedMessage",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "msg",
+      "in": "path",
+      "required": true,
+      "description": "A message id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/status-updates": {
+   "post": {
+    "tags": [
+     "Status updates"
+    ],
+    "summary": "Post a status update",
+    "operationId": "postAStatusUpdate",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StatusUpdate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Queued",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OutMessage"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/status-updates/{msg}": {
+   "delete": {
+    "tags": [
+     "Status updates"
+    ],
+    "summary": "Delete a status update",
+    "operationId": "deleteAStatusUpdate",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "msg",
+      "in": "path",
+      "required": true,
+      "description": "A message id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Queued",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OutMessage"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/chats": {
+   "get": {
+    "tags": [
+     "Chats and contacts"
+    ],
+    "summary": "List chats",
+    "operationId": "listChats",
+    "description": "Pinned and most recent first.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/chats/{chat}/messages": {
+   "get": {
+    "tags": [
+     "Chats and contacts"
+    ],
+    "summary": "List messages of a chat",
+    "operationId": "listMessagesOfAChat",
+    "description": "Newest first.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "chat",
+      "in": "path",
+      "required": true,
+      "description": "A chat id, or a phone number with its country code.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "description": "Unix time."
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Message"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/contacts": {
+   "get": {
+    "tags": [
+     "Chats and contacts"
+    ],
+    "summary": "List contacts",
+    "operationId": "listContacts",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "jid": {
+              "type": "string"
+             },
+             "name": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "pushName": {
+              "type": [
+               "string",
+               "null"
+              ]
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/chats/{chat}/typing": {
+   "post": {
+    "tags": [
+     "Chats and contacts"
+    ],
+    "summary": "Show typing",
+    "operationId": "showTyping",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "chat",
+      "in": "path",
+      "required": true,
+      "description": "A chat id, or a phone number with its country code.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "state"
+        ],
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "composing",
+           "recording",
+           "paused"
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/presence": {
+   "put": {
+    "tags": [
+     "Chats and contacts"
+    ],
+    "summary": "Set our presence",
+    "operationId": "setOurPresence",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "online"
+        ],
+        "properties": {
+         "online": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/chats/{chat}/presence/subscribe": {
+   "post": {
+    "tags": [
+     "Chats and contacts"
+    ],
+    "summary": "Follow a contact's presence",
+    "operationId": "followContactPresence",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "chat",
+      "in": "path",
+      "required": true,
+      "description": "A chat id, or a phone number with its country code.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups": {
+   "get": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "List groups",
+    "operationId": "listGroups",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Group"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Create a group",
+    "operationId": "createAGroup",
+    "description": "participantResults says who could be added.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateGroup"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Group"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups/{group}": {
+   "get": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Get a group",
+    "operationId": "getAGroup",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Group"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Change a group",
+    "operationId": "changeAGroup",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateGroup"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups/{group}/participants": {
+   "post": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Change group members",
+    "operationId": "changeGroupMembers",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "action",
+         "participants"
+        ],
+        "properties": {
+         "action": {
+          "type": "string",
+          "enum": [
+           "add",
+           "remove",
+           "promote",
+           "demote"
+          ]
+         },
+         "participants": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+           "examples": [
+            "+57 300 123 4567"
+           ]
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups/{group}/leave": {
+   "post": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Leave a group",
+    "operationId": "leaveAGroup",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups/{group}/invite": {
+   "get": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Get the group invite link",
+    "operationId": "getTheGroupInviteLink",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups/{group}/invite/reset": {
+   "post": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Replace the group invite link",
+    "operationId": "replaceTheGroupInviteLink",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups/{group}/picture": {
+   "put": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Set the group picture",
+    "operationId": "setTheGroupPicture",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "media"
+        ],
+        "properties": {
+         "media": {
+          "$ref": "#/components/schemas/MediaSource"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Remove the group picture",
+    "operationId": "removeTheGroupPicture",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups/{group}/requests": {
+   "get": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "List join requests",
+    "operationId": "listJoinRequests",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Answer join requests",
+    "operationId": "answerJoinRequests",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group",
+      "in": "path",
+      "required": true,
+      "description": "A group id, with or without @g.us.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "action",
+         "participants"
+        ],
+        "properties": {
+         "action": {
+          "type": "string",
+          "enum": [
+           "approve",
+           "reject"
+          ]
+         },
+         "participants": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/groups/join": {
+   "post": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Join a group",
+    "operationId": "joinAGroup",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "code"
+        ],
+        "properties": {
+         "code": {
+          "type": "string",
+          "description": "The invite code or the whole link."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/invites/{code}": {
+   "get": {
+    "tags": [
+     "Groups"
+    ],
+    "summary": "Look up a group invite",
+    "operationId": "lookUpAGroupInvite",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "description": "A group invite code.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/channels": {
+   "get": {
+    "tags": [
+     "Channels"
+    ],
+    "summary": "List channels",
+    "operationId": "listChannels",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Channel"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "Channels"
+    ],
+    "summary": "Create a channel",
+    "operationId": "createAChannel",
+    "description": "Channels are public, and their posts are not end-to-end encrypted.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChannelInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Channel"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/channels/{channel}": {
+   "get": {
+    "tags": [
+     "Channels"
+    ],
+    "summary": "Get a channel",
+    "operationId": "getAChannel",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "channel",
+      "in": "path",
+      "required": true,
+      "description": "A channel id, or the code in its link.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Channel"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "Channels"
+    ],
+    "summary": "Change a channel",
+    "operationId": "changeAChannel",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "channel",
+      "in": "path",
+      "required": true,
+      "description": "A channel id, or the code in its link.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChannelInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Channel"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "Channels"
+    ],
+    "summary": "Delete a channel",
+    "operationId": "deleteAChannel",
+    "description": "It cannot be undone.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "channel",
+      "in": "path",
+      "required": true,
+      "description": "A channel id, or the code in its link.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/channels/{channel}/follow": {
+   "post": {
+    "tags": [
+     "Channels"
+    ],
+    "summary": "Follow a channel",
+    "operationId": "followAChannel",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "channel",
+      "in": "path",
+      "required": true,
+      "description": "A channel id, or the code in its link.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "Channels"
+    ],
+    "summary": "Unfollow a channel",
+    "operationId": "unfollowAChannel",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "channel",
+      "in": "path",
+      "required": true,
+      "description": "A channel id, or the code in its link.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/channels/{channel}/messages": {
+   "get": {
+    "tags": [
+     "Channels"
+    ],
+    "summary": "List channel posts",
+    "operationId": "listChannelPosts",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "channel",
+      "in": "path",
+      "required": true,
+      "description": "A channel id, or the code in its link.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "default": 20
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "description": "A serverId: posts older than it."
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Message"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/calls": {
+   "get": {
+    "tags": [
+     "Calls"
+    ],
+    "summary": "List incoming calls",
+    "operationId": "listIncomingCalls",
+    "description": "The latest 100.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/calls/{call}/reject": {
+   "post": {
+    "tags": [
+     "Calls"
+    ],
+    "summary": "Reject a call",
+    "operationId": "rejectACall",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "call",
+      "in": "path",
+      "required": true,
+      "description": "A call id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/call-settings": {
+   "get": {
+    "tags": [
+     "Calls"
+    ],
+    "summary": "Get call settings",
+    "operationId": "getCallSettings",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CallSettings"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "Calls"
+    ],
+    "summary": "Change call settings",
+    "operationId": "changeCallSettings",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CallSettings"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CallSettings"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/account": {
+   "get": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Get the account",
+    "operationId": "getTheAccount",
+    "description": "Plan and usage of the account the key belongs to.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Account"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/account/keys": {
+   "get": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "List keys",
+    "operationId": "listKeys",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Create a key",
+    "operationId": "createAKey",
+    "description": "The key is in this reply only.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/account/keys/{key}": {
+   "delete": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Revoke a key",
+    "operationId": "revokeAKey",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "description": "A key id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/account/plans": {
+   "get": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "List plans",
+    "operationId": "listPlans",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Plan"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/account/checkout": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Pay for a plan",
+    "operationId": "payForAPlan",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "plan"
+        ],
+        "properties": {
+         "plan": {
+          "type": "string",
+          "description": "A plan id."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "url": {
+           "type": "string",
+           "description": "A page where a person pays.",
+           "format": "uri"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/account/payments": {
+   "get": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "List payments",
+    "operationId": "listPayments",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/accounts": {
+   "get": {
+    "tags": [
+     "Operator"
+    ],
+    "summary": "List accounts",
+    "operationId": "listAccounts",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Account"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/accounts/{account}": {
+   "get": {
+    "tags": [
+     "Operator"
+    ],
+    "summary": "Get an account",
+    "operationId": "getAnAccount",
+    "parameters": [
+     {
+      "name": "account",
+      "in": "path",
+      "required": true,
+      "description": "An account id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Account"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "Operator"
+    ],
+    "summary": "Change an account",
+    "operationId": "changeAnAccount",
+    "parameters": [
+     {
+      "name": "account",
+      "in": "path",
+      "required": true,
+      "description": "An account id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "status": {
+          "type": "string",
+          "enum": [
+           "active",
+           "suspended"
+          ]
+         },
+         "maxInstances": {
+          "type": "integer"
+         },
+         "monthlyMessages": {
+          "type": "integer"
+         },
+         "paidUntil": {
+          "type": "integer",
+          "description": "Unix time; 0 for no end."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Account"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/invites": {
+   "post": {
+    "tags": [
+     "Operator"
+    ],
+    "summary": "Invite a customer",
+    "operationId": "inviteACustomer",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "maxInstances",
+         "monthlyMessages"
+        ],
+        "properties": {
+         "maxInstances": {
+          "type": "integer"
+         },
+         "monthlyMessages": {
+          "type": "integer"
+         },
+         "trialDays": {
+          "type": "integer",
+          "description": "Days the account works before it has to pay."
+         },
+         "days": {
+          "type": "integer",
+          "description": "Days the invitation works.",
+          "default": 14
+         },
+         "note": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "code": {
+           "type": "string"
+          },
+          "expiresAt": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/leads": {
+   "get": {
+    "tags": [
+     "Operator"
+    ],
+    "summary": "List contact requests",
+    "operationId": "listContactRequests",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/signup": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Open an account",
+    "operationId": "openAnAccount",
+    "description": "The reply also has the account's first key.",
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "code",
+         "name",
+         "email"
+        ],
+        "properties": {
+         "code": {
+          "type": "string",
+          "description": "A single-use invitation."
+         },
+         "name": {
+          "type": "string"
+         },
+         "email": {
+          "type": "string",
+          "format": "email"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Account"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/health": {
+   "get": {
+    "tags": [
+     "Numbers"
+    ],
+    "summary": "Check the server",
+    "operationId": "health",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "text/plain": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "webhooks": {
+  "instance.qr": {
+   "post": {
+    "summary": "instance.qr",
+    "description": "A new QR to scan",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "instance.qr"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "instance.paired": {
+   "post": {
+    "summary": "instance.paired",
+    "description": "The QR was scanned",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "instance.paired"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "instance.connected": {
+   "post": {
+    "summary": "instance.connected",
+    "description": "Logged in and ready",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "instance.connected"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "instance.disconnected": {
+   "post": {
+    "summary": "instance.disconnected",
+    "description": "Connection lost (it reconnects with backoff)",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "instance.disconnected"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "instance.logged_out": {
+   "post": {
+    "summary": "instance.logged_out",
+    "description": "The device was unlinked; the session is deleted",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "instance.logged_out"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "message.received": {
+   "post": {
+    "summary": "message.received",
+    "description": "A message in a 1:1 chat or a group (`chat` is the group, `sender` the member), including ones we sent from the phone (`fromMe`). Replies carry `replyTo` (`id`, `sender`, `text`)",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "message.received"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "message.reaction": {
+   "post": {
+    "summary": "message.reaction",
+    "description": "Someone reacted: `text` is the emoji (`\"\"` when removed), `target.id` the message",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "message.reaction"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "message.edited": {
+   "post": {
+    "summary": "message.edited",
+    "description": "A message was edited: `text` is the new text, `target.id` the message. `text` is missing if the edit was encrypted and we never received the original",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "message.edited"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "message.deleted": {
+   "post": {
+    "summary": "message.deleted",
+    "description": "A message was deleted for everyone: `target.id`",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "message.deleted"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "status.received": {
+   "post": {
+    "summary": "status.received",
+    "description": "A contact posted a status: the same fields as `message.received`",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "status.received"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "status.deleted": {
+   "post": {
+    "summary": "status.deleted",
+    "description": "A contact deleted one: `target.id`",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "status.deleted"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "channel.post": {
+   "post": {
+    "summary": "channel.post",
+    "description": "A post in a channel we own or follow: the same fields as `message.received`, plus `serverId`",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "channel.post"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "channel.post_edited": {
+   "post": {
+    "summary": "channel.post_edited",
+    "description": "A post changed: `target.id`, and `text` for edits",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "channel.post_edited"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "channel.post_deleted": {
+   "post": {
+    "summary": "channel.post_deleted",
+    "description": "A post changed: `target.id`, and `text` for edits",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "channel.post_deleted"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "call.update": {
+   "post": {
+    "summary": "call.update",
+    "description": "An incoming call started or changed: `id`, `from`, `video`, `group`, `status`, `reason`, `startedAt`, `endedAt`",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "call.update"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "chat.typing": {
+   "post": {
+    "summary": "chat.typing",
+    "description": "`chat`, `sender` and `state` (`composing`, `recording` or `paused`)",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "chat.typing"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "presence.update": {
+   "post": {
+    "summary": "presence.update",
+    "description": "A contact we subscribed to: `from`, `online`, and `lastSeen` when they share it",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "presence.update"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "message.sent": {
+   "post": {
+    "summary": "message.sent",
+    "description": "A queued message reached the server (`id`, `chat`)",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "message.sent"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "message.failed": {
+   "post": {
+    "summary": "message.failed",
+    "description": "A queued message gave up (`id`, `chat`, `error`, `detail`)",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "message.failed"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "message.receipt": {
+   "post": {
+    "summary": "message.receipt",
+    "description": "A contact's delivery, read, played or retry receipt (`kind`) for messages we sent",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "message.receipt"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "message.self_receipt": {
+   "post": {
+    "summary": "message.self_receipt",
+    "description": "Our own account's devices syncing what they did: e.g. the phone read an incoming message (`kind: read`), or `kind: sender` when our phone got a copy of a message we sent",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "message.self_receipt"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "group.update": {
+   "post": {
+    "summary": "group.update",
+    "description": "A group changed: `group`, `author`, `authorPn`, `timestamp`, and `changes[]`, each with an `action` (`create`, `add`, `remove`, `leave`, `promote`, `demote`, `subject`, `description`, `announcement`, `not_announcement`, `locked`, `unlocked`, `ephemeral`, `not_ephemeral`, …), plus `participants`, `subject`, `description` or `expiration`",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "group.update"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "account.payment_due": {
+   "post": {
+    "summary": "account.payment_due",
+    "description": "The plan ends in five days or less: `paidUntil`, `stopsAt`",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "account.payment_due"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "app_state.sync": {
+   "post": {
+    "summary": "app_state.sync",
+    "description": "An app state collection was loaded from a snapshot (`collection`, `version`, `mutations`)",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "app_state.sync"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "app_state.update": {
+   "post": {
+    "summary": "app_state.update",
+    "description": "A change made on the phone: `action` (`contact`, `archive`, `pin_v1`, `mute`, `markChatAsRead`, labels, settings…), `operation`, `index`, `value`",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "app_state.update"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  },
+  "history.sync": {
+   "post": {
+    "summary": "history.sync",
+    "description": "A chunk of chat history from the phone was applied (or failed); see History",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "type",
+         "timestamp",
+         "instanceId",
+         "data"
+        ],
+        "properties": {
+         "type": {
+          "const": "history.sync"
+         },
+         "timestamp": {
+          "type": "integer"
+         },
+         "instanceId": {
+          "type": "string"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Received. Anything else is retried for about 12 hours."
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "WASAPE_API_KEY, or an account's key."
+   },
+   "apiKey": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-Api-Key"
+   }
+  },
+  "schemas": {
+   "Problem": {
+    "type": "object",
+    "description": "RFC 9457 problem document.",
+    "required": [
+     "type",
+     "status"
+    ],
+    "properties": {
+     "type": {
+      "type": "string",
+      "description": "Stable error code, such as unauthorized, not_found, invalid_request, plan_limit, payment_required, instance_not_connected, qr_not_available, recipient_not_on_whatsapp or moving."
+     },
+     "title": {
+      "type": "string"
+     },
+     "status": {
+      "type": "integer"
+     },
+     "detail": {
+      "type": "string"
+     }
+    }
+   },
+   "State": {
+    "type": "object",
+    "required": [
+     "status"
+    ],
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "starting",
+       "connecting",
+       "qr_required",
+       "code_required",
+       "connected",
+       "reconnecting",
+       "logged_out",
+       "stopped"
+      ]
+     },
+     "qr": {
+      "type": "string",
+      "description": "With qr_required: the raw text of the QR code."
+     },
+     "code": {
+      "type": "string",
+      "description": "With code_required: type it on the phone."
+     },
+     "phone": {
+      "type": "string"
+     },
+     "jid": {
+      "type": "string",
+      "description": "With connected: the account's phone JID."
+     },
+     "lid": {
+      "type": "string"
+     },
+     "attempt": {
+      "type": "integer"
+     },
+     "retryInSecs": {
+      "type": "integer"
+     },
+     "error": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    }
+   },
+   "Webhook": {
+    "type": "object",
+    "required": [
+     "url"
+    ],
+    "properties": {
+     "url": {
+      "type": "string",
+      "format": "uri"
+     },
+     "secret": {
+      "type": "string",
+      "description": "whsec_…, to verify signatures. Only when creating or changing the webhook."
+     },
+     "events": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Event types delivered; all if absent."
+     }
+    }
+   },
+   "Instance": {
+    "type": "object",
+    "description": "A WhatsApp number: its session, queue, limits and webhook.",
+    "required": [
+     "id",
+     "name",
+     "createdAt",
+     "state"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "createdAt": {
+      "type": "integer",
+      "description": "Unix time."
+     },
+     "state": {
+      "$ref": "#/components/schemas/State"
+     },
+     "webhook": {
+      "$ref": "#/components/schemas/Webhook"
+     }
+    }
+   },
+   "MediaSource": {
+    "type": "object",
+    "description": "Exactly one of url or data. Up to 16 MB.",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "Fetched by the server when the message is queued.",
+      "format": "uri"
+     },
+     "data": {
+      "type": "string",
+      "description": "The file in base64."
+     }
+    },
+    "minProperties": 1,
+    "maxProperties": 1
+   },
+   "SendMessage": {
+    "oneOf": [
+     {
+      "type": "object",
+      "description": "A text message.",
+      "required": [
+       "type",
+       "to",
+       "text"
+      ],
+      "properties": {
+       "type": {
+        "const": "text"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "text": {
+        "type": "string"
+       },
+       "replyTo": {
+        "type": "string",
+        "description": "The id of a message in this chat to reply to."
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     },
+     {
+      "type": "object",
+      "description": "An image, with an optional caption.",
+      "required": [
+       "type",
+       "to",
+       "media"
+      ],
+      "properties": {
+       "type": {
+        "const": "image"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "media": {
+        "$ref": "#/components/schemas/MediaSource"
+       },
+       "caption": {
+        "type": "string"
+       },
+       "mimetype": {
+        "type": "string",
+        "description": "Found from the file if omitted."
+       },
+       "replyTo": {
+        "type": "string",
+        "description": "The id of a message in this chat to reply to."
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     },
+     {
+      "type": "object",
+      "description": "A video.",
+      "required": [
+       "type",
+       "to",
+       "media"
+      ],
+      "properties": {
+       "type": {
+        "const": "video"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "media": {
+        "$ref": "#/components/schemas/MediaSource"
+       },
+       "caption": {
+        "type": "string"
+       },
+       "mimetype": {
+        "type": "string",
+        "description": "Found from the file if omitted."
+       },
+       "replyTo": {
+        "type": "string",
+        "description": "The id of a message in this chat to reply to."
+       },
+       "thumbnail": {
+        "type": "string",
+        "description": "Base64 JPEG preview, up to 512 KB."
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     },
+     {
+      "type": "object",
+      "description": "Audio, or a voice note.",
+      "required": [
+       "type",
+       "to",
+       "media"
+      ],
+      "properties": {
+       "type": {
+        "const": "audio"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "media": {
+        "$ref": "#/components/schemas/MediaSource"
+       },
+       "ptt": {
+        "type": "boolean",
+        "description": "Send as a voice note. The file must be Ogg/Opus."
+       },
+       "mimetype": {
+        "type": "string"
+       },
+       "replyTo": {
+        "type": "string",
+        "description": "The id of a message in this chat to reply to."
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     },
+     {
+      "type": "object",
+      "description": "Any file.",
+      "required": [
+       "type",
+       "to",
+       "media"
+      ],
+      "properties": {
+       "type": {
+        "const": "document"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "media": {
+        "$ref": "#/components/schemas/MediaSource"
+       },
+       "caption": {
+        "type": "string"
+       },
+       "mimetype": {
+        "type": "string",
+        "description": "Found from the file if omitted."
+       },
+       "replyTo": {
+        "type": "string",
+        "description": "The id of a message in this chat to reply to."
+       },
+       "fileName": {
+        "type": "string"
+       },
+       "thumbnail": {
+        "type": "string",
+        "description": "Base64 JPEG preview, up to 512 KB."
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     },
+     {
+      "type": "object",
+      "description": "An emoji on a message.",
+      "required": [
+       "type",
+       "to",
+       "messageId",
+       "emoji"
+      ],
+      "properties": {
+       "type": {
+        "const": "reaction"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "messageId": {
+        "type": "string",
+        "description": "The id of a message this instance sent or received."
+       },
+       "emoji": {
+        "type": "string",
+        "description": "An empty string removes our reaction."
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     },
+     {
+      "type": "object",
+      "description": "New text for a message we sent.",
+      "required": [
+       "type",
+       "to",
+       "messageId",
+       "text"
+      ],
+      "properties": {
+       "type": {
+        "const": "edit"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "messageId": {
+        "type": "string",
+        "description": "The id of a message this instance sent or received."
+       },
+       "text": {
+        "type": "string"
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     },
+     {
+      "type": "object",
+      "description": "Deletes a message for everyone.",
+      "required": [
+       "type",
+       "to",
+       "messageId"
+      ],
+      "properties": {
+       "type": {
+        "const": "delete"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "messageId": {
+        "type": "string",
+        "description": "The id of a message this instance sent or received."
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     }
+    ]
+   },
+   "OutMessage": {
+    "type": "object",
+    "required": [
+     "id",
+     "chat",
+     "kind",
+     "status"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The WhatsApp message id, fixed from the start."
+     },
+     "chat": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "sending",
+       "sent",
+       "failed",
+       "canceled"
+      ]
+     },
+     "attempts": {
+      "type": "integer"
+     },
+     "error": {
+      "type": "string"
+     },
+     "idempotencyKey": {
+      "type": "string"
+     },
+     "createdAt": {
+      "type": "integer"
+     },
+     "sentAt": {
+      "type": "integer"
+     }
+    }
+   },
+   "Message": {
+    "type": "object",
+    "required": [
+     "id",
+     "chat",
+     "sender",
+     "fromMe",
+     "kind",
+     "timestamp"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "chat": {
+      "type": "string"
+     },
+     "sender": {
+      "type": "string"
+     },
+     "fromMe": {
+      "type": "boolean"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "text": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "media": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "mimetype, fileName, fileLength, seconds, and url: the API path that downloads it."
+     },
+     "timestamp": {
+      "type": "integer"
+     }
+    }
+   },
+   "Limits": {
+    "type": "object",
+    "properties": {
+     "minGapMs": {
+      "type": "integer",
+      "default": 2000
+     },
+     "maxGapMs": {
+      "type": "integer",
+      "default": 5000
+     },
+     "perMinute": {
+      "type": "integer",
+      "default": 12
+     },
+     "perHour": {
+      "type": "integer",
+      "default": 200
+     },
+     "perDay": {
+      "type": "integer",
+      "default": 1000
+     },
+     "newChatsPerDay": {
+      "type": "integer",
+      "description": "First messages to chats this number never wrote to.",
+      "default": 50
+     }
+    }
+   },
+   "CallSettings": {
+    "type": "object",
+    "properties": {
+     "autoReject": {
+      "type": "boolean",
+      "description": "Reject every one-to-one call as it comes in."
+     },
+     "message": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A text for the caller."
+     }
+    }
+   },
+   "Group": {
+    "type": "object",
+    "description": "A group, with its settings and participants.",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "subject": {
+      "type": "string"
+     },
+     "participants": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    }
+   },
+   "CreateGroup": {
+    "type": "object",
+    "required": [
+     "subject"
+    ],
+    "properties": {
+     "subject": {
+      "type": "string"
+     },
+     "participants": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+       "examples": [
+        "+57 300 123 4567"
+       ]
+      }
+     },
+     "description": {
+      "type": "string"
+     },
+     "announcement": {
+      "type": "boolean",
+      "description": "Only admins send messages."
+     },
+     "locked": {
+      "type": "boolean",
+      "description": "Only admins edit the group's info."
+     },
+     "ephemeral": {
+      "type": "integer",
+      "description": "Disappearing messages, in seconds."
+     },
+     "approvalRequired": {
+      "type": "boolean"
+     }
+    }
+   },
+   "UpdateGroup": {
+    "type": "object",
+    "properties": {
+     "subject": {
+      "type": "string"
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "null clears it."
+     },
+     "announcement": {
+      "type": "boolean"
+     },
+     "locked": {
+      "type": "boolean"
+     },
+     "ephemeral": {
+      "type": "integer",
+      "description": "0 turns disappearing messages off."
+     },
+     "approvalRequired": {
+      "type": "boolean"
+     }
+    }
+   },
+   "StatusUpdate": {
+    "type": "object",
+    "required": [
+     "type"
+    ],
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "text",
+       "image",
+       "video"
+      ]
+     },
+     "text": {
+      "type": "string",
+      "description": "Up to 700 characters."
+     },
+     "backgroundColor": {
+      "type": "string",
+      "description": "#RRGGBB, for text."
+     },
+     "media": {
+      "$ref": "#/components/schemas/MediaSource"
+     },
+     "caption": {
+      "type": "string"
+     },
+     "mimetype": {
+      "type": "string"
+     },
+     "thumbnail": {
+      "type": "string"
+     },
+     "recipients": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid, …@g.us (group), …@newsletter (channel).",
+       "examples": [
+        "+57 300 123 4567"
+       ]
+      },
+      "maxItems": 1000,
+      "description": "Exactly these people. Give this or audience."
+     },
+     "audience": {
+      "type": "string",
+      "description": "The saved contacts, following the status privacy set on the phone.",
+      "enum": [
+       "contacts"
+      ]
+     },
+     "idempotencyKey": {
+      "type": "string",
+      "description": "Repeating a request with the same key returns the first message instead of queuing another."
+     }
+    }
+   },
+   "Channel": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "…@newsletter"
+     },
+     "name": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     }
+    }
+   },
+   "ChannelInput": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "picture": {
+      "$ref": "#/components/schemas/MediaSource"
+     }
+    }
+   },
+   "Account": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "unpaid",
+       "suspended"
+      ]
+     },
+     "maxInstances": {
+      "type": "integer"
+     },
+     "monthlyMessages": {
+      "type": "integer"
+     },
+     "plan": {
+      "type": "string"
+     },
+     "paidUntil": {
+      "type": "integer",
+      "description": "Unix time. Absent if the account does not expire."
+     },
+     "stopsAt": {
+      "type": "integer",
+      "description": "When its numbers disconnect if it does not pay."
+     },
+     "createdAt": {
+      "type": "integer"
+     },
+     "usage": {
+      "type": "object",
+      "properties": {
+       "instances": {
+        "type": "integer"
+       },
+       "messagesThisMonth": {
+        "type": "integer",
+        "description": "Months are UTC."
+       }
+      }
+     }
+    }
+   },
+   "Plan": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "price": {
+      "type": "integer",
+      "description": "Per month, in whole units of the currency."
+     },
+     "currency": {
+      "type": "string"
+     },
+     "maxInstances": {
+      "type": "integer"
+     },
+     "monthlyMessages": {
+      "type": "integer"
+     }
+    }
+   }
+  }
+ }
+}

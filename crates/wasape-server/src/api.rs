@@ -150,13 +150,23 @@ pub fn router(state: AppState) -> Router {
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY));
     Router::new()
         .route("/health", get(|| async { "ok" }))
+        .route(
+            "/openapi.json",
+            get(|| async {
+                (
+                    [
+                        (header::CONTENT_TYPE, "application/json"),
+                        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+                    ],
+                    include_str!("../../../docs/openapi.json"),
+                )
+            }),
+        )
         .route("/signup", post(sign_up))
         .route("/webhooks/bold", post(bold_webhook))
         .route("/contact", post(contact))
-        .route(
-            "/",
-            get(|| async { axum::response::Redirect::temporary("/panel") }),
-        )
+        // Not a redirect: some load balancers check that this answers 200.
+        .route("/", get(panel_page))
         .route("/panel", get(panel_page))
         .route("/panel/{file}", get(panel_file))
         .nest("/v1", v1)

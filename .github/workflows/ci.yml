@@ -31,6 +31,14 @@ jobs:
         env:
           WASAPE_TEST_POSTGRES: postgres://postgres:test@localhost:5432/postgres
 
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install markdown-it-py==4.0.0 openapi-spec-validator==0.7.2
+      - run: python3 site/build.py --check
+      - run: python3 -m openapi_spec_validator docs/openapi.json
+
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

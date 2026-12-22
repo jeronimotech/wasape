@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy a WhatsApp API on Azure Container Apps | wasape</title>
+<meta name="description" content="Run wasape, the open-source WhatsApp API, on Azure Container Apps with Azure Database for PostgreSQL and automatic HTTPS, with the settings that keep its WhatsApp connection alive.">
+<link rel="canonical" href="https://wasape.com/guides/azure-container-apps/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/azure-container-apps/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/azure-container-apps/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/azure-container-apps/">
+<link rel="alternate" type="text/markdown" href="/guides/azure-container-apps/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_CO">
+<meta property="og:title" content="Deploy a WhatsApp API on Azure Container Apps | wasape">
+<meta property="og:description" content="Run wasape, the open-source WhatsApp API, on Azure Container Apps with Azure Database for PostgreSQL and automatic HTTPS, with the settings that keep its WhatsApp connection alive.">
+<meta property="og:url" content="https://wasape.com/guides/azure-container-apps/">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Deploy wasape", "item": "https://wasape.com/guides/"}, {"@type": "ListItem", "position": 3, "name": "Azure, serverless", "item": "https://wasape.com/guides/azure-container-apps/"}]}, {"@type": "TechArticle", "headline": "Deploy a WhatsApp API on Azure Container Apps", "description": "Run wasape, the open-source WhatsApp API, on Azure Container Apps with Azure Database for PostgreSQL and automatic HTTPS, with the settings that keep its WhatsApp connection alive.", "inLanguage": "en", "url": "https://wasape.com/guides/azure-container-apps/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="wasape home"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="/#features">Features</a>
+      <a class="sec" href="/docs/">Documentation</a>
+      <a class="sec" href="/guides/" aria-current=page>Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
+      <a class="lang" href="/es/guias/azure-container-apps/" hreflang="es" lang="es">Español</a>
+      <a href="https://app.wasape.com/panel">Sign in</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>On this page</summary><ul><li><a href="#create-the-database">Create the database</a></li><li><a href="#deploy">Deploy</a></li><li><a href="#link-your-first-number">Link your first number</a></li><li><a href="#update">Update</a></li><li><a href="#remove-everything">Remove everything</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li><li><a href="/guides/">Deploy wasape</a></li></ol></nav>
+    <h1>Deploy a WhatsApp API on Azure Container Apps</h1>
+<p>Container Apps gives you HTTPS and an address, and you manage no servers. Two settings matter for wasape:</p>
+<ul>
+<li><strong>It never sleeps, and runs once</strong> (<code>--min-replicas 1 --max-replicas 1</code>). By default, Container Apps goes down to zero replicas, and wasape keeps a connection to WhatsApp open all the time. More than one replica needs them to call each other, which Container Apps does not document.</li>
+<li><strong>It takes over when updating</strong> (<code>WASAPE_TAKE_OVER=1</code>), so that the new version gets the numbers at once.</li>
+</ul>
+<p>Azure Functions does not work for this: its functions run and end. If you need several servers at once, use <a href="/guides/azure-aks/">AKS</a>.</p>
+<p><strong>You need</strong> the <a href="https://learn.microsoft.com/cli/azure/install-azure-cli">Azure CLI</a>, signed in with <code>az login</code>.</p>
+<h2 id="create-the-database">1. Create the database</h2>
+<pre tabindex="0"><code>LOCATION=eastus
+DB=wasape-$(openssl rand -hex 4)          <span class="c"># the name is unique in all of Azure</span>
+DB_PASSWORD=$(openssl rand -hex 24)
+az group create --name wasape --location $LOCATION
+
+az postgres flexible-server create --resource-group wasape --name $DB --location $LOCATION \
+  --tier Burstable --sku-name Standard_B1ms --storage-size 32 --version 17 \
+  --admin-user wasape --admin-password $DB_PASSWORD --public-access 0.0.0.0
+az postgres flexible-server db create --resource-group wasape --server-name $DB --database-name wasape</code></pre>
+<p><code>--public-access 0.0.0.0</code> lets any service in Azure try to connect, not only yours: what protects the database is its password and TLS. To close it, put the database and Container Apps on a virtual network.</p>
+<h2 id="deploy">2. Deploy</h2>
+<pre tabindex="0"><code>az extension add --name containerapp --upgrade
+az provider register --namespace Microsoft.App --wait
+az provider register --namespace Microsoft.OperationalInsights --wait
+az containerapp env create --name wasape --resource-group wasape --location $LOCATION
+
+WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+az containerapp create --name wasape --resource-group wasape --environment wasape \
+  --image ghcr.io/jeronimotech/wasape:latest \
+  --cpu 0.5 --memory 1Gi --min-replicas 1 --max-replicas 1 \
+  --ingress external --target-port 8080 \
+  --secrets &quot;api-key=$WASAPE_API_KEY&quot; &quot;encryption-key=$WASAPE_ENCRYPTION_KEY&quot; \
+    &quot;database-url=postgres://wasape:$DB_PASSWORD@$DB.postgres.database.azure.com:5432/wasape?sslmode=require&quot; \
+  --env-vars WASAPE_API_KEY=secretref:api-key WASAPE_ENCRYPTION_KEY=secretref:encryption-key \
+    WASAPE_DATABASE_URL=secretref:database-url \
+    WASAPE_ADDR=0.0.0.0:8080 WASAPE_TAKE_OVER=1 WASAPE_PUBLIC_URLS_ONLY=1 \
+  --query properties.configuration.ingress.fqdn --output tsv</code></pre>
+<p>It ends by printing your address.</p>
+<blockquote>
+<p><strong>Keep a copy of both keys somewhere safe.</strong> Without <code>WASAPE_ENCRYPTION_KEY</code>, the database cannot be read and every number has to be linked again.</p>
+</blockquote>
+<h2 id="link-your-first-number">Link your first number</h2>
+<p>Open <code>https://YOUR_ADDRESS/panel</code> and sign in with your <code>WASAPE_API_KEY</code>. Add a number and scan the QR code, or link it with its phone number if WhatsApp is on that same phone.</p>
+<p>Or do it with the API:</p>
+<pre tabindex="0"><code>URL=https://YOUR_ADDRESS
+H=&quot;Authorization: Bearer $WASAPE_API_KEY&quot;
+curl -X POST $URL/v1/instances -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; -d &#x27;{&quot;name&quot;: &quot;sales&quot;}&#x27;
+<span class="c"># With the &quot;id&quot; it returns:</span>
+curl -X POST $URL/v1/instances/$ID/link-code -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;phone&quot;: &quot;+57 300 123 4567&quot;}&#x27;
+<span class="c"># Once linked:</span>
+curl -X POST $URL/v1/instances/$ID/messages -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 765 4321&quot;, &quot;text&quot;: &quot;Hello from wasape&quot;}&#x27;</code></pre>
+<p>The rest is in the <a href="/docs/api/">API reference</a>.</p>
+<blockquote>
+<p><strong>Before you link a number:</strong> wasape is not affiliated with WhatsApp or Meta, and WhatsApp can ban numbers that use unofficial clients. Start with one you can afford to lose, and write only to people who expect it.</p>
+</blockquote>
+<h2 id="update">Update</h2>
+<pre tabindex="0"><code>az containerapp update --name wasape --resource-group wasape \
+  --image ghcr.io/jeronimotech/wasape:VERSION</code></pre>
+<p>Use a <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">published version</a>: Azure does not create a new revision if the image name does not change. The new version takes the numbers in about 15 seconds; meanwhile, messages wait in the queue.</p>
+<h2 id="remove-everything">Remove everything</h2>
+<pre tabindex="0"><code>az group delete --name wasape      <span class="c"># everything in this guide, database included</span></code></pre>
+
+    <p class="checked"><strong>How we checked this.</strong> Commands were checked against the Azure CLI 2.82 and the Azure documentation in December 2026. We have not run this guide from start to end on an Azure subscription.</p>
+    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/guides/azure-container-apps/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/azure-container-apps.md">Suggest a change</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
+  </div>
+</footer>
+</body>
+</html>

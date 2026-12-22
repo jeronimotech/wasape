@@ -1,0 +1,44 @@
+:{$PORT:8080} {
+	@co host wasape.co www.wasape.co
+	redir @co https://wasape.com{uri} permanent
+
+	@www host www.wasape.com
+	redir @www https://wasape.com{uri} permanent
+
+	root * /srv
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+		Strict-Transport-Security "max-age=31536000"
+		Link "</llms.txt>; rel=\"llms-txt\", </openapi.json>; rel=\"service-desc\"; type=\"application/vnd.oai.openapi+json\""
+	}
+
+	# The same page in Markdown, for programs that ask for it.
+	@markdown {
+		header Accept *text/markdown*
+		path */
+		file {path}index.md
+	}
+	rewrite @markdown {path}index.md
+	@documents path /docs/* /guides/* /es/*
+	header @documents Vary Accept
+
+	@text path *.md
+	header @text Content-Type "text/markdown; charset=utf-8"
+	# Search engines should show the page, not its Markdown copy.
+	header @text X-Robots-Tag noindex
+	@open path *.md /llms.txt /llms-full.txt /openapi.json
+	header @open Access-Control-Allow-Origin *
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=3600"
+
+	file_server
+	handle_errors {
+		header Content-Type "text/html; charset=utf-8"
+		respond `<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>wasape</title><link rel="stylesheet" href="/assets/style.css"><main class="wrap" style="padding-block:4rem"><h1>{err.status_code}</h1><p>This page does not exist. / Esta página no existe.</p><p><a href="/">wasape.com</a> / <a href="/es/">wasape.com/es</a></p></main>` {err.status_code}
+	}
+}

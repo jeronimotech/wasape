@@ -3,17 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- build:head -->
 <title>wasape — API de WhatsApp de código abierto en Rust, para alojar tú mismo</title>
 <meta name="description" content="wasape es una API de WhatsApp no oficial y de código abierto, con su propio motor de protocolo escrito desde cero en Rust. Alójala gratis en tu servidor, con muchos números. Sin relación con WhatsApp ni Meta.">
 <link rel="canonical" href="https://wasape.com/es/">
 <link rel="alternate" hreflang="en" href="https://wasape.com/">
 <link rel="alternate" hreflang="es" href="https://wasape.com/es/">
-<link rel="icon" href="../favicon.svg" type="image/svg+xml">
-<meta name="theme-color" content="#2A1F7A">
-<meta property="og:title" content="wasape — API de WhatsApp de código abierto en Rust">
-<meta property="og:description" content="Motor propio escrito desde cero en Rust. API REST, webhooks firmados, muchos números por servidor. No oficial; sin relación con WhatsApp ni Meta.">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="es_CO">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="wasape — API de WhatsApp de código abierto en Rust, para alojar tú mismo">
+<meta property="og:description" content="wasape es una API de WhatsApp no oficial y de código abierto, con su propio motor de protocolo escrito desde cero en Rust. Alójala gratis en tu servidor, con muchos números. Sin relación con WhatsApp ni Meta.">
 <meta property="og:url" content="https://wasape.com/es/">
-<link rel="stylesheet" href="../assets/style.css">
+<meta property="og:image" content="https://wasape.com/assets/og-es.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "WebSite", "@id": "https://wasape.com/#site", "url": "https://wasape.com/", "name": "wasape", "inLanguage": ["en", "es"], "publisher": {"@id": "https://wasape.com/#org"}}, {"@type": "SoftwareApplication", "@id": "https://wasape.com/#software", "name": "wasape", "url": "https://wasape.com/es/", "description": "API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Docker, Kubernetes", "softwareHelp": "https://wasape.com/es/docs/", "license": "https://www.apache.org/licenses/LICENSE-2.0", "isAccessibleForFree": true, "image": "https://wasape.com/assets/og-es.png", "publisher": {"@id": "https://wasape.com/#org"}, "offers": [{"@type": "Offer", "name": "Self-hosted", "price": "0", "priceCurrency": "USD"}, {"@type": "Offer", "name": "wasape cloud Inicial", "price": "19", "priceCurrency": "USD", "url": "https://wasape.com/es/precios/"}, {"@type": "Offer", "name": "wasape cloud Equipo", "price": "59", "priceCurrency": "USD", "url": "https://wasape.com/es/precios/"}]}, {"@type": "SoftwareSourceCode", "name": "wasape", "codeRepository": "https://github.com/jeronimotech/wasape", "programmingLanguage": "Rust", "license": "https://www.apache.org/licenses/LICENSE-2.0"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "¿Me pueden bloquear el número?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. WhatsApp puede restringir o bloquear números que usan clientes no oficiales, y el riesgo sube mucho con envíos masivos o no solicitados, números recién creados y picos repentinos de volumen. El regulador de envíos de wasape marca el ritmo y limita los chats nuevos por día para bajar ese riesgo, pero no lo elimina. Escríbele a gente que espera tus mensajes, calienta los números nuevos poco a poco y no uses un número que no puedas darte el lujo de perder."}}, {"@type": "Question", "name": "¿Es legal? ¿WhatsApp lo permite?", "acceptedAnswer": {"@type": "Answer", "text": "wasape es software independiente, sin relación con WhatsApp ni con Meta. Usar un cliente no oficial puede violar los Términos de Servicio de WhatsApp y, según dónde estés y lo que hagas, también aplican leyes de privacidad, consentimiento y mercadeo (en Colombia, por ejemplo, la de protección de datos personales). No damos asesoría legal. Si necesitas un canal oficialmente autorizado, usa la WhatsApp Business Platform de Meta."}}, {"@type": "Question", "name": "¿Puede hacer o contestar llamadas?", "acceptedAnswer": {"@type": "Answer", "text": "No. Pero sí te avisa con un webhook quién llama y si la llamada se contestó, se rechazó o se perdió, y puede rechazarla por ti con un mensaje para quien llama."}}, {"@type": "Question", "name": "¿Usa la API oficial de WhatsApp Cloud?", "acceptedAnswer": {"@type": "Answer", "text": "No. wasape se conecta como lo hace WhatsApp Web, como un dispositivo vinculado a un teléfono que tiene WhatsApp instalado. Por eso mismo aplica el riesgo de bloqueo de arriba."}}, {"@type": "Question", "name": "¿Por qué escribir un motor nuevo en vez de usar una librería existente?", "acceptedAnswer": {"@type": "Answer", "text": "Para responder por cada línea: un solo código en Rust, seguro en memoria, con licencia clara y un origen documentado en sala limpia, pensado desde el principio para muchos números por servidor."}}, {"@type": "Question", "name": "¿Puedo leer mis mensajes? ¿Dónde quedan mis datos?", "acceptedAnswer": {"@type": "Answer", "text": "Los mensajes van cifrados de extremo a extremo entre dispositivos de WhatsApp, y tu servidor wasape es uno de esos dispositivos: descifra lo que recibe y lo guarda en su base de datos, junto con las claves de sesión. Si defines una llave de cifrado, el contenido de los mensajes y las sesiones quedan cifrados ahí; los números de teléfono, los nombres de contactos y las fechas, no. En tu propio servidor, esos datos se quedan contigo."}}, {"@type": "Question", "name": "¿Está lista para producción?", "acceptedAnswer": {"@type": "Answer", "text": "Todavía no. wasape es muy nueva: lo que está en la lista de arriba funciona con cuentas reales, pero la API puede cambiar y hay detalles por pulir. Pruébala, reporta lo que falle y sigue el repositorio para enterarte de las versiones."}}, {"@type": "Question", "name": "¿Cuánto cuesta?", "acceptedAnswer": {"@type": "Answer", "text": "Correrla tú es gratis: solo pagas tu servidor. wasape cloud, que operamos nosotros, cuesta US$19 al mes por 1 número y 10.000 mensajes, o US$59 por 5 números y 50.000 mensajes. Si necesitas más, escríbenos. Por ahora se entra con invitación."}}, {"@type": "Question", "name": "¿La puedo desplegar en AWS, Azure o Google Cloud?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Hay guías paso a paso para las tres, tanto en contenedores serverless (ECS Express Mode con Fargate, Container Apps, Cloud Run) como en Kubernetes (EKS, AKS, GKE). Tiene que estar siempre encendida, así que no sirven funciones como AWS Lambda."}}, {"@type": "Question", "name": "¿Un agente de IA la puede usar o desplegar?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. La documentación está en llms.txt, en Markdown y como especificación OpenAPI, y hay prompts listos para copiar. El número lo tiene que vincular una persona desde el teléfono."}}]}]}</script>
+<!-- /build -->
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
 <a class="skip" href="#main">Saltar al contenido</a>
@@ -23,11 +39,11 @@
     <a class="brand" href="index.html" aria-label="Inicio de wasape"><img src="../assets/mark.svg" alt="" width="30" height="30">wasape</a>
     <nav class="nav" aria-label="Principal">
       <a class="sec" href="#funciones">Funciones</a>
-      <a class="sec" href="#inicio-rapido">Inicio rápido</a>
-      <a class="sec" href="#api">API</a>
-      <a class="sec" href="#alojamiento">Tu servidor o el nuestro</a>
+      <a class="sec" href="/es/docs/">Documentación</a>
+      <a class="sec" href="/es/guias/">Desplegar</a>
+      <a class="sec" href="/es/precios/">Precios</a>
       <a class="sec" href="#preguntas">Preguntas</a>
-      <a class="lang" href="../index.html" hreflang="en" lang="en">English</a>
+      <a class="lang" href="/" hreflang="en" lang="en">English</a>
       <a href="https://app.wasape.com/panel">Entrar</a>
       <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
     </nav>
@@ -137,10 +153,11 @@
       <div><dt>Vincular</dt><dd>Con un código QR o con el número de teléfono, para cuando WhatsApp está en el mismo celular.</dd></div>
       <div><dt>Envío con calma</dt><dd>Cola persistente y límites por minuto, hora y día para cada número.</dd></div>
       <div><dt>Uno o varios servidores</dt><dd>SQLite para empezar en un minuto. Con Postgres, varios servidores se reparten los números y se relevan solos si uno se cae.</dd></div>
-      <div><dt>Varios clientes</dt><dd>Cuentas separadas, llaves propias, límites por plan y un panel web en español e inglés.</dd></div>
+      <div><dt>Base de datos cifrada</dt><dd>Las sesiones y el contenido de los mensajes se guardan cifrados con una llave que solo tienes tú.</dd></div>
+      <div><dt>Varios clientes</dt><dd>Cuentas separadas, llaves propias, planes que pueden pagar y un panel web en español e inglés.</dd></div>
     </dl>
     <div class="two after">
-      <div><h3>Lo que sigue</h3><p>Cifrado de la base de datos en reposo y una salida a internet distinta para cada número. Las llamadas de voz y video no están en los planes.</p></div>
+      <div><h3>Lo que sigue</h3><p>Una salida a internet distinta para cada número. Las llamadas de voz y video no están en los planes.</p></div>
       <p>Casi todo se ha comprobado con cuentas reales. Las <a href="https://github.com/jeronimotech/wasape/tree/main/specs">notas del protocolo</a> dicen, función por función, qué falta por comprobar.</p>
     </div>
   </div>
@@ -166,7 +183,7 @@
   <div class="wrap">
     <div class="head">
       <h2 id="qs-title">Inicio rápido</h2>
-      <p>Necesitas Rust 1.85 o superior. El servidor guarda todo, incluidas las claves privadas, en un solo archivo SQLite.</p>
+      <p>Desde el código, con Rust 1.85 o superior. Para un servidor, la <a href="/es/guias/docker/">guía de Docker</a> es más corta y trae HTTPS.</p>
     </div>
     <ol class="steps">
       <li><div>
@@ -210,7 +227,7 @@ curl -s <span class="s">"localhost:8080/v1/instances/$ID/qr?format=svg"</span> -
   <div class="wrap">
     <div class="head">
       <h2 id="api-title">La API de un vistazo</h2>
-      <p>JSON sobre HTTP bajo <code>/v1</code>. Autentícate con <code>Authorization: Bearer &lt;clave&gt;</code> o <code>X-Api-Key</code>. Los errores son documentos de problema <a href="https://www.rfc-editor.org/rfc/rfc9457">RFC 9457</a> con un <code>type</code> estable, como <code>instance_not_connected</code> o <code>recipient_not_on_whatsapp</code>. La referencia completa está en <a href="https://github.com/jeronimotech/wasape/blob/main/docs/api.md">docs/api.md</a> (en inglés).</p>
+      <p>JSON sobre HTTP bajo <code>/v1</code>. Autentícate con <code>Authorization: Bearer &lt;clave&gt;</code> o <code>X-Api-Key</code>. Los errores son documentos de problema <a href="https://www.rfc-editor.org/rfc/rfc9457">RFC 9457</a> con un <code>type</code> estable, como <code>instance_not_connected</code> o <code>recipient_not_on_whatsapp</code>. Hay una <a href="/docs/api/">referencia completa</a> (en inglés) y una <a href="/openapi.json">especificación OpenAPI</a>.</p>
     </div>
     <div class="two">
       <div>
@@ -276,37 +293,35 @@ webhook-signature: v1,K5o…=</span>
 <section class="block alt" id="alojamiento" aria-labelledby="hosting-title">
   <div class="wrap">
     <div class="head">
-      <h2 id="hosting-title">Alójala tú o deja que la corramos nosotros</h2>
-      <p>El software es el mismo en los dos casos. Alojarla tú es gratis y lo seguirá siendo.</p>
+      <h2 id="hosting-title">Córrela tú, o déjanosla a nosotros</h2>
+      <p>El programa es el mismo. Correrla tú es gratis y lo seguirá siendo.</p>
     </div>
     <div class="plans">
       <article class="plan self" aria-labelledby="p-self">
-        <h3 id="p-self">En tu servidor</h3>
-        <p class="price">Gratis<small>Código abierto, en tu propia infraestructura</small></p>
+        <h3 id="p-self">En tus servidores</h3>
+        <p class="price">Gratis<small>Código abierto, sin edición "pro"</small></p>
         <ul>
-          <li>Todo el código fuente: MIT o Apache-2.0 para el motor, Apache-2.0 para el servidor</li>
-          <li>Todos los números que tu servidor aguante</li>
-          <li>Tus datos y claves de sesión se quedan en tu máquina</li>
-          <li>Sin telemetría, sin servidor de licencias, sin edición "pro" de pago</li>
-          <li>Tú te encargas de actualizaciones, copias de seguridad y monitoreo</li>
-          <li>Soporte de la comunidad en los issues de GitHub</li>
+          <li>Todas las funciones, y tantos números como aguante tu servidor</li>
+          <li>Tus mensajes y llaves de sesión se quedan contigo, cifrados en tu base de datos</li>
+          <li>Sin telemetría ni servidor de licencias</li>
+          <li>Tú te encargas de las actualizaciones y las copias</li>
         </ul>
-        <div class="actions"><a class="btn primary" href="#inicio-rapido">Ver el inicio rápido</a></div>
+        <p class="where">Guías para <a href="/es/guias/docker/">Docker</a>, AWS (<a href="/es/guias/aws-ecs/">serverless</a>, <a href="/es/guias/aws-eks/">Kubernetes</a>), Azure (<a href="/es/guias/azure-container-apps/">serverless</a>, <a href="/es/guias/azure-aks/">Kubernetes</a>) y Google Cloud (<a href="/es/guias/google-cloud-run/">serverless</a>, <a href="/es/guias/google-gke/">Kubernetes</a>).</p>
+        <div class="actions"><a class="btn primary" href="/es/guias/">Elige dónde desplegarla</a></div>
       </article>
       <article class="plan cloud" aria-labelledby="p-cloud">
         <h3 id="p-cloud">wasape cloud</h3>
-        <p class="price">Por invitación<small>Los precios aún no están definidos</small></p>
+        <p class="price">Desde US$19 al mes<small>Por ahora, con invitación</small></p>
         <ul>
-          <li>wasape administrada, operada y actualizada por quienes la mantienen</li>
+          <li>Nosotros la instalamos, la actualizamos y le hacemos copias</li>
+          <li>1 número y 10.000 mensajes al mes por US$19, o 5 números y 50.000 por US$59</li>
           <li>Un panel web para vincular números, probarlos y manejar tus llaves</li>
-          <li>Nada que instalar, respaldar ni mantener encendido</li>
-          <li>Construida sobre el mismo servidor y la misma API de código abierto</li>
+          <li>Pagas mes a mes, sin cobros automáticos</li>
         </ul>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/jeronimotech/wasape/issues/new?title=Lista%20de%20espera%20wasape%20cloud&amp;body=Quiero%20saber%20cu%C3%A1ndo%20abre%20wasape%20cloud.%0A%0AN%C3%BAmeros%20aproximados%3A%20%0ACaso%20de%20uso%3A%20">Pide una invitación en GitHub</a>
+          <a class="btn primary" href="/es/precios/">Ver planes</a>
           <a class="btn" href="https://app.wasape.com/panel">Entrar</a>
         </div>
-        <p style="margin-top:1rem;font-size:.9rem">Pedirla abre un issue en GitHub. No pongas números de teléfono ni datos privados: es público.</p>
       </article>
     </div>
   </div>
@@ -367,15 +382,23 @@ webhook-signature: v1,K5o…=</span>
       </details>
       <details>
         <summary>¿Puedo leer mis mensajes? ¿Dónde quedan mis datos?</summary>
-        <div><p>Los mensajes van cifrados de extremo a extremo entre dispositivos de WhatsApp, y tu servidor wasape es uno de esos dispositivos: descifra lo que recibe y lo guarda en su base SQLite, junto con las claves de sesión. Si la alojas tú, esos datos nunca salen de tu máquina. Protege ese archivo como si fuera una contraseña.</p></div>
+        <div><p>Los mensajes van cifrados de extremo a extremo entre dispositivos de WhatsApp, y tu servidor wasape es uno de esos dispositivos: descifra lo que recibe y lo guarda en su base de datos, junto con las claves de sesión. Si defines una llave de cifrado, el contenido de los mensajes y las sesiones quedan cifrados ahí; los números de teléfono, los nombres de contactos y las fechas, no. En tu propio servidor, esos datos se quedan contigo.</p></div>
       </details>
       <details>
         <summary>¿Está lista para producción?</summary>
         <div><p>Todavía no. wasape es muy nueva: lo que está en la lista de arriba funciona con cuentas reales, pero la API puede cambiar y hay detalles por pulir. Pruébala, reporta lo que falle y sigue el repositorio para enterarte de las versiones.</p></div>
       </details>
       <details>
-        <summary>¿Cuándo abre wasape cloud y cuánto va a costar?</summary>
-        <div><p>Ya funciona, por invitación. El precio todavía no está definido. <a href="https://github.com/jeronimotech/wasape/issues/new?title=Lista%20de%20espera%20wasape%20cloud">Únete a la lista de espera en GitHub</a> y te escribimos ahí cuando haya un cupo.</p></div>
+        <summary>¿Cuánto cuesta?</summary>
+        <div><p>Correrla tú es gratis: solo pagas tu servidor. wasape cloud, que operamos nosotros, cuesta US$19 al mes por 1 número y 10.000 mensajes, o US$59 por 5 números y 50.000 mensajes. Si necesitas más, <a href="/es/precios/#contacto">escríbenos</a>. Por ahora se entra con invitación.</p></div>
+      </details>
+      <details>
+        <summary>¿La puedo desplegar en AWS, Azure o Google Cloud?</summary>
+        <div><p>Sí. Hay <a href="/es/guias/">guías paso a paso</a> para las tres, tanto en contenedores serverless (ECS Express Mode con Fargate, Container Apps, Cloud Run) como en Kubernetes (EKS, AKS, GKE). Tiene que estar siempre encendida, así que no sirven funciones como AWS Lambda.</p></div>
+      </details>
+      <details>
+        <summary>¿Un agente de IA la puede usar o desplegar?</summary>
+        <div><p>Sí. La documentación está en <a href="/llms.txt">llms.txt</a>, en Markdown y como <a href="/openapi.json">especificación OpenAPI</a>, y hay <a href="/es/docs/agentes/">prompts listos para copiar</a>. El número lo tiene que vincular una persona desde el teléfono.</p></div>
       </details>
     </div>
   </div>
@@ -383,34 +406,41 @@ webhook-signature: v1,K5o…=</span>
 
 </main>
 
+<!-- build:footer -->
 <footer>
   <div class="wrap">
     <div class="cols">
       <div>
-        <a class="brand" href="index.html"><img src="../assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <a class="brand" href="/es/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
         <p>API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.</p>
       </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Desplegar wasape</h2>
+        <ul>
+          <li><a href="/es/guias/docker/">Docker, cualquier servidor</a></li>
+          <li><a href="/es/guias/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/es/guias/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/es/guias/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/es/guias/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/es/guias/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/es/guias/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
       <nav aria-labelledby="f-proj">
         <h2 id="f-proj">Proyecto</h2>
         <ul>
+          <li><a href="/es/docs/">Documentación</a></li>
+          <li><a href="/docs/api/">Referencia de la API (en inglés)</a></li>
+          <li><a href="/es/docs/agentes/">Para agentes de IA</a></li>
           <li><a href="https://github.com/jeronimotech/wasape">Código fuente</a></li>
-          <li><a href="https://github.com/jeronimotech/wasape/blob/main/docs/api.md">Referencia de la API</a></li>
-          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Especificaciones del protocolo</a></li>
-          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
-          <li><a href="https://github.com/jeronimotech/wasape/blob/main/CONTRIBUTING.md">Cómo contribuir</a></li>
-        </ul>
-      </nav>
-      <nav aria-labelledby="f-lic">
-        <h2 id="f-lic">Licencia</h2>
-        <ul>
-          <li><a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-MIT">Licencia MIT</a></li>
-          <li><a href="https://github.com/jeronimotech/wasape/blob/main/LICENSE-APACHE">Licencia Apache 2.0</a></li>
-          <li><a href="../index.html" hreflang="en" lang="en">Read in English</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Notas del protocolo</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Reportes</a></li>
         </ul>
       </nav>
     </div>
-    <p class="legal">wasape es un proyecto no oficial. No tiene relación con WhatsApp LLC ni con Meta Platforms, Inc., ni cuenta con su respaldo o patrocinio. "WhatsApp" es una marca registrada de WhatsApp LLC y aquí se menciona solo para describir compatibilidad. Usar clientes no oficiales puede violar los Términos de Servicio de WhatsApp y hacer que te bloqueen el número; tú respondes por el uso que le des a este software. Los crates del motor son MIT o Apache-2.0; el servidor es Apache-2.0.</p>
+    <p class="legal">wasape es un proyecto no oficial. No tiene relación con WhatsApp LLC ni con Meta Platforms, Inc., ni cuenta con su respaldo o patrocinio. "WhatsApp" es una marca registrada de WhatsApp LLC, usada aquí solo para describir compatibilidad. Usar clientes no oficiales puede violar los Términos de Servicio de WhatsApp y hacer que bloqueen tus números; tú respondes por el uso que le des.</p>
   </div>
 </footer>
+<!-- /build -->
 </body>
 </html>

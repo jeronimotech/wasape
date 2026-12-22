@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy a WhatsApp API on Azure Kubernetes Service (AKS) | wasape</title>
+<meta name="description" content="Run wasape, the open-source WhatsApp API, on AKS with Azure Database for PostgreSQL, two pods that take over from each other, and HTTPS through the Gateway API.">
+<link rel="canonical" href="https://wasape.com/guides/azure-aks/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/azure-aks/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/azure-aks/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/azure-aks/">
+<link rel="alternate" type="text/markdown" href="/guides/azure-aks/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_CO">
+<meta property="og:title" content="Deploy a WhatsApp API on Azure Kubernetes Service (AKS) | wasape">
+<meta property="og:description" content="Run wasape, the open-source WhatsApp API, on AKS with Azure Database for PostgreSQL, two pods that take over from each other, and HTTPS through the Gateway API.">
+<meta property="og:url" content="https://wasape.com/guides/azure-aks/">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Deploy wasape", "item": "https://wasape.com/guides/"}, {"@type": "ListItem", "position": 3, "name": "Azure, Kubernetes", "item": "https://wasape.com/guides/azure-aks/"}]}, {"@type": "TechArticle", "headline": "Deploy a WhatsApp API on Azure Kubernetes Service (AKS)", "description": "Run wasape, the open-source WhatsApp API, on AKS with Azure Database for PostgreSQL, two pods that take over from each other, and HTTPS through the Gateway API.", "inLanguage": "en", "url": "https://wasape.com/guides/azure-aks/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="wasape home"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="/#features">Features</a>
+      <a class="sec" href="/docs/">Documentation</a>
+      <a class="sec" href="/guides/" aria-current=page>Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
+      <a class="lang" href="/es/guias/azure-aks/" hreflang="es" lang="es">Español</a>
+      <a href="https://app.wasape.com/panel">Sign in</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>On this page</summary><ul><li><a href="#create-the-cluster">Create the cluster</a></li><li><a href="#create-the-database">Create the database</a></li><li><a href="#install-wasape">Install wasape</a></li><li><a href="#open-it-to-the-internet-with-https">Open it to the internet, with HTTPS</a></li><li><a href="#link-your-first-number">Link your first number</a></li><li><a href="#update">Update</a></li><li><a href="#remove-everything">Remove everything</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li><li><a href="/guides/">Deploy wasape</a></li></ol></nav>
+    <h1>Deploy a WhatsApp API on Azure Kubernetes Service (AKS)</h1>
+<p>This suits you if your systems already live in AKS, or if you want several wasape servers at once. If not, <a href="/guides/azure-container-apps/">Container Apps</a> has less to look after.</p>
+<p>It uses the Gateway API because Azure stopped supporting its managed NGINX ingress after November 2026.</p>
+<p><strong>You need</strong> the <a href="https://learn.microsoft.com/cli/azure/install-azure-cli">Azure CLI</a> 2.86 or newer, kubectl, <a href="https://helm.sh/docs/intro/install/">Helm</a>, and a domain.</p>
+<h2 id="create-the-cluster">Create the cluster</h2>
+<pre tabindex="0"><code>LOCATION=eastus
+az group create --name wasape --location $LOCATION
+az aks create --resource-group wasape --name wasape --node-count 2 --generate-ssh-keys \
+  --enable-gateway-api --enable-app-routing-istio
+az aks get-credentials --resource-group wasape --name wasape</code></pre>
+<h2 id="create-the-database">Create the database</h2>
+<pre tabindex="0"><code>DB=wasape-$(openssl rand -hex 4)          <span class="c"># the name is unique in all of Azure</span>
+DB_PASSWORD=$(openssl rand -hex 24)
+az postgres flexible-server create --resource-group wasape --name $DB --location $LOCATION \
+  --tier Burstable --sku-name Standard_B1ms --storage-size 32 --version 17 \
+  --admin-user wasape --admin-password $DB_PASSWORD --public-access 0.0.0.0
+az postgres flexible-server db create --resource-group wasape --server-name $DB --database-name wasape
+DB_HOST=$DB.postgres.database.azure.com</code></pre>
+<p><code>--public-access 0.0.0.0</code> lets any service in Azure try to connect, not only yours: what protects the database is its password and TLS. To close it, use <a href="https://learn.microsoft.com/azure/postgresql/flexible-server/concepts-networking-private">private access</a>.</p>
+<h2 id="install-wasape">Install wasape</h2>
+<pre tabindex="0"><code>WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+kubectl create secret generic wasape \
+  --from-literal=WASAPE_API_KEY=&quot;$WASAPE_API_KEY&quot; \
+  --from-literal=WASAPE_ENCRYPTION_KEY=&quot;$WASAPE_ENCRYPTION_KEY&quot; \
+  --from-literal=WASAPE_DATABASE_URL=&quot;postgres://wasape:$DB_PASSWORD@$DB_HOST:5432/wasape?sslmode=require&quot;
+
+kubectl apply -f https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/kubernetes/wasape.yaml
+kubectl rollout status deployment/wasape</code></pre>
+<blockquote>
+<p><strong>Keep a copy of both keys somewhere safe.</strong> Without <code>WASAPE_ENCRYPTION_KEY</code>, the database cannot be read and every number has to be linked again.</p>
+</blockquote>
+<p><a href="https://github.com/jeronimotech/wasape/blob/main/deploy/kubernetes/wasape.yaml">The manifest</a> runs two pods, without root and with a read-only disk. Each number runs in one pod at a time. The pods find each other through the database, pass requests on to the pod that has the number, and take over from each other if one fails. If you use network policies, allow port 8080 between them.</p>
+<h2 id="open-it-to-the-internet-with-https">Open it to the internet, with HTTPS</h2>
+<p>cert-manager gets a free Let's Encrypt certificate and renews it:</p>
+<pre tabindex="0"><code>helm install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+  --namespace cert-manager --create-namespace --set crds.enabled=true \
+  --set config.apiVersion=controller.config.cert-manager.io/v1alpha1 \
+  --set config.kind=ControllerConfiguration --set config.enableGatewayAPI=true
+
+DOMAIN=wasape.example.com
+kubectl apply -f - &lt;&lt;END
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: letsencrypt}
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef: {name: letsencrypt}
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs: [{name: wasape, namespace: default, kind: Gateway}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: wasape
+  annotations: {cert-manager.io/cluster-issuer: letsencrypt}
+spec:
+  gatewayClassName: approuting-istio
+  listeners:
+    - {name: http, port: 80, protocol: HTTP}
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: $DOMAIN
+      tls: {mode: Terminate, certificateRefs: [{name: wasape-tls}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: wasape}
+spec:
+  parentRefs: [{name: wasape, sectionName: https}]
+  hostnames: [&quot;$DOMAIN&quot;]
+  rules:
+    - backendRefs: [{name: wasape, port: 80}]
+END
+kubectl get gateway wasape</code></pre>
+<p>Point your domain, with an A record, to the address in the <code>ADDRESS</code> column. The certificate arrives a few minutes later: <code>kubectl get certificate</code>.</p>
+<h2 id="link-your-first-number">Link your first number</h2>
+<p>Open <code>https://YOUR_ADDRESS/panel</code> and sign in with your <code>WASAPE_API_KEY</code>. Add a number and scan the QR code, or link it with its phone number if WhatsApp is on that same phone.</p>
+<p>Or do it with the API:</p>
+<pre tabindex="0"><code>URL=https://YOUR_ADDRESS
+H=&quot;Authorization: Bearer $WASAPE_API_KEY&quot;
+curl -X POST $URL/v1/instances -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; -d &#x27;{&quot;name&quot;: &quot;sales&quot;}&#x27;
+<span class="c"># With the &quot;id&quot; it returns:</span>
+curl -X POST $URL/v1/instances/$ID/link-code -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;phone&quot;: &quot;+57 300 123 4567&quot;}&#x27;
+<span class="c"># Once linked:</span>
+curl -X POST $URL/v1/instances/$ID/messages -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 765 4321&quot;, &quot;text&quot;: &quot;Hello from wasape&quot;}&#x27;</code></pre>
+<p>The rest is in the <a href="/docs/api/">API reference</a>.</p>
+<blockquote>
+<p><strong>Before you link a number:</strong> wasape is not affiliated with WhatsApp or Meta, and WhatsApp can ban numbers that use unofficial clients. Start with one you can afford to lose, and write only to people who expect it.</p>
+</blockquote>
+<h2 id="update">Update</h2>
+<pre tabindex="0"><code>kubectl rollout restart deployment/wasape</code></pre>
+<p>A new pod starts before an old one leaves, and the old one hands its numbers over. In production, put a <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">published version</a> in the manifest instead of <code>latest</code>, so that you choose when to update.</p>
+<h2 id="remove-everything">Remove everything</h2>
+<pre tabindex="0"><code>az group delete --name wasape      <span class="c"># everything in this guide, database included</span></code></pre>
+
+    <p class="checked"><strong>How we checked this.</strong> We ran the wasape manifest on a Kubernetes cluster with Postgres. The Azure commands were checked against its documentation in December 2026, but not run from start to end on a subscription.</p>
+    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/guides/azure-aks/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/azure-aks.md">Suggest a change</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
+  </div>
+</footer>
+</body>
+</html>

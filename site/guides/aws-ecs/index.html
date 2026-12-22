@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy a WhatsApp API on AWS without servers (ECS Express Mode and Fargate) | wasape</title>
+<meta name="description" content="Run wasape, the open-source WhatsApp API, on AWS Fargate with ECS Express Mode, RDS for PostgreSQL, HTTPS and two tasks that take over from each other.">
+<link rel="canonical" href="https://wasape.com/guides/aws-ecs/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/aws-ecs/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/aws-ecs/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/aws-ecs/">
+<link rel="alternate" type="text/markdown" href="/guides/aws-ecs/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_CO">
+<meta property="og:title" content="Deploy a WhatsApp API on AWS without servers (ECS Express Mode and Fargate) | wasape">
+<meta property="og:description" content="Run wasape, the open-source WhatsApp API, on AWS Fargate with ECS Express Mode, RDS for PostgreSQL, HTTPS and two tasks that take over from each other.">
+<meta property="og:url" content="https://wasape.com/guides/aws-ecs/">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Deploy wasape", "item": "https://wasape.com/guides/"}, {"@type": "ListItem", "position": 3, "name": "AWS, serverless", "item": "https://wasape.com/guides/aws-ecs/"}]}, {"@type": "TechArticle", "headline": "Deploy a WhatsApp API on AWS without servers (ECS Express Mode and Fargate)", "description": "Run wasape, the open-source WhatsApp API, on AWS Fargate with ECS Express Mode, RDS for PostgreSQL, HTTPS and two tasks that take over from each other.", "inLanguage": "en", "url": "https://wasape.com/guides/aws-ecs/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="wasape home"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="/#features">Features</a>
+      <a class="sec" href="/docs/">Documentation</a>
+      <a class="sec" href="/guides/" aria-current=page>Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
+      <a class="lang" href="/es/guias/aws-ecs/" hreflang="es" lang="es">Español</a>
+      <a href="https://app.wasape.com/panel">Sign in</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>On this page</summary><ul><li><a href="#create-the-database">Create the database</a></li><li><a href="#store-the-secrets">Store the secrets</a></li><li><a href="#create-the-roles">Create the roles</a></li><li><a href="#create-the-service">Create the service</a></li><li><a href="#let-the-tasks-reach-each-other">Let the tasks reach each other</a></li><li><a href="#link-your-first-number">Link your first number</a></li><li><a href="#update">Update</a></li><li><a href="#remove-everything">Remove everything</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li><li><a href="/guides/">Deploy wasape</a></li></ol></nav>
+    <h1>Deploy a WhatsApp API on AWS without servers (ECS Express Mode and Fargate)</h1>
+<p>ECS Express Mode runs the container on Fargate and sets up the load balancer, the HTTPS address and the logs. You manage no servers. It is also what AWS recommends instead of App Runner, which no longer takes new customers.</p>
+<p><strong>You need</strong> the <a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html">AWS CLI</a> 2.34 or newer, signed in with permission to create roles, and a default VPC in your region.</p>
+<p><strong>Why not Lambda?</strong> wasape keeps a connection to WhatsApp open all the time, so it needs a process that never sleeps. Fargate gives it one.</p>
+<h2 id="create-the-database">1. Create the database</h2>
+<pre tabindex="0"><code>export AWS_REGION=us-east-1
+VPC=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query &#x27;Vpcs[0].VpcId&#x27; --output text)
+CIDR=$(aws ec2 describe-vpcs --vpc-ids $VPC --query &#x27;Vpcs[0].CidrBlock&#x27; --output text)
+
+DB_SG=$(aws ec2 create-security-group --group-name wasape-db --description &quot;wasape database&quot; \
+  --vpc-id $VPC --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id $DB_SG --protocol tcp --port 5432 --cidr $CIDR
+
+DB_PASSWORD=$(openssl rand -hex 24)
+aws rds create-db-instance --db-instance-identifier wasape \
+  --engine postgres --db-instance-class db.t4g.micro \
+  --allocated-storage 20 --storage-type gp3 --storage-encrypted \
+  --db-name wasape --master-username wasape --master-user-password $DB_PASSWORD \
+  --backup-retention-period 7 --no-publicly-accessible --vpc-security-group-ids $DB_SG
+aws rds wait db-instance-available --db-instance-identifier wasape   <span class="c"># several minutes</span>
+DB_HOST=$(aws rds describe-db-instances --db-instance-identifier wasape \
+  --query &#x27;DBInstances[0].Endpoint.Address&#x27; --output text)</code></pre>
+<p>Only machines inside your VPC can reach it.</p>
+<h2 id="store-the-secrets">2. Store the secrets</h2>
+<pre tabindex="0"><code>WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+put() { aws ssm put-parameter --type SecureString --name &quot;/wasape/$1&quot; --value &quot;$2&quot;; }
+put API_KEY &quot;$WASAPE_API_KEY&quot;
+put ENCRYPTION_KEY &quot;$WASAPE_ENCRYPTION_KEY&quot;
+put DATABASE_URL &quot;postgres://wasape:$DB_PASSWORD@$DB_HOST:5432/wasape?sslmode=require&quot;</code></pre>
+<blockquote>
+<p><strong>Keep a copy of both keys somewhere safe.</strong> Without <code>WASAPE_ENCRYPTION_KEY</code>, the database cannot be read and every number has to be linked again.</p>
+</blockquote>
+<h2 id="create-the-roles">3. Create the roles</h2>
+<p>One lets ECS start the container and read those secrets. The other lets it manage the load balancer.</p>
+<pre tabindex="0"><code>trust() { echo &#x27;{&quot;Version&quot;:&quot;2012-10-17&quot;,&quot;Statement&quot;:[{&quot;Effect&quot;:&quot;Allow&quot;,&quot;Principal&quot;:{&quot;Service&quot;:&quot;&#x27;$1&#x27;&quot;},&quot;Action&quot;:&quot;sts:AssumeRole&quot;}]}&#x27;; }
+MANAGED=arn:aws:iam::aws:policy/service-role
+
+aws iam create-role --role-name wasapeExecution --assume-role-policy-document &quot;$(trust ecs-tasks.amazonaws.com)&quot;
+aws iam attach-role-policy --role-name wasapeExecution --policy-arn $MANAGED/AmazonECSTaskExecutionRolePolicy
+aws iam put-role-policy --role-name wasapeExecution --policy-name wasape-secrets --policy-document \
+  &#x27;{&quot;Version&quot;:&quot;2012-10-17&quot;,&quot;Statement&quot;:[{&quot;Effect&quot;:&quot;Allow&quot;,&quot;Action&quot;:&quot;ssm:GetParameters&quot;,&quot;Resource&quot;:&quot;arn:aws:ssm:*:*:parameter/wasape/*&quot;}]}&#x27;
+
+aws iam create-role --role-name wasapeInfrastructure --assume-role-policy-document &quot;$(trust ecs.amazonaws.com)&quot;
+aws iam attach-role-policy --role-name wasapeInfrastructure \
+  --policy-arn $MANAGED/AmazonECSInfrastructureRoleforExpressGatewayServices</code></pre>
+<h2 id="create-the-service">4. Create the service</h2>
+<pre tabindex="0"><code>ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+cat &gt; container.json &lt;&lt;END
+{
+  &quot;image&quot;: &quot;ghcr.io/jeronimotech/wasape:latest&quot;,
+  &quot;containerPort&quot;: 8080,
+  &quot;environment&quot;: [
+    {&quot;name&quot;: &quot;WASAPE_ADDR&quot;, &quot;value&quot;: &quot;0.0.0.0:8080&quot;},
+    {&quot;name&quot;: &quot;WASAPE_PUBLIC_URLS_ONLY&quot;, &quot;value&quot;: &quot;1&quot;}
+  ],
+  &quot;secrets&quot;: [
+    {&quot;name&quot;: &quot;WASAPE_API_KEY&quot;, &quot;valueFrom&quot;: &quot;arn:aws:ssm:$AWS_REGION:$ACCOUNT:parameter/wasape/API_KEY&quot;},
+    {&quot;name&quot;: &quot;WASAPE_ENCRYPTION_KEY&quot;, &quot;valueFrom&quot;: &quot;arn:aws:ssm:$AWS_REGION:$ACCOUNT:parameter/wasape/ENCRYPTION_KEY&quot;},
+    {&quot;name&quot;: &quot;WASAPE_DATABASE_URL&quot;, &quot;valueFrom&quot;: &quot;arn:aws:ssm:$AWS_REGION:$ACCOUNT:parameter/wasape/DATABASE_URL&quot;}
+  ]
+}
+END
+aws ecs create-cluster --cluster-name wasape
+SERVICE=$(aws ecs create-express-gateway-service --service-name wasape --cluster wasape \
+  --primary-container file://container.json \
+  --execution-role-arn arn:aws:iam::$ACCOUNT:role/wasapeExecution \
+  --infrastructure-role-arn arn:aws:iam::$ACCOUNT:role/wasapeInfrastructure \
+  --health-check-path /health --cpu 512 --memory 1024 \
+  --scaling-target minTaskCount=2,maxTaskCount=2 \
+  --query service.serviceArn --output text)</code></pre>
+<p>Two tasks are enough for the service to go on if one fails. More tasks do not speed up numbers that are already running, so scaling by CPU does not help here.</p>
+<h2 id="let-the-tasks-reach-each-other">5. Let the tasks reach each other</h2>
+<p>Each number runs in one task, which answers for it. When a request lands on the other task, it passes the request on, so the two must be able to talk:</p>
+<pre tabindex="0"><code>SG=$(aws ecs describe-express-gateway-service --service-arn $SERVICE \
+  --query &#x27;service.activeConfigurations[0].networkConfiguration.securityGroups[0]&#x27; --output text)
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 8080 --source-group $SG</code></pre>
+<p>Without this rule, some requests answer <code>503 moving</code>.</p>
+<p>Your address:</p>
+<pre tabindex="0"><code>aws ecs describe-express-gateway-service --service-arn $SERVICE \
+  --query &#x27;service.activeConfigurations[0].ingressPaths[0].endpoint&#x27; --output text</code></pre>
+<h2 id="link-your-first-number">Link your first number</h2>
+<p>Open <code>https://YOUR_ADDRESS/panel</code> and sign in with your <code>WASAPE_API_KEY</code>. Add a number and scan the QR code, or link it with its phone number if WhatsApp is on that same phone.</p>
+<p>Or do it with the API:</p>
+<pre tabindex="0"><code>URL=https://YOUR_ADDRESS
+H=&quot;Authorization: Bearer $WASAPE_API_KEY&quot;
+curl -X POST $URL/v1/instances -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; -d &#x27;{&quot;name&quot;: &quot;sales&quot;}&#x27;
+<span class="c"># With the &quot;id&quot; it returns:</span>
+curl -X POST $URL/v1/instances/$ID/link-code -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;phone&quot;: &quot;+57 300 123 4567&quot;}&#x27;
+<span class="c"># Once linked:</span>
+curl -X POST $URL/v1/instances/$ID/messages -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 765 4321&quot;, &quot;text&quot;: &quot;Hello from wasape&quot;}&#x27;</code></pre>
+<p>The rest is in the <a href="/docs/api/">API reference</a>.</p>
+<blockquote>
+<p><strong>Before you link a number:</strong> wasape is not affiliated with WhatsApp or Meta, and WhatsApp can ban numbers that use unofficial clients. Start with one you can afford to lose, and write only to people who expect it.</p>
+</blockquote>
+<h2 id="update">Update</h2>
+<p><code>aws ecs update-express-gateway-service --service-arn $SERVICE --primary-container file://container.json</code> starts new tasks with the current image. The ones that leave hand their numbers over first. In production, replace <code>latest</code> with a <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">published version</a>, so that you choose when to update.</p>
+<h2 id="remove-everything">Remove everything</h2>
+<pre tabindex="0"><code>aws ecs delete-express-gateway-service --service-arn $SERVICE
+aws rds delete-db-instance --db-instance-identifier wasape --final-db-snapshot-identifier wasape-final</code></pre>
+<p>Then delete the <code>/wasape/</code> parameters, the two roles and the <code>wasape-db</code> security group.</p>
+
+    <p class="checked"><strong>How we checked this.</strong> Commands were checked against the AWS CLI 2.34 and the AWS documentation in December 2026. We have not run this guide from start to end on an AWS account.</p>
+    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/guides/aws-ecs/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/aws-ecs.md">Suggest a change</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
+  </div>
+</footer>
+</body>
+</html>
