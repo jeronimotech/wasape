@@ -3568,6 +3568,15 @@
          "acceptTerms": {
           "type": "boolean",
           "description": "Required where GET /signup gives a termsUrl."
+         },
+         "lang": {
+          "type": "string",
+          "enum": [
+           "es",
+           "en"
+          ],
+          "default": "es",
+          "description": "The language of our emails."
          }
         }
        }

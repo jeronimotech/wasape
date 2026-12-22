@@ -51,10 +51,10 @@ Podemos suspender de inmediato una cuenta que incumpla el punto 4. Te diremos el
 
 | Momento | Qué ocurre |
 |---|---|
-| 5 días antes de vencer | Te avisamos en el panel y por tus webhooks |
+| 5 días antes de vencer | Te avisamos por correo, en el panel y por tus webhooks |
 | Los 5 días siguientes al vencimiento | Todo sigue funcionando |
 | Después | Tus números se desconectan. Siguen vinculados y vuelven al pagar |
-| 90 días después del vencimiento | **Se borran tus números, sus mensajes y sus contactos. No se pueden recuperar** |
+| 90 días después del vencimiento | **Se borran tus números, sus mensajes y sus contactos. No se pueden recuperar.** Te avisamos por correo una semana antes |
 
 ## 8. Disponibilidad
 

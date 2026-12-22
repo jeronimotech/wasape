@@ -33,6 +33,7 @@ Solo para prestar el servicio: entregar y recibir mensajes, mostrarle su histori
 
 - Los servidores y la base de datos están en Estados Unidos, en la infraestructura de Railway.
 - Los pagos los procesa Bold.
+- Los correos sobre tu cuenta los envía Resend, una empresa de Estados Unidos.
 - Los mensajes viajan por WhatsApp, que tiene sus propias políticas.
 
 Al aceptar esta política autorizas esa transmisión de datos fuera de Colombia, necesaria para prestar el servicio.

@@ -29,6 +29,8 @@ const TABLES: &[&str] = &[
     "calls",
     "payments",
     "leads",
+    "emails",
+    "notices",
 ];
 
 /// Copies the database at `path`, all or nothing. Does nothing if the

@@ -22,6 +22,9 @@
 //!   `BOLD_API_KEY`, `BOLD_WEBHOOK_SECRET` and `WASAPE_PUBLIC_URL`. See
 //!   docs/api.md.
 //! - `WASAPE_SITE_URL`: a website whose contact form posts to `/contact`.
+//! - `RESEND_API_KEY`: emails about accounts, through Resend. It also needs
+//!   `WASAPE_MAIL_FROM` and `WASAPE_PUBLIC_URL`; `WASAPE_MAIL_REPLY_TO` and
+//!   `WASAPE_OPERATOR_EMAIL` are optional. See docs/api.md.
 //! - `WASAPE_TERMS_URL`: terms of service that new accounts must accept.
 //! - `RUST_LOG` (default `info`)
 
@@ -118,6 +121,10 @@ async fn main() -> Result<()> {
     tokio::spawn(manager.clone().supervise());
     tokio::spawn(webhooks::dispatcher(pool.clone()));
 
+    if let Some(m) = wasape_server::mail::Mail::from_env()? {
+        m.install();
+        tokio::spawn(wasape_server::mail::dispatcher(pool.clone()));
+    }
     let billing = Billing::from_env()?.map(Arc::new);
     if let Some(b) = &billing {
         tracing::info!(plans = b.plans.len(), "charging with Bold");

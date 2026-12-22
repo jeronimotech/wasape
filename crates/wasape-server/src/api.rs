@@ -2487,6 +2487,9 @@ struct SignUp {
     /// Whether the person accepts the terms, where there are some.
     #[serde(default, rename = "acceptTerms")]
     accept_terms: bool,
+    /// `es` or `en`: the language of our emails.
+    #[serde(default)]
+    lang: String,
 }
 
 /// What a person has to accept to open an account.
@@ -2520,6 +2523,7 @@ async fn sign_up(
         &name,
         &email,
         input.accept_terms,
+        if input.lang == "en" { "en" } else { "es" },
     )
     .await?
     .ok_or_else(|| {
@@ -2529,6 +2533,9 @@ async fn sign_up(
             "this invitation is not valid, was used, or has expired",
         )
     })?;
+    if let Err(e) = crate::mail::to_account(&state.pool, &a.id, crate::mail::welcome).await {
+        tracing::error!("welcome email: {e:#}");
+    }
     let mut v = account_json(&state.pool, &a).await?;
     v["key"] = json!(key);
     Ok((StatusCode::CREATED, Json(v)))
@@ -2788,6 +2795,16 @@ async fn contact(
     .execute(&state.pool)
     .await?;
     tracing::info!("someone wrote from the website: GET /v1/admin/leads");
+    let letter = crate::mail::lead(
+        &name,
+        &email,
+        &cut(&f.company, 200),
+        &cut(&f.numbers, 40),
+        &cut(&f.message, 4000),
+    );
+    if let Err(e) = crate::mail::to_operator(&state.pool, &email, letter).await {
+        tracing::error!("telling the operator: {e:#}");
+    }
     Ok(done)
 }
 

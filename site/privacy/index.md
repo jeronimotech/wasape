@@ -33,6 +33,7 @@ Only to provide the service: delivering and receiving messages, showing customer
 
 - The servers and the database are in the United States, on Railway's infrastructure.
 - Payments are processed by Bold.
+- Emails about your account are sent by Resend, a company in the United States.
 - Messages travel through WhatsApp, which has its own policies.
 
 By accepting this policy you authorize that transfer of data outside Colombia, which the service needs.

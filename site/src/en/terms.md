@@ -51,10 +51,10 @@ We may suspend at once an account that breaks point 4. We will tell you why at y
 
 | When | What happens |
 |---|---|
-| 5 days before the end | We tell you in the panel and through your webhooks |
+| 5 days before the end | We tell you by email, in the panel and through your webhooks |
 | The 5 days after it | Everything goes on working |
 | After that | Your numbers disconnect. They stay linked, and come back when you pay |
-| 90 days after the end | **Your numbers, their messages and their contacts are deleted. They cannot be recovered** |
+| 90 days after the end | **Your numbers, their messages and their contacts are deleted. They cannot be recovered.** We tell you by email a week before |
 
 ## 8. Availability
 

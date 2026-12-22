@@ -17,6 +17,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 use crate::db::{now, query, query_as, Pool};
+use crate::mail::{self, Moment};
 
 const DAY: i64 = 86_400;
 /// What one payment buys.
@@ -28,6 +29,8 @@ const NOTICE: i64 = 5 * DAY;
 /// How long after its time runs out an unpaid account keeps its numbers and
 /// their messages.
 pub const KEEP: i64 = 90 * DAY;
+/// How long before erasing them we say so for the last time.
+const LAST_CALL: i64 = 7 * DAY;
 /// How long a payment link works.
 const LINK_LIFE: i64 = DAY;
 
@@ -320,6 +323,17 @@ fn extend(t: i64, until: Option<i64>, old: Option<i64>, new: i64, days: i64) -> 
     t + left + days * DAY
 }
 
+/// What people call a plan. Ours are known; others go by their id.
+fn plan_name(id: &str, es: bool) -> &str {
+    match (id, es) {
+        ("starter", true) => "Inicial",
+        ("starter", false) => "Starter",
+        ("team", true) => "Equipo",
+        ("team", false) => "Team",
+        _ => id,
+    }
+}
+
 /// Records how a payment ended. The same news may come several times, from
 /// the webhook, its retries and our own questions: only the first counts.
 pub async fn settle(
@@ -337,12 +351,12 @@ pub async fn settle(
         Outcome::Expired => ("expired", "'pending', 'rejected'"),
         Outcome::Voided => ("voided", "'approved'"),
     };
-    type Row = (String, String, i64, i64, i64, i64);
+    type Row = (String, String, i64, i64, i64, i64, String);
     let changed: Option<Row> = query_as(&format!(
         "UPDATE payments SET status = ?1, provider_id = COALESCE(?2, provider_id),
              paid_at = CASE WHEN ?1 = 'approved' THEN ?3 ELSE paid_at END
          WHERE reference = ?4 AND status IN ({from})
-         RETURNING account_id, plan, amount, max_instances, monthly_messages, days"
+         RETURNING account_id, plan, amount, max_instances, monthly_messages, days, currency"
     ))
     .bind(to)
     .bind(provider_id)
@@ -350,9 +364,10 @@ pub async fn settle(
     .bind(reference)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((account, plan, amount, instances, messages, days)) = changed else {
+    let Some((account, plan, amount, instances, messages, days, currency)) = changed else {
         return Ok(());
     };
+    let mut paid_until = None;
     match outcome {
         Outcome::Approved => {
             crate::accounts::lock(&mut tx, &account).await?;
@@ -361,6 +376,8 @@ pub async fn settle(
                     .bind(&account)
                     .fetch_one(&mut *tx)
                     .await?;
+            let until = extend(t, until, old, amount, days);
+            paid_until = Some(until);
             // One suspended by hand stays so: paying does not undo it.
             query(
                 "UPDATE accounts SET plan = ?, plan_amount = ?, max_instances = ?, monthly_messages = ?, paid_until = ?,
@@ -370,7 +387,7 @@ pub async fn settle(
             .bind(amount)
             .bind(instances)
             .bind(messages)
-            .bind(extend(t, until, old, amount, days))
+            .bind(until)
             .bind(&account)
             .execute(&mut *tx)
             .await?;
@@ -388,22 +405,53 @@ pub async fn settle(
         Outcome::Rejected | Outcome::Expired => {}
     }
     tx.commit().await?;
+    if let Some(until) = paid_until {
+        // The payment is settled whatever happens to the email.
+        let r = mail::to_account(pool, &account, |es, panel| {
+            mail::paid(es, panel, plan_name(&plan, es), amount, &currency, until)
+        });
+        if let Err(e) = r.await {
+            tracing::error!("telling about a payment: {e:#}");
+        }
+    }
     Ok(())
 }
 
-/// Announces the accounts about to run out, stops the ones that did, and
-/// erases the numbers of those that never paid again. Numbers that stop
+/// Notes that the accounts in `which` were told about their due date, and
+/// returns those that had not been. Of several nodes, one gets each.
+async fn to_tell(
+    pool: &Pool,
+    moment: Moment,
+    status: &str,
+    from: i64,
+    to: i64,
+) -> Result<Vec<(String, i64)>> {
+    Ok(query_as(
+        "INSERT INTO notices (account_id, kind, paid_until, created_at)
+         SELECT id, ?1, paid_until, ?2 FROM accounts WHERE status = ?3 AND paid_until >= ?4 AND paid_until < ?5
+         ON CONFLICT DO NOTHING RETURNING account_id, paid_until",
+    )
+    .bind(moment.name())
+    .bind(now())
+    .bind(status)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Tells accounts that their time is running out, stops the ones that did,
+/// and erases the numbers of those that never paid again. Numbers that stop
 /// disconnect but stay linked: see [`crate::nodes::beat`].
 pub async fn due(pool: &Pool) -> Result<()> {
     let t = now();
-    let soon: Vec<(String, i64)> = query_as(
-        "UPDATE accounts SET due_notice = paid_until WHERE status = 'active' AND paid_until < ?
-         AND COALESCE(due_notice, 0) <> paid_until RETURNING id, paid_until",
-    )
-    .bind(t + NOTICE)
-    .fetch_all(pool)
-    .await?;
-    for (account, until) in soon {
+    let tell = |account: String, moment, until| async move {
+        mail::to_account(pool, &account, |es, panel| {
+            mail::due(es, panel, moment, until)
+        })
+        .await
+    };
+    for (account, until) in to_tell(pool, Moment::Soon, "active", t, t + NOTICE).await? {
         let numbers: Vec<(String,)> = query_as("SELECT id FROM instances WHERE account_id = ?")
             .bind(&account)
             .fetch_all(pool)
@@ -412,6 +460,10 @@ pub async fn due(pool: &Pool) -> Result<()> {
             let data = json!({"paidUntil": until, "stopsAt": until + GRACE});
             crate::webhooks::enqueue(pool, &id, "account.payment_due", data).await?;
         }
+        tell(account, Moment::Soon, until).await?;
+    }
+    for (account, until) in to_tell(pool, Moment::Ended, "active", t - GRACE, t).await? {
+        tell(account, Moment::Ended, until).await?;
     }
     let stopped =
         query("UPDATE accounts SET status = 'unpaid' WHERE status = 'active' AND paid_until < ?")
@@ -421,6 +473,13 @@ pub async fn due(pool: &Pool) -> Result<()> {
             .rows_affected();
     if stopped > 0 {
         tracing::info!(accounts = stopped, "stopped for lack of payment");
+    }
+    let last_call = t - KEEP + LAST_CALL;
+    for (account, until) in to_tell(pool, Moment::Stopped, "unpaid", last_call, t).await? {
+        tell(account, Moment::Stopped, until).await?;
+    }
+    for (account, until) in to_tell(pool, Moment::Erasing, "unpaid", t - KEEP, last_call).await? {
+        tell(account, Moment::Erasing, until).await?;
     }
     // One statement, so that a payment coming in right now is not ignored.
     let erased = query(

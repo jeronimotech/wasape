@@ -1134,6 +1134,20 @@ In Bold's panel, point the webhook to `https://<your server>/webhooks/bold`.
 - Five days before the end, the account's webhooks get `account.payment_due` with `paidUntil` and `stopsAt`. Five days after it, its numbers disconnect and the API answers `402 payment_required`. They stay linked, and come back on paying. Ninety days after it (`erasedAt`), an account that has not paid loses its numbers and their messages for good.
 - Accounts without `paidUntil` never expire: those you had before, or invited without `trialDays`.
 
+### Emails
+
+wasape can write to the owners of accounts through [Resend](https://resend.com): on opening the account, five days before the plan ends, when it ends, when the numbers disconnect, a week before they are erased, on each payment, and when WhatsApp unlinks a number. Emails are in Spanish or English, wait in the database until they go out, and are retried for about 11 hours.
+
+| Variable | Meaning |
+|---|---|
+| `RESEND_API_KEY` | A key with sending access. Without it, no email is sent |
+| `WASAPE_MAIL_FROM` | The sender, as `Name <address@your-domain>`, on a domain verified in Resend |
+| `WASAPE_PUBLIC_URL` | Where customers reach this server, for the links |
+| `WASAPE_MAIL_REPLY_TO` | Optional: where answers go |
+| `WASAPE_OPERATOR_EMAIL` | Optional: who gets the messages from the website's contact form |
+
+### Terms
+
 `WASAPE_TERMS_URL` is a page of terms that new accounts must accept: the panel shows it, and `POST /signup` then needs `"acceptTerms": true`.
 
 ### Panel

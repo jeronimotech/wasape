@@ -344,6 +344,12 @@ impl Manager {
                             }
                             _ => event_data(&e),
                         };
+                        // Not when it was unlinked from here.
+                        if matches!(&e, Event::LoggedOut { reason } if reason != "user_initiated") {
+                            if let Err(err) = tell_unlinked(&pool, &instance).await {
+                                tracing::error!(%instance, "telling about a logout: {err:#}");
+                            }
+                        }
                         let r = webhooks::enqueue(&pool, &instance, event_type(&e), data).await;
                         if let Err(err) = r {
                             tracing::error!(%instance, "queueing webhook: {err:#}");
@@ -452,4 +458,21 @@ pub struct Webhook {
     pub secret: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub events: Option<Vec<String>>,
+}
+
+/// Writes to the owner of a number that WhatsApp unlinked. Not to the
+/// operator, who has no account.
+async fn tell_unlinked(pool: &Pool, instance: &str) -> Result<()> {
+    let row: Option<(Option<String>, String)> =
+        crate::db::query_as("SELECT account_id, name FROM instances WHERE id = ?")
+            .bind(instance)
+            .fetch_optional(pool)
+            .await?;
+    let Some((Some(account), name)) = row else {
+        return Ok(());
+    };
+    crate::mail::to_account(pool, &account, |es, panel| {
+        crate::mail::unlinked(es, panel, &name, instance)
+    })
+    .await
 }

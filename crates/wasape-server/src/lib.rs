@@ -11,6 +11,7 @@ pub mod governor;
 pub mod history;
 pub mod import;
 pub mod instances;
+pub mod mail;
 pub mod media;
 pub mod net;
 pub mod nodes;

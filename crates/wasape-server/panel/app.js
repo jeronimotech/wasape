@@ -314,7 +314,7 @@ function joinPage(code) {
   }).catch((e) => toast(e.message));
   gate(el('div', {}, el('h1', {}, T.joinTitle), el('p', { class: 'soft' }, T.joinText)),
     form(T.join, async () => {
-      const a = await request('POST', '/signup', { code, name: name.value, email: email.value, acceptTerms: agree.checked });
+      const a = await request('POST', '/signup', { code, name: name.value, email: email.value, acceptTerms: agree.checked, lang });
       // The code is spent: keep it out of the address bar and history.
       history.replaceState(null, '', location.pathname);
       gate(el('div', {}, el('h1', {}, T.savedTitle), el('p', { class: 'soft' }, T.savedText)),

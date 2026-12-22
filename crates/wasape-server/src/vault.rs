@@ -182,6 +182,7 @@ const COLUMNS: &[(&str, &str, &[&str], bool)] = &[
     ("instances", "webhook_secret", &["id"], false),
     ("webhook_outbox", "secret", &["id"], false),
     ("webhook_outbox", "payload", &["id"], false),
+    ("emails", "body", &["id"], false),
     ("messages_out", "body", &["id"], false),
     ("messages_in", "text", &["instance_id", "id", "chat"], false),
     (
