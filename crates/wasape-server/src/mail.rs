@@ -77,7 +77,7 @@ impl Mail {
             operator,
             public_url: public_url.trim_end_matches('/').to_owned(),
             http: reqwest::Client::builder()
-                // Resend refuses requests that do not say what they come from.
+                // So that Resend can tell where requests come from.
                 .user_agent(concat!("wasape/", env!("CARGO_PKG_VERSION")))
                 .timeout(Duration::from_secs(20))
                 .redirect(reqwest::redirect::Policy::none())
