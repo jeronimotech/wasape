@@ -128,6 +128,7 @@ async fn main() -> Result<()> {
         tokio::spawn(wasape_server::mail::dispatcher(pool.clone()));
     }
     tokio::spawn(wasape_server::dev::supervise(pool.clone()));
+    tokio::spawn(wasape_server::alerts::supervise(pool.clone()));
     let billing = Billing::from_env()?.map(Arc::new);
     if let Some(b) = &billing {
         tracing::info!(plans = b.plans.len(), "charging with Bold");

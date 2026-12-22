@@ -250,6 +250,14 @@ pub async fn to_person(
     enqueue(pool, email, None, lang, letter).await
 }
 
+/// Tells the operator about the server itself.
+pub async fn alert(pool: &Pool, letter: Letter) -> Result<()> {
+    match MAIL.get().and_then(|m| m.operator.as_deref()) {
+        Some(op) => enqueue(pool, op, None, "es", letter).await,
+        None => Ok(()),
+    }
+}
+
 /// Writes to the operator, with answers going to `reply_to`.
 pub async fn to_operator(pool: &Pool, reply_to: &str, letter: Letter) -> Result<()> {
     match MAIL.get().and_then(|m| m.operator.as_deref()) {

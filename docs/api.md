@@ -142,7 +142,7 @@ wasape can write to the owners of accounts through [Resend](https://resend.com):
 | `WASAPE_MAIL_FROM` | The sender, as `Name <address@your-domain>`, on a domain verified in Resend |
 | `WASAPE_PUBLIC_URL` | Where customers reach this server, for the links |
 | `WASAPE_MAIL_REPLY_TO` | Optional: where answers go |
-| `WASAPE_OPERATOR_EMAIL` | Optional: who gets the messages from the website's contact form |
+| `WASAPE_OPERATOR_EMAIL` | Optional: who gets the messages from the website's contact form, and two alerts: when 20 numbers are online at once (and each time that doubles), and when WhatsApp unlinks 3 or more in a day |
 
 ### Terms
 

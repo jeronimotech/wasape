@@ -192,4 +192,58 @@ async fn customers_hear_about_their_account() {
     );
     assert!(!m["subject"].as_str().unwrap().contains('\n'));
     assert!(!m["html"].as_str().unwrap().contains("<script>"));
+
+    // The operator hears that numbers add up, once for each doubling.
+    let subjects = || async {
+        for _ in 0..2 {
+            wasape_server::alerts::check(&pool).await.unwrap();
+        }
+        flush(&pool, &sent).await
+    };
+    let online = |from: i64, to: i64| {
+        let pool = pool.clone();
+        async move {
+            for n in from..to {
+                query("INSERT INTO instances (id, name, created_at) VALUES (?, 'x', 0)")
+                    .bind(format!("o{n}"))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                query("INSERT INTO leases (instance_id, node, expires_at, state) VALUES (?, 'n', ?, '{\"status\":\"connected\"}')")
+                    .bind(format!("o{n}")).bind(now() + 9999).execute(&pool).await.unwrap();
+            }
+        }
+    };
+    online(0, 19).await;
+    assert!(subjects().await.is_empty());
+    online(19, 21).await;
+    assert_eq!(subjects().await, ["wasape tiene 21 números en línea"]);
+    online(21, 39).await;
+    assert!(subjects().await.is_empty());
+    online(39, 41).await;
+    assert_eq!(subjects().await, ["wasape tiene 41 números en línea"]);
+
+    // And that several were unlinked: different ones, within a day, and not
+    // more than once a day.
+    let gone =
+        |id: &'static str| wasape_server::alerts::record_unlink(&pool, id, "login failure 403");
+    for id in ["o1", "o1", "o1", "o2"] {
+        gone(id).await.unwrap();
+    }
+    assert!(subjects().await.is_empty());
+    gone("o3").await.unwrap();
+    assert_eq!(
+        subjects().await,
+        ["WhatsApp desvinculó 3 números en un día"]
+    );
+    gone("o4").await.unwrap();
+    assert!(subjects().await.is_empty());
+    query("UPDATE alerts SET told_at = told_at - 90000")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        subjects().await,
+        ["WhatsApp desvinculó 4 números en un día"]
+    );
 }

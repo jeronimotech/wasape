@@ -366,6 +366,13 @@ impl Manager {
                         };
                         // Not when it was unlinked from here.
                         if matches!(&e, Event::LoggedOut { reason } if reason != "user_initiated") {
+                            if let Event::LoggedOut { reason } = &e {
+                                if let Err(err) =
+                                    crate::alerts::record_unlink(&pool, &instance, reason).await
+                                {
+                                    tracing::error!(%instance, "recording a logout: {err:#}");
+                                }
+                            }
                             if let Err(err) = tell_unlinked(&pool, &instance).await {
                                 tracing::error!(%instance, "telling about a logout: {err:#}");
                             }
