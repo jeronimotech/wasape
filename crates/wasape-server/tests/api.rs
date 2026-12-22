@@ -9,14 +9,20 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use wasape_server::api::{self, AppState};
+use wasape_server::billing::{self, Billing};
 use wasape_server::db;
 use wasape_server::instances::Manager;
 
 const KEY: &str = "test-key-0123456789";
 
 async fn app() -> axum::Router {
-    let pool = db::test_pool().await;
+    app_with(db::test_pool().await, None)
+}
+
+fn app_with(pool: db::Pool, billing: Option<Arc<Billing>>) -> axum::Router {
     api::router(AppState {
+        billing,
+        site_url: Some(Arc::new("https://site.example".into())),
         manager: Manager::new(pool.clone(), wasape_server::nodes::Node::new(None)),
         pool,
         api_key: Arc::new(KEY.into()),
@@ -455,6 +461,7 @@ async fn accounts_are_isolated() {
     for (m, p) in [
         ("GET", "/v1/admin/accounts"),
         ("POST", "/v1/admin/invites"),
+        ("GET", "/v1/admin/leads"),
         ("PATCH", "/v1/admin/accounts/x"),
     ] {
         let (s, _) = call(&app, m, p, Some(json!({})), Some(&a)).await;
@@ -526,4 +533,251 @@ async fn keys_plans_and_suspension() {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(call(&app, "GET", "/v1/account", None, k).await.0, want);
     }
+}
+
+/// Bold, as far as we use it: makes links, and says how they stand.
+async fn fake_bold() -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
+    use axum::routing::{get, post};
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = asked.clone();
+    let bold = axum::Router::new()
+        .route(
+            "/online/link/v1",
+            post(move |h: axum::http::HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+                assert_eq!(h["authorization"], "x-api-key bold-key");
+                let n = {
+                    let mut l = log.lock().unwrap();
+                    l.push(b);
+                    l.len()
+                };
+                axum::Json(json!({"payload": {"payment_link": format!("LNK_{n}"), "url": format!("https://checkout.example/{n}")}, "errors": []}))
+            }),
+        )
+        .route("/online/link/v1/{id}", get(|| async { axum::Json(json!({"status": "ACTIVE"})) }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, bold).await });
+    (addr, asked)
+}
+
+/// Sends what Bold would, signed with `secret`.
+async fn bold_says(app: &axum::Router, secret: &str, event: &Value) -> StatusCode {
+    use base64::Engine as _;
+    use hmac::{Hmac, KeyInit, Mac};
+    let body = event.to_string();
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&body);
+    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(b64.as_bytes());
+    let sig: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let req = Request::post("/webhooks/bold")
+        .header("x-bold-signature", sig)
+        .body(Body::from(body))
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn plans_are_paid_month_by_month() {
+    const DAY: i64 = 86_400;
+    let pool = db::test_pool().await;
+    let (bold, asked) = fake_bold().await;
+    let plan = |id: &str, price, n, m| json!({"id": id, "name": id, "price": price, "currency": "USD", "maxInstances": n, "monthlyMessages": m});
+    let plans = json!([plan("starter", 20, 1, 10), plan("team", 60, 5, 50)]);
+    let billing = Billing::new(
+        serde_json::from_value(plans).unwrap(),
+        &bold,
+        "bold-key",
+        "s3cret",
+        "https://app.example",
+    )
+    .unwrap();
+    let app = app_with(pool.clone(), Some(Arc::new(billing)));
+
+    // An invitation with a trial.
+    let inv = json!({"maxInstances": 1, "monthlyMessages": 5, "trialDays": 7});
+    let (_, inv) = call(&app, "POST", "/v1/admin/invites", Some(inv), Some(KEY)).await;
+    let form = json!({"code": inv["code"], "name": "C", "email": "c@example.com"});
+    let (_, acc) = call(&app, "POST", "/signup", Some(form), None).await;
+    let key = acc["key"].as_str().unwrap().to_owned();
+    let k = Some(key.as_str());
+    let days_left = |a: &Value| (a["paidUntil"].as_i64().unwrap() - db::now() + 60) / DAY;
+    assert_eq!(days_left(&acc), 7);
+    let (s, number) = call(
+        &app,
+        "POST",
+        "/v1/instances",
+        Some(json!({"name": "n", "webhook": {"url": "https://example.com/h"}})),
+        k,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    let pay = |plan: &'static str| {
+        let (app, key) = (app.clone(), key.clone());
+        async move {
+            call(
+                &app,
+                "POST",
+                "/v1/account/checkout",
+                Some(json!({"plan": plan})),
+                Some(&key),
+            )
+            .await
+        }
+    };
+    let (s, out) = pay("starter").await;
+    assert_eq!(
+        (s, &out["url"]),
+        (StatusCode::CREATED, &json!("https://checkout.example/1"))
+    );
+    // Asking again gives the same link.
+    assert_eq!(pay("starter").await.1["url"], out["url"]);
+    assert_eq!(pay("nothing").await.0, StatusCode::BAD_REQUEST);
+    let request = asked.lock().unwrap()[0].clone();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert_eq!(request["amount"]["total_amount"], 20);
+    assert_eq!(request["amount"]["currency"], "USD");
+
+    let event = |kind: &str, r: &Value, total: i64, currency: &str| {
+        json!({"type": kind, "data": {"payment_id": "P1", "metadata": {"reference": r["reference"]},
+               "amount": {"total": total, "currency": currency}}})
+    };
+    let me = || {
+        let (app, key) = (app.clone(), key.clone());
+        async move { call(&app, "GET", "/v1/account", None, Some(&key)).await.1 }
+    };
+    let approved = event("SALE_APPROVED", &request, 20, "USD");
+    // A forged one, one that pays less, a rejection: nothing changes.
+    assert_eq!(
+        bold_says(&app, "other", &approved).await,
+        StatusCode::UNAUTHORIZED
+    );
+    for e in [
+        event("SALE_APPROVED", &request, 1, "USD"),
+        event("SALE_REJECTED", &request, 20, "USD"),
+    ] {
+        assert_eq!(bold_says(&app, "s3cret", &e).await, StatusCode::OK);
+        assert_eq!(days_left(&me().await), 7);
+    }
+    // The approval counts once, however many times it comes.
+    for _ in 0..3 {
+        assert_eq!(bold_says(&app, "s3cret", &approved).await, StatusCode::OK);
+    }
+    let a = me().await;
+    assert_eq!(
+        (days_left(&a), &a["plan"], &a["monthlyMessages"]),
+        (37, &json!("starter"), &json!(10))
+    );
+    // Sales of other products of the same merchant are not ours.
+    let other = event("SALE_APPROVED", &json!({"reference": "SHOP-1"}), 5, "COP");
+    assert_eq!(bold_says(&app, "s3cret", &other).await, StatusCode::OK);
+
+    // Upgrading: 37 days at 20 are worth 12 at 60. Bold may report pesos.
+    assert_eq!(pay("team").await.0, StatusCode::CREATED);
+    let request = asked.lock().unwrap()[1].clone();
+    let e = event("SALE_APPROVED", &request, 240_000, "COP");
+    assert_eq!(bold_says(&app, "s3cret", &e).await, StatusCode::OK);
+    let a = me().await;
+    assert_eq!((days_left(&a), &a["maxInstances"]), (42, &json!(5)));
+    let (_, list) = call(&app, "GET", "/v1/account/payments", None, k).await;
+    assert_eq!(list["data"].as_array().unwrap().len(), 2);
+    // Two numbers do not fit in the small plan.
+    call(&app, "POST", "/v1/instances", Some(json!({"name": "m"})), k).await;
+    assert_eq!(pay("starter").await.0, StatusCode::CONFLICT);
+
+    // Time goes by: a notice, once; then the grace days; then it stops.
+    let id = acc["id"].as_str().unwrap();
+    let until = |t: i64| {
+        let pool = pool.clone();
+        async move {
+            db::query("UPDATE accounts SET paid_until = ?")
+                .bind(t)
+                .execute(&pool)
+                .await
+                .unwrap();
+            billing::due(&pool).await.unwrap();
+            billing::due(&pool).await.unwrap();
+        }
+    };
+    until(db::now() + 2 * DAY).await;
+    let (n,): (i64,) = db::query_as(
+        "SELECT COUNT(*) FROM webhook_outbox WHERE event_type = 'account.payment_due'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 1);
+    until(db::now() - 4 * DAY).await;
+    assert_eq!(
+        call(&app, "GET", "/v1/instances", None, k).await.0,
+        StatusCode::OK
+    );
+    until(db::now() - 6 * DAY).await;
+    let path = format!("/v1/instances/{}", number["id"].as_str().unwrap());
+    for p in ["/v1/instances", &path] {
+        let (s, e) = call(&app, "GET", p, None, k).await;
+        assert_eq!(
+            (s, &e["type"]),
+            (StatusCode::PAYMENT_REQUIRED, &json!("payment_required"))
+        );
+    }
+    assert_eq!(me().await["status"], "unpaid");
+    // Paying brings it back; a voided payment ends the time it bought.
+    assert_eq!(pay("team").await.0, StatusCode::CREATED);
+    let request = asked.lock().unwrap()[2].clone();
+    bold_says(&app, "s3cret", &event("SALE_APPROVED", &request, 60, "USD")).await;
+    let a = me().await;
+    assert_eq!((days_left(&a), &a["status"]), (30, &json!("active")));
+    assert_eq!(call(&app, "GET", &path, None, k).await.0, StatusCode::OK);
+    bold_says(&app, "s3cret", &event("VOID_APPROVED", &request, 60, "USD")).await;
+    assert_eq!(days_left(&me().await), 0);
+
+    // Suspended by hand: paying does not undo it. And the operator can let
+    // an account go on for free.
+    let admin = format!("/v1/admin/accounts/{id}");
+    let (s, a) = call(
+        &app,
+        "PATCH",
+        &admin,
+        Some(json!({"status": "suspended", "paidUntil": 0})),
+        Some(KEY),
+    )
+    .await;
+    assert_eq!((s, &a["paidUntil"]), (StatusCode::OK, &Value::Null));
+    assert_eq!(pay("team").await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn contact_form() {
+    let app = app().await;
+    let send = |body: &'static str| {
+        let app = app.clone();
+        async move {
+            let req = Request::post("/contact")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap();
+            let r = app.oneshot(req).await.unwrap();
+            let to = r
+                .headers()
+                .get("location")
+                .map(|v| v.to_str().unwrap().to_owned());
+            (r.status(), to)
+        }
+    };
+    let (s, to) = send("name=Ana&email=ana%40example.com&message=Hola&lang=es&website=").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert_eq!(to.unwrap(), "https://site.example/es/gracias/");
+    // A program fell for the hidden field: it is told nothing.
+    let (s, _) = send("name=Bot&email=b%40example.com&website=x").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert_eq!(send("name=Ana&email=no").await.0, StatusCode::BAD_REQUEST);
+    let (_, leads) = call(&app, "GET", "/v1/admin/leads", None, Some(KEY)).await;
+    assert_eq!(leads["data"].as_array().unwrap().len(), 1);
+    assert_eq!(leads["data"][0]["message"], "Hola");
 }

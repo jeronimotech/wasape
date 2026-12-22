@@ -34,6 +34,7 @@ pub struct OutMessage {
     pub chat: String,
     pub kind: String,
     #[serde(skip)]
+    #[sqlx(try_from = "crate::vault::Text")]
     pub body: String,
     pub status: String,
     pub attempts: i64,
@@ -153,7 +154,7 @@ pub async fn enqueue(
     .bind(instance_id)
     .bind(chat.to_string())
     .bind(kind)
-    .bind(body.to_string())
+    .bind(crate::vault::seal(&body.to_string()))
     .bind(t)
     .bind(idempotency_key)
     .bind(t)
@@ -162,7 +163,7 @@ pub async fn enqueue(
     if let Some(data) = file {
         crate::db::query("INSERT INTO media_out (message_id, data) VALUES (?, ?)")
             .bind(&id)
-            .bind(data)
+            .bind(crate::vault::seal_bytes(data))
             .execute(&mut *tx)
             .await?;
     }
@@ -286,7 +287,7 @@ async fn content(
         _ => {}
     }
     let ty = MediaType::parse(&m.kind).ok_or_else(|| anyhow::anyhow!("unknown kind {}", m.kind))?;
-    let (data,): (Vec<u8>,) =
+    let (crate::vault::Bytes(data),): (crate::vault::Bytes,) =
         crate::db::query_as("SELECT data FROM media_out WHERE message_id = ?")
             .bind(&m.id)
             .fetch_one(pool)
@@ -502,7 +503,7 @@ async fn status_audience(
         body["excluded"] = excluded;
         body["setting"] = json!(setting);
         crate::db::query("UPDATE messages_out SET body = ? WHERE id = ?")
-            .bind(body.to_string())
+            .bind(crate::vault::seal(&body.to_string()))
             .bind(&m.id)
             .execute(pool)
             .await?;

@@ -16,6 +16,9 @@ cargo run -p wasape-server
 | `WASAPE_NODE_ADDR` | found on its own | Several servers: where the others reach this one, as `http://host:port` |
 | `WASAPE_IMPORT_SQLITE` | none | A SQLite file to copy into Postgres, once, while Postgres is empty |
 | `WASAPE_API_KEY` | random, printed at start | API key, at least 16 characters |
+| `WASAPE_ENCRYPTION_KEY` | none | Encrypts sessions and messages in the database: see [below](#encryption-at-rest) |
+| `WASAPE_PUBLIC_URLS_ONLY` | off | `1` keeps webhooks and media URLs from reaching your private network |
+| `WASAPE_TAKE_OVER` | off | `1` for platforms that run a single server: see [below](#several-servers) |
 | `RUST_LOG` | `info` | Log filter, e.g. `wasape_engine=debug` |
 
 Every `/v1` call needs `Authorization: Bearer <key>` (or `X-Api-Key: <key>`). Errors are
@@ -34,7 +37,19 @@ Start any number of servers with the same `postgres://` database, `WASAPE_API_KE
 - Numbers are shared out as servers start. Adding a server does not move numbers that are already running.
 - A request may get `503 moving` during a handover: try again in a few seconds.
 
+**When servers cannot reach each other** (Cloud Run, Azure Container Apps), run exactly one, with `WASAPE_TAKE_OVER=1`. After an update, the new server tells the old one to let go of its numbers, which takes about 15 seconds.
+
 **From SQLite to Postgres:** stop the server, then start it with the `postgres://` URL and `WASAPE_IMPORT_SQLITE=/path/to/wasape.db`. Everything is copied, linked numbers included. Do not run the old database again afterwards: its sessions are out of date.
+
+### Encryption at rest
+
+Set `WASAPE_ENCRYPTION_KEY` to 32 random bytes in base64 (`openssl rand -base64 32`). Whoever gets only the database, or a backup of it, then cannot read messages nor use your linked numbers.
+
+- **Encrypted**, with AES-256-GCM: sessions, message contents, media keys, queued files, and webhook payloads and secrets. **Not encrypted**, because queries need them: phone numbers, chat ids, contact names and dates.
+- What is already in the database is encrypted when the server starts. Backups from before stay as they were.
+- **Keep the key apart from the database, and do not lose it:** without it, wasape will not start, and every number must be linked again on a new database.
+- To change it, put the new key first and the old one after a comma: `new,old`. Once the log says that everything is encrypted, remove the old one.
+- With several servers on one database, first update all of them, then set the key.
 
 ### Hosting it for others
 
@@ -42,9 +57,10 @@ Start any number of servers with the same `postgres://` database, `WASAPE_API_KE
 
 | Method | Path (operator's key) | What it does |
 |---|---|---|
-| POST | `/v1/admin/invites` | `{"maxInstances": 2, "monthlyMessages": 5000, "days"?: 14, "note"?: "…"}`. Returns a single-use `code`, once |
+| POST | `/v1/admin/invites` | `{"maxInstances": 2, "monthlyMessages": 5000, "trialDays"?: 7, "days"?: 14, "note"?: "…"}`. Returns a single-use `code`, once. `days` is how long the invitation works; `trialDays`, how long the account works before it has to pay |
 | GET | `/v1/admin/accounts`, `/v1/admin/accounts/{account}` | Accounts, with their plan and usage |
-| PATCH | `/v1/admin/accounts/{account}` | Change `maxInstances`, `monthlyMessages` or `status` (`active`, `suspended`) |
+| PATCH | `/v1/admin/accounts/{account}` | Change `maxInstances`, `monthlyMessages`, `status` (`active`, `suspended`) or `paidUntil` (unix time; `0` for no end) |
+| GET | `/v1/admin/leads` | Messages from the website's contact form |
 
 - Send the person `https://<your server>/panel#join=<code>`. They open their account there and get their key.
 - An account sees only its own numbers. Another account's number answers `404`, as if it did not exist.
@@ -61,6 +77,30 @@ With an account's key:
 
 - Beyond the plan, the reply is `402 plan_limit`.
 - Texts, files and status updates count as messages when queued. Reactions, edits and deletes do not. Months are UTC.
+
+### Charging for plans
+
+wasape can charge accounts through [Bold](https://bold.co) (Colombia), month by month, with payment links. Set all of these:
+
+| Variable | Meaning |
+|---|---|
+| `WASAPE_PLANS` | `[{"id": "starter", "name": "Starter", "price": 19, "currency": "USD", "maxInstances": 1, "monthlyMessages": 10000}]`. `currency` is `USD` or `COP`; `price` is a whole number |
+| `BOLD_API_KEY` | The identity key of your Bold payment button |
+| `BOLD_WEBHOOK_SECRET` | Its secret key |
+| `WASAPE_PUBLIC_URL` | Where customers reach this server, such as `https://app.example.com` |
+
+In Bold's panel, point the webhook to `https://<your server>/webhooks/bold`.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/v1/account/plans` | The plans |
+| POST | `/v1/account/checkout` | `{"plan": "starter"}` returns the `url` of a page to pay for 30 days |
+| GET | `/v1/account/payments` | Payments made |
+
+- A payment counts only when Bold confirms it, with its signed webhook or when wasape asks. Nothing is charged automatically.
+- Paying early adds up. When changing plans, what is left of the old one is turned into days of the new one.
+- Five days before the end, the account's webhooks get `account.payment_due` with `paidUntil` and `stopsAt`. Five days after it, its numbers disconnect and the API answers `402 payment_required`. They stay linked, and come back on paying.
+- Accounts without `paidUntil` never expire: those you had before, or invited without `trialDays`.
 
 ### Panel
 
@@ -333,6 +373,7 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |
 | `message.self_receipt` | Our own account's devices syncing what they did: e.g. the phone read an incoming message (`kind: read`), or `kind: sender` when our phone got a copy of a message we sent |
 | `group.update` | A group changed: `group`, `author`, `authorPn`, `timestamp`, and `changes[]`, each with an `action` (`create`, `add`, `remove`, `leave`, `promote`, `demote`, `subject`, `description`, `announcement`, `not_announcement`, `locked`, `unlocked`, `ephemeral`, `not_ephemeral`, …), plus `participants`, `subject`, `description` or `expiration` |
+| `account.payment_due` | The plan ends in five days or less: `paidUntil`, `stopsAt` |
 | `app_state.sync` | An app state collection was loaded from a snapshot (`collection`, `version`, `mutations`) |
 | `app_state.update` | A change made on the phone: `action` (`contact`, `archive`, `pin_v1`, `mute`, `markChatAsRead`, labels, settings…), `operation`, `index`, `value` |
 | `history.sync` | A chunk of chat history from the phone was applied (or failed); see History |

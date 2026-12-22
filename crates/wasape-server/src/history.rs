@@ -6,6 +6,7 @@ use std::io::Read as _;
 use std::sync::Arc;
 
 use crate::db::Pool;
+use crate::vault::Text;
 use anyhow::{bail, Context, Result};
 use prost::Message as _;
 use serde_json::json;
@@ -157,7 +158,7 @@ pub async fn store_trust_token<'e, E: sqlx::Executor<'e, Database = sqlx::Any>>(
     )
     .bind(instance_id)
     .bind(jid)
-    .bind(token)
+    .bind(crate::vault::seal_bytes(token))
     .bind(timestamp)
     .execute(db)
     .await?;
@@ -290,8 +291,8 @@ type MessageRow = (
     String,
     crate::db::Flag,
     String,
-    Option<String>,
-    Option<String>,
+    Option<Text>,
+    Option<Text>,
     i64,
 );
 
@@ -344,7 +345,7 @@ pub async fn chat_messages(
         .into_iter()
         .map(|(id, sender, from_me, kind, text, media, ts)| {
             let media = media
-                .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
+                .and_then(|m| serde_json::from_str::<serde_json::Value>(&m.0).ok())
                 .map(|m| {
                     json!({
                         "kind": m["kind"], "mimetype": m["mimetype"], "fileName": m["fileName"],
@@ -354,7 +355,7 @@ pub async fn chat_messages(
                 });
             json!({
                 "id": id, "chat": chat, "sender": sender, "fromMe": from_me.0, "kind": kind,
-                "text": text, "media": media, "timestamp": ts,
+                "text": text.map(|t| t.0), "media": media, "timestamp": ts,
             })
         })
         .collect())

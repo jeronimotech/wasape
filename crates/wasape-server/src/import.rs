@@ -27,6 +27,8 @@ const TABLES: &[&str] = &[
     "app_state_macs",
     "trust_tokens",
     "calls",
+    "payments",
+    "leads",
 ];
 
 /// Copies the database at `path`, all or nothing. Does nothing if the

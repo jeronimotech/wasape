@@ -28,6 +28,12 @@ pub struct Account {
     pub max_instances: i64,
     pub monthly_messages: i64,
     pub created_at: i64,
+    /// The plan last paid for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// Without it, the account does not expire.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paid_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -52,7 +58,8 @@ pub struct Usage {
 #[error("{0}")]
 pub struct LimitReached(pub String);
 
-const ACCOUNT: &str = "id, name, email, status, max_instances, monthly_messages, created_at";
+const ACCOUNT: &str =
+    "id, name, email, status, max_instances, monthly_messages, created_at, plan, paid_until";
 
 fn hash(secret: &str) -> Vec<u8> {
     Sha256::digest(secret.as_bytes()).to_vec()
@@ -85,7 +92,7 @@ pub async fn list(pool: &Pool) -> Result<Vec<Account>> {
 pub async fn by_key(pool: &Pool, key: &str) -> Result<Option<Account>> {
     let h = hash(key);
     let account: Option<Account> = crate::db::query_as(
-        "SELECT a.id, a.name, a.email, a.status, a.max_instances, a.monthly_messages, a.created_at
+        "SELECT a.id, a.name, a.email, a.status, a.max_instances, a.monthly_messages, a.created_at, a.plan, a.paid_until
          FROM api_keys k JOIN accounts a ON a.id = k.account_id WHERE k.hash = ?",
     )
     .bind(&h)
@@ -166,16 +173,18 @@ pub async fn invite(
     note: Option<&str>,
     max_instances: i64,
     monthly_messages: i64,
+    trial_days: Option<i64>,
     days: i64,
 ) -> Result<String> {
     let code = secret("inv_");
     crate::db::query(
-        "INSERT INTO invites (hash, note, max_instances, monthly_messages, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO invites (hash, note, max_instances, monthly_messages, trial_days, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(hash(&code))
     .bind(note)
     .bind(max_instances)
     .bind(monthly_messages)
+    .bind(trial_days)
     .bind(now())
     .bind(now() + days * 86_400)
     .execute(pool)
@@ -193,15 +202,15 @@ pub async fn sign_up(
 ) -> Result<Option<(Account, String)>> {
     let mut tx = pool.begin().await?;
     // Claims the code first: of two requests at once, one gets it.
-    let limits: Option<(i64, i64)> = crate::db::query_as(
+    let limits: Option<(i64, i64, Option<i64>)> = crate::db::query_as(
         "UPDATE invites SET used_at = ?1 WHERE hash = ?2 AND used_at IS NULL AND expires_at > ?1
-         RETURNING max_instances, monthly_messages",
+         RETURNING max_instances, monthly_messages, trial_days",
     )
     .bind(now())
     .bind(hash(code))
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((max_instances, monthly_messages)) = limits else {
+    let Some((max_instances, monthly_messages, trial)) = limits else {
         return Ok(None);
     };
     let a = Account {
@@ -212,9 +221,11 @@ pub async fn sign_up(
         max_instances,
         monthly_messages,
         created_at: now(),
+        plan: None,
+        paid_until: trial.map(|days| now() + days * 86_400),
     };
     crate::db::query(
-        "INSERT INTO accounts (id, name, email, max_instances, monthly_messages, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO accounts (id, name, email, max_instances, monthly_messages, created_at, paid_until) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&a.id)
     .bind(&a.name)
@@ -222,6 +233,7 @@ pub async fn sign_up(
     .bind(a.max_instances)
     .bind(a.monthly_messages)
     .bind(a.created_at)
+    .bind(a.paid_until)
     .execute(&mut *tx)
     .await?;
     crate::db::query("UPDATE invites SET account_id = ? WHERE hash = ?")

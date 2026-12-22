@@ -33,7 +33,7 @@ pub async fn store_keys(pool: &Pool, instance_id: &str, keys: &[AppStateKey]) ->
         )
         .bind(instance_id)
         .bind(&k.id)
-        .bind(&k.data)
+        .bind(crate::vault::seal_bytes(&k.data))
         .bind(k.timestamp)
         .bind(now())
         .execute(pool)
@@ -43,13 +43,13 @@ pub async fn store_keys(pool: &Pool, instance_id: &str, keys: &[AppStateKey]) ->
 }
 
 async fn key(pool: &Pool, instance_id: &str, id: &[u8]) -> Result<Option<MutationKeys>> {
-    let row: Option<(Vec<u8>,)> =
+    let row: Option<(crate::vault::Bytes,)> =
         crate::db::query_as("SELECT data FROM app_state_keys WHERE instance_id = ? AND id = ?")
             .bind(instance_id)
             .bind(hex(id))
             .fetch_optional(pool)
             .await?;
-    Ok(row.map(|(d,)| MutationKeys::derive(&d)))
+    Ok(row.map(|(d,)| MutationKeys::derive(&d.0)))
 }
 
 /// Why a collection stopped syncing.

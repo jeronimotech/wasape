@@ -14,6 +14,7 @@ use serde::Serialize;
 use sha2::Sha256;
 
 use crate::db::now;
+use crate::vault;
 
 /// Delay before each retry; the delivery fails after the last.
 const RETRY_DELAYS: [i64; 8] = [5, 30, 120, 600, 1800, 3600, 3 * 3600, 6 * 3600];
@@ -55,13 +56,13 @@ pub async fn enqueue<T: Serialize>(
     event_type: &str,
     data: T,
 ) -> Result<()> {
-    let row: Option<(Option<String>, Option<String>, Option<String>)> = crate::db::query_as(
+    let row: Option<(Option<String>, Option<vault::Text>, Option<String>)> = crate::db::query_as(
         "SELECT webhook_url, webhook_secret, webhook_events FROM instances WHERE id = ?",
     )
     .bind(instance_id)
     .fetch_optional(pool)
     .await?;
-    let Some((Some(url), Some(secret), events)) = row else {
+    let Some((Some(url), Some(vault::Text(secret)), events)) = row else {
         return Ok(());
     };
     if let Some(events) = events {
@@ -84,9 +85,9 @@ pub async fn enqueue<T: Serialize>(
     .bind(format!("msg_{}", uuid::Uuid::new_v4().simple()))
     .bind(instance_id)
     .bind(url)
-    .bind(secret)
+    .bind(vault::seal(&secret))
     .bind(event_type)
-    .bind(payload)
+    .bind(vault::seal(&payload))
     .bind(t)
     .bind(t)
     .execute(pool)

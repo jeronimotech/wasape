@@ -6,12 +6,22 @@
 //!   `postgres://` URL. Several servers can share one Postgres database.
 //! - `WASAPE_NODE_ADDR`: with several servers, where the others reach this
 //!   one, as `http://host:port`. Found from the route to Postgres if unset.
+//! - `WASAPE_TAKE_OVER=1`: on starting, tell every other server on this
+//!   database to let go of its numbers. For platforms that run one server and
+//!   keep the previous version around for a while, such as Cloud Run.
 //! - `WASAPE_IMPORT_SQLITE`: a SQLite database to copy into Postgres, once,
 //!   while Postgres is empty. No server may be using the SQLite file.
 //! - `WASAPE_API_KEY`: required for every `/v1` call. If unset, one is
 //!   generated and printed at startup (it changes on every start).
+//! - `WASAPE_ENCRYPTION_KEY`: encrypts sessions and message contents in the
+//!   database. 32 bytes in base64; to change it, put the new key first and
+//!   the old one after a comma. Losing it means linking every number again.
 //! - `WASAPE_PUBLIC_URLS_ONLY=1`: webhooks and media URLs may only reach
 //!   public addresses. Set it when others use this server.
+//! - `WASAPE_PLANS`: paid plans, as JSON, charged with Bold. It also needs
+//!   `BOLD_API_KEY`, `BOLD_WEBHOOK_SECRET` and `WASAPE_PUBLIC_URL`. See
+//!   docs/api.md.
+//! - `WASAPE_SITE_URL`: a website whose contact form posts to `/contact`.
 //! - `RUST_LOG` (default `info`)
 
 use std::sync::Arc;
@@ -20,8 +30,9 @@ use anyhow::{Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use wasape_server::api::{self, AppState};
+use wasape_server::billing::Billing;
 use wasape_server::instances::Manager;
-use wasape_server::{db, nodes, webhooks};
+use wasape_server::{db, nodes, vault, webhooks};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -58,10 +69,33 @@ async fn main() -> Result<()> {
         std::env::var("WASAPE_PUBLIC_URLS_ONLY").is_ok_and(|v| v == "1" || v == "true"),
     );
 
+    if let Ok(k) = std::env::var("WASAPE_ENCRYPTION_KEY") {
+        vault::set_keys(&k).context("WASAPE_ENCRYPTION_KEY")?;
+    }
     let pool = db::connect(&db_url).await?;
+    vault::check(&pool).await?;
     if let Ok(path) = std::env::var("WASAPE_IMPORT_SQLITE") {
         let rows = wasape_server::import::from_sqlite(&pool, &path).await?;
         tracing::info!(rows, "imported from SQLite");
+    }
+    if vault::is_on() {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            // Twice: a server of the previous version, on its way out, may
+            // still write plain values during the first round.
+            for wait in [0, 300] {
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                match vault::seal_all(&pool).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(values = n, "encrypted what was in the database"),
+                    Err(e) => tracing::error!("encrypting the database: {e:#}"),
+                }
+            }
+        });
+    } else {
+        tracing::warn!(
+            "WASAPE_ENCRYPTION_KEY is not set: sessions and messages are stored unencrypted"
+        );
     }
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
@@ -76,14 +110,27 @@ async fn main() -> Result<()> {
     let node = nodes::Node::new(node_addr);
     tracing::info!(id = %node.id, addr = ?node.addr, "node");
     let manager = Manager::new(pool.clone(), node);
+    if std::env::var("WASAPE_TAKE_OVER").is_ok_and(|v| v == "1" || v == "true") {
+        nodes::take_over(&pool, &manager.node).await?;
+    }
     manager.tick().await?;
     tokio::spawn(manager.clone().supervise());
     tokio::spawn(webhooks::dispatcher(pool.clone()));
+
+    let billing = Billing::from_env()?.map(Arc::new);
+    if let Some(b) = &billing {
+        tracing::info!(plans = b.plans.len(), "charging with Bold");
+        tokio::spawn(b.clone().supervise(pool.clone()));
+    }
 
     let app = api::router(AppState {
         pool,
         manager: manager.clone(),
         api_key: Arc::new(api_key),
+        billing,
+        site_url: std::env::var("WASAPE_SITE_URL")
+            .ok()
+            .map(|u| Arc::new(u.trim_end_matches('/').to_owned())),
     });
     tracing::info!(
         "wasape {} listening on http://{addr}",

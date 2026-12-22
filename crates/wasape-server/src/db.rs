@@ -232,11 +232,12 @@ pub struct SessionStore {
 
 impl Store for SessionStore {
     async fn load(&self) -> Result<Option<Session>> {
-        let row: Option<(String,)> = query_as("SELECT data FROM sessions WHERE instance_id = ?")
-            .bind(&self.instance_id)
-            .fetch_optional(&self.pool)
-            .await?;
-        row.map(|(data,)| Session::from_json(&data)).transpose()
+        let row: Option<(crate::vault::Text,)> =
+            query_as("SELECT data FROM sessions WHERE instance_id = ?")
+                .bind(&self.instance_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        row.map(|(data,)| Session::from_json(&data.0)).transpose()
     }
 
     async fn save(&self, session: &Session) -> Result<()> {
@@ -245,7 +246,7 @@ impl Store for SessionStore {
              ON CONFLICT (instance_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
         )
         .bind(&self.instance_id)
-        .bind(session.to_json())
+        .bind(crate::vault::seal(&session.to_json()))
         .bind(now())
         .execute(&self.pool)
         .await?;

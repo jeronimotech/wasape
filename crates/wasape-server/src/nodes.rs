@@ -163,6 +163,25 @@ pub async fn set_state(
     Ok(())
 }
 
+/// Asks the other nodes to let go of everything at once. For platforms that
+/// start the new version and keep the old one around, unreachable.
+pub async fn take_over(pool: &Pool, node: &Node) -> Result<u64> {
+    let r = query("UPDATE nodes SET retired = 1 WHERE id <> ?")
+        .bind(&node.id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected())
+}
+
+/// Whether a newer node asked this one to let go.
+pub async fn retired(pool: &Pool, node: &Node) -> Result<bool> {
+    let r: Option<(i64,)> = query_as("SELECT retired FROM nodes WHERE id = ?")
+        .bind(&node.id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(r.is_some_and(|r| r.0 != 0))
+}
+
 pub async fn leave(pool: &Pool, node: &Node) -> Result<()> {
     for q in [
         "DELETE FROM leases WHERE node = ?",
@@ -174,9 +193,16 @@ pub async fn leave(pool: &Pool, node: &Node) -> Result<()> {
 }
 
 /// Our address on the private network we share with the database: the local
-/// end of a route to it. No packet is sent.
+/// end of a route to it. No packet is sent. `None` if the database is behind
+/// a local socket, which says nothing about the network.
 pub async fn detect_addr(database_url: &str, port: u16) -> Option<String> {
     let url = reqwest::Url::parse(database_url).ok()?;
+    if url
+        .query_pairs()
+        .any(|(k, v)| k == "host" && v.starts_with('/'))
+    {
+        return None;
+    }
     let target = tokio::net::lookup_host((url.host_str()?, url.port().unwrap_or(5432)))
         .await
         .ok()?
@@ -196,6 +222,14 @@ pub async fn detect_addr(database_url: &str, port: u16) -> Option<String> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn addresses() {
+        let socket = "postgres://u:p@localhost/db?host=/cloudsql/p:r:i";
+        assert_eq!(detect_addr(socket, 80).await, None);
+        let tcp = detect_addr("postgres://u:p@127.0.0.1:5432/db", 80).await;
+        assert_eq!(tcp.as_deref(), Some("http://127.0.0.1:80"));
+    }
 
     #[tokio::test]
     async fn one_node_at_a_time() {
@@ -237,6 +271,12 @@ mod tests {
         assert!(acquire(&pool, &b, "i").await.unwrap());
         assert!(!acquire(&pool, &a, "i").await.unwrap());
         assert!(beat(&pool, &a).await.unwrap().is_empty());
+
+        // A newer node tells the others to go, and stays itself.
+        beat(&pool, &b).await.unwrap();
+        assert_eq!(take_over(&pool, &a).await.unwrap(), 1);
+        assert!(retired(&pool, &b).await.unwrap());
+        assert!(!retired(&pool, &a).await.unwrap());
 
         // Paused instances are not run, nor picked up by others.
         query("UPDATE instances SET paused = 1")

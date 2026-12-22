@@ -12,6 +12,7 @@ use wasape_core::media::{self, MediaType};
 use wasape_engine::{Client, IncomingMedia, IncomingMessage};
 
 use crate::db::now;
+use crate::vault;
 
 /// Largest file we accept to send (WhatsApp's image limit; documents may
 /// be larger on WhatsApp, not here yet).
@@ -60,7 +61,7 @@ pub async fn open_edit(pool: &Pool, instance_id: &str, m: &mut IncomingMessage) 
     let (Some(edit), Some(target)) = (&m.secret_edit, &m.target) else {
         return Ok(());
     };
-    let row: Option<(Option<Vec<u8>>, String)> = crate::db::query_as(
+    let row: Option<(Option<vault::Bytes>, String)> = crate::db::query_as(
         "SELECT message_secret, sender FROM messages_in WHERE instance_id = ? AND id = ? AND chat = ?",
     )
     .bind(instance_id)
@@ -68,7 +69,7 @@ pub async fn open_edit(pool: &Pool, instance_id: &str, m: &mut IncomingMessage) 
     .bind(&m.chat)
     .fetch_optional(pool)
     .await?;
-    let Some((Some(secret), author)) = row else {
+    let Some((Some(vault::Bytes(secret)), author)) = row else {
         bail!("no stored secret for the edited message");
     };
     let bare = |j: &str| {
@@ -85,6 +86,10 @@ pub async fn open_edit(pool: &Pool, instance_id: &str, m: &mut IncomingMessage) 
     let plain = decrypt(&secret, &ctx, &edit.iv, &edit.payload)?;
     m.text = wasape_engine::edit_text(&plain);
     Ok(())
+}
+
+fn sealed(s: &str) -> String {
+    vault::seal(&crate::db::clean(s))
 }
 
 /// Stores an incoming message (ignoring duplicates).
@@ -114,7 +119,7 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Any>>(
              WHERE instance_id = ?2 AND id = ?3 AND chat = ?4
              AND (?5 = 1 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
         })
-        .bind(m.text.as_deref().filter(|_| edit).map(crate::db::clean))
+        .bind(m.text.as_deref().filter(|_| edit).map(sealed))
         .bind(instance_id)
         .bind(&t.id)
         .bind(&m.chat)
@@ -135,11 +140,11 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Any>>(
     .bind(&m.sender)
     .bind(i64::from(m.from_me))
     .bind(&m.kind)
-    .bind(m.text.as_deref().map(crate::db::clean))
-    .bind(m.media.as_ref().map(|x| media_json(x).to_string()))
+    .bind(m.text.as_deref().map(sealed))
+    .bind(m.media.as_ref().map(|x| sealed(&media_json(x).to_string())))
     .bind(m.timestamp as i64)
     .bind(now())
-    .bind(&m.message_secret)
+    .bind(m.message_secret.as_deref().map(vault::seal_bytes))
     .bind(m.server_id.map(|s| s as i64))
     .execute(db)
     .await?;
@@ -184,13 +189,13 @@ pub async fn download(
     instance_id: &str,
     id: &str,
 ) -> Result<Option<File>> {
-    let row: Option<(Option<String>,)> =
+    let row: Option<(Option<vault::Text>,)> =
         crate::db::query_as("SELECT media FROM messages_in WHERE instance_id = ? AND id = ? AND media IS NOT NULL LIMIT 1")
             .bind(instance_id)
             .bind(id)
             .fetch_optional(pool)
             .await?;
-    let Some((Some(meta),)) = row else {
+    let Some((Some(vault::Text(meta)),)) = row else {
         return Ok(None);
     };
     let meta: serde_json::Value = serde_json::from_str(&meta)?;

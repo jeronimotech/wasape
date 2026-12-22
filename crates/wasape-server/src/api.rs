@@ -17,10 +17,12 @@ use wasape_core::jid::Jid;
 use wasape_engine::State;
 
 use crate::accounts::{self, Principal};
+use crate::billing::{self, Billing};
 use crate::db::now;
 use crate::governor::Limits;
 use crate::instances::{Manager, Webhook};
 use crate::queue;
+use crate::vault::{self, Bytes, Text};
 use crate::webhooks;
 
 #[derive(Clone)]
@@ -28,6 +30,10 @@ pub struct AppState {
     pub pool: Pool,
     pub manager: Manager,
     pub api_key: Arc<String>,
+    /// Paid plans, if this server charges for them.
+    pub billing: Option<Arc<Billing>>,
+    /// The public website, if it has a contact form for this server.
+    pub site_url: Option<Arc<String>>,
 }
 
 /// Largest request: a 16 MB file in base64, plus the JSON around it.
@@ -41,10 +47,14 @@ pub fn router(state: AppState) -> Router {
             get(admin_account).patch(admin_update_account),
         )
         .route("/invites", post(admin_invite))
+        .route("/leads", get(admin_leads))
         .layer(middleware::from_fn(operator_only));
     let v1 = Router::new()
         .nest("/admin", admin)
         .route("/account", get(own_account))
+        .route("/account/plans", get(list_plans))
+        .route("/account/checkout", post(checkout))
+        .route("/account/payments", get(list_payments))
         .route("/account/keys", get(list_keys).post(create_key))
         .route("/account/keys/{key}", axum::routing::delete(delete_key))
         .route("/instances", post(create_instance).get(list_instances))
@@ -141,6 +151,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/signup", post(sign_up))
+        .route("/webhooks/bold", post(bold_webhook))
+        .route("/contact", post(contact))
         .route(
             "/",
             get(|| async { axum::response::Redirect::temporary("/panel") }),
@@ -231,7 +243,13 @@ async fn auth(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()));
-    match principal(&state, given, &params).await {
+    // `nest` takes the prefix off: this is the path as it was asked for.
+    let path = req
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
+        .map_or(req.uri().path(), |u| u.0.path());
+    let about_itself = path == "/v1/account" || path.starts_with("/v1/account/");
+    match principal(&state, given, &params, about_itself).await {
         Ok(p) => {
             // The instance may run on another node: that one answers. The
             // hop header only stops a request from going around in circles.
@@ -320,6 +338,7 @@ async fn principal(
     state: &AppState,
     key: Option<&str>,
     params: &axum::extract::RawPathParams,
+    about_itself: bool,
 ) -> ApiResult<Principal> {
     let denied = || {
         Problem::new(
@@ -335,7 +354,16 @@ async fn principal(
     let account = accounts::by_key(&state.pool, key)
         .await?
         .ok_or_else(denied)?;
-    if account.status != "active" {
+    if account.status == "unpaid" {
+        // It can still see its plan and pay.
+        if !about_itself {
+            return Err(Problem::new(
+                StatusCode::PAYMENT_REQUIRED,
+                "payment_required",
+                "this account's plan ran out: pay for it in the panel to go on",
+            ));
+        }
+    } else if account.status != "active" {
         return Err(Problem::new(
             StatusCode::FORBIDDEN,
             "account_suspended",
@@ -383,7 +411,7 @@ type InstanceRow = (
     String,
     String,
     Option<String>,
-    Option<String>,
+    Option<Text>,
     Option<String>,
     i64,
 );
@@ -392,7 +420,7 @@ async fn view(state: &AppState, row: InstanceRow, show_secret: bool) -> Instance
     let (id, name, url, secret, events, created_at) = row;
     let webhook = url.map(|url| Webhook {
         url,
-        secret: secret.filter(|_| show_secret),
+        secret: secret.filter(|_| show_secret).map(|s| s.0),
         events: events.and_then(|e| serde_json::from_str(&e).ok()),
     });
     InstanceView {
@@ -454,7 +482,7 @@ async fn create_instance(
     .bind(&id)
     .bind(name)
     .bind(input.webhook.as_ref().map(|w| w.url.clone()))
-    .bind(&secret)
+    .bind(secret.as_deref().map(vault::seal))
     .bind(
         input
             .webhook
@@ -763,7 +791,7 @@ async fn media_bytes(src: &MediaSource) -> ApiResult<Vec<u8>> {
 }
 
 /// (chat, sender, from_me, text, server_id)
-type InRow = (String, String, crate::db::Flag, Option<String>, Option<i64>);
+type InRow = (String, String, crate::db::Flag, Option<Text>, Option<i64>);
 
 /// A message we know (sent or received), as a reaction, edit, delete or
 /// reply refers to it.
@@ -790,14 +818,14 @@ impl Target {
 }
 
 async fn target(pool: &Pool, instance: &str, msg: &str) -> ApiResult<Target> {
-    let out: Option<(String, String, Option<i64>)> = crate::db::query_as(
+    let out: Option<(String, Text, Option<i64>)> = crate::db::query_as(
         "SELECT chat, body, server_id FROM messages_out WHERE instance_id = ? AND id = ? AND status = 'sent'",
     )
     .bind(instance)
     .bind(msg)
     .fetch_optional(pool)
     .await?;
-    if let Some((chat, body, server_id)) = out {
+    if let Some((chat, Text(body), server_id)) = out {
         let body: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
         return Ok(Target {
             id: msg.to_owned(),
@@ -835,7 +863,7 @@ async fn target(pool: &Pool, instance: &str, msg: &str) -> ApiResult<Target> {
         from_me,
         server_id,
         sender: (!from_me).then_some(sender),
-        text,
+        text: text.map(|t| t.0),
     })
 }
 
@@ -1823,13 +1851,13 @@ async fn subscribe_presence(
     row(&state.pool, &id).await?;
     let client = connected_client(&state, &id).await?;
     let jid = chat_param(&client, &chat).await?;
-    let token: Option<(Vec<u8>,)> =
+    let token: Option<(Bytes,)> =
         crate::db::query_as("SELECT token FROM trust_tokens WHERE instance_id = ? AND jid = ?")
             .bind(&id)
             .bind(jid.to_string())
             .fetch_optional(&state.pool)
             .await?;
-    let token = token.as_ref().map(|t| t.0.as_slice());
+    let token = token.as_ref().map(|t| t.0 .0.as_slice());
     tracing::debug!(has_token = token.is_some(), "presence subscription");
     cast(&client, wasape_core::presence::subscribe(&jid, token)).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -1940,7 +1968,7 @@ async fn delete_status(
     Path((id, msg)): Path<(String, String)>,
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
     row(&state.pool, &id).await?;
-    let sent: Option<(String,)> = crate::db::query_as(
+    let sent: Option<(Text,)> = crate::db::query_as(
         "SELECT body FROM messages_out WHERE instance_id = ? AND id = ? AND chat = ? AND status = 'sent' AND kind != 'revoke'",
     )
     .bind(&id)
@@ -1948,7 +1976,7 @@ async fn delete_status(
     .bind(wasape_core::jid::STATUS_CHAT)
     .fetch_optional(&state.pool)
     .await?;
-    let (sent,) = sent.ok_or_else(|| {
+    let (Text(sent),) = sent.ok_or_else(|| {
         Problem::new(
             StatusCode::NOT_FOUND,
             "not_found",
@@ -2363,6 +2391,9 @@ fn account_of(who: Principal) -> ApiResult<String> {
 async fn account_json(pool: &Pool, a: &accounts::Account) -> ApiResult<serde_json::Value> {
     let mut v = json!(a);
     v["usage"] = json!(accounts::usage(pool, &a.id).await?);
+    if let Some(until) = a.paid_until {
+        v["stopsAt"] = json!(until + billing::GRACE);
+    }
     Ok(v)
 }
 
@@ -2494,6 +2525,8 @@ struct AccountPatch {
     status: Option<String>,
     max_instances: Option<u32>,
     monthly_messages: Option<u32>,
+    /// Until when it is paid for, as a unix time; 0 for no end.
+    paid_until: Option<u32>,
 }
 
 /// Changes an account's plan, or suspends it: its keys stop working and its
@@ -2512,11 +2545,12 @@ async fn admin_update_account(
     }
     let r = crate::db::query(
         "UPDATE accounts SET status = COALESCE(?, status), max_instances = COALESCE(?, max_instances),
-         monthly_messages = COALESCE(?, monthly_messages) WHERE id = ?",
+         monthly_messages = COALESCE(?, monthly_messages), paid_until = NULLIF(COALESCE(?, paid_until), 0) WHERE id = ?",
     )
     .bind(&input.status)
     .bind(input.max_instances.map(i64::from))
     .bind(input.monthly_messages.map(i64::from))
+    .bind(input.paid_until.map(i64::from))
     .bind(&account)
     .execute(&state.pool)
     .await?;
@@ -2535,6 +2569,8 @@ struct InviteInput {
     note: Option<String>,
     max_instances: u32,
     monthly_messages: u32,
+    /// Days the account works before it has to pay; without it, for good.
+    trial_days: Option<u32>,
     /// Days until it expires (default 14).
     days: Option<u32>,
 }
@@ -2550,6 +2586,7 @@ async fn admin_invite(
         input.note.as_deref(),
         i64::from(input.max_instances),
         i64::from(input.monthly_messages),
+        input.trial_days.map(i64::from),
         days,
     )
     .await?;
@@ -2558,6 +2595,188 @@ async fn admin_invite(
         StatusCode::CREATED,
         Json(json!({ "code": code, "expiresAt": expires })),
     ))
+}
+
+// ---- plans and payments --------------------------------------------------
+
+fn billing_of(state: &AppState) -> ApiResult<&Billing> {
+    state.billing.as_deref().ok_or_else(|| {
+        Problem::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "this server does not sell plans",
+        )
+    })
+}
+
+async fn list_plans(AxState(state): AxState<AppState>) -> Json<serde_json::Value> {
+    let plans = state.billing.as_ref().map(|b| b.plans.as_slice());
+    Json(json!({ "data": plans.unwrap_or_default() }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckoutInput {
+    plan: String,
+}
+
+/// A page where the account can pay for a month of a plan.
+async fn checkout(
+    AxState(state): AxState<AppState>,
+    Extension(who): Extension<Principal>,
+    Json(input): Json<CheckoutInput>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    let billing = billing_of(&state)?;
+    let account = account_of(who)?;
+    let plan = billing
+        .plan(&input.plan)
+        .ok_or_else(|| Problem::bad_request("no such plan"))?;
+    if accounts::usage(&state.pool, &account).await?.instances > plan.max_instances {
+        return Err(Problem::new(
+            StatusCode::CONFLICT,
+            "too_many_numbers",
+            format!(
+                "that plan is for up to {} numbers: delete some first",
+                plan.max_instances
+            ),
+        ));
+    }
+    let url = billing
+        .checkout(&state.pool, &account, plan)
+        .await
+        .map_err(|e| {
+            tracing::error!("checkout: {e:#}");
+            Problem::new(
+                StatusCode::BAD_GATEWAY,
+                "payments_unavailable",
+                "payments are not working right now; try again in a few minutes",
+            )
+        })?;
+    Ok((StatusCode::CREATED, Json(json!({ "url": url }))))
+}
+
+async fn list_payments(
+    AxState(state): AxState<AppState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let data = billing::payments(&state.pool, &account_of(who)?).await?;
+    Ok(Json(json!({ "data": data })))
+}
+
+/// News from Bold, which signs the raw body.
+async fn bold_webhook(
+    AxState(state): AxState<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> ApiResult<StatusCode> {
+    let billing = billing_of(&state)?;
+    let signature = headers
+        .get("x-bold-signature")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if !billing.signed(&body, signature) {
+        return Err(Problem::new(
+            StatusCode::UNAUTHORIZED,
+            "bad_signature",
+            "the signature does not match",
+        ));
+    }
+    let event = serde_json::from_slice(&body).map_err(|_| Problem::bad_request("not JSON"))?;
+    billing.on_event(&state.pool, &event).await?;
+    Ok(StatusCode::OK)
+}
+
+// ---- contact form --------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct Lead {
+    name: String,
+    email: String,
+    #[serde(default)]
+    company: String,
+    #[serde(default)]
+    numbers: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    lang: String,
+    /// People do not see this field; programs fill it in.
+    #[serde(default)]
+    website: String,
+}
+
+/// The website's contact form, sent by the browser without JavaScript.
+async fn contact(
+    AxState(state): AxState<AppState>,
+    axum::Form(f): axum::Form<Lead>,
+) -> ApiResult<axum::response::Redirect> {
+    let site = state.site_url.as_ref().ok_or_else(Problem::not_found)?;
+    let thanks = if f.lang == "es" {
+        "es/gracias"
+    } else {
+        "thanks"
+    };
+    let done = axum::response::Redirect::to(&format!("{site}/{thanks}/"));
+    if !f.website.is_empty() {
+        return Ok(done);
+    }
+    let name = short("name", &f.name)?;
+    let email = short("email", &f.email)?;
+    if !email.contains('@') {
+        return Err(Problem::bad_request("that email address is not valid"));
+    }
+    // Nobody signs in to write here, so there is a ceiling for everyone.
+    let (recent,): (i64,) = crate::db::query_as("SELECT COUNT(*) FROM leads WHERE created_at > ?")
+        .bind(now() - 3600)
+        .fetch_one(&state.pool)
+        .await?;
+    if recent >= 30 {
+        return Err(Problem::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "too many messages right now; try again in an hour",
+        ));
+    }
+    let cut =
+        |s: &str, n: usize| -> String { crate::db::clean(s).trim().chars().take(n).collect() };
+    crate::db::query(
+        "INSERT INTO leads (id, name, email, company, numbers, message, lang, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(crate::db::clean(&name))
+    .bind(crate::db::clean(&email))
+    .bind(cut(&f.company, 200))
+    .bind(cut(&f.numbers, 40))
+    .bind(cut(&f.message, 4000))
+    .bind(cut(&f.lang, 5))
+    .bind(now())
+    .execute(&state.pool)
+    .await?;
+    tracing::info!("someone wrote from the website: GET /v1/admin/leads");
+    Ok(done)
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+struct LeadView {
+    id: String,
+    name: String,
+    email: String,
+    company: Option<String>,
+    numbers: Option<String>,
+    message: Option<String>,
+    lang: Option<String>,
+    created_at: i64,
+}
+
+/// The latest 200 messages from the website.
+async fn admin_leads(AxState(state): AxState<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    let data: Vec<LeadView> = crate::db::query_as(
+        "SELECT id, name, email, company, numbers, message, lang, created_at FROM leads ORDER BY created_at DESC LIMIT 200",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(json!({ "data": data })))
 }
 
 // ---- webhook ------------------------------------------------------------
@@ -2569,13 +2788,13 @@ async fn put_webhook(
 ) -> ApiResult<Json<Webhook>> {
     let (_, _, _, old_secret, _, _) = row(&state.pool, &id).await?;
     check_webhook(&input)?;
-    let secret = old_secret.unwrap_or_else(webhooks::new_secret);
+    let secret = old_secret.map_or_else(webhooks::new_secret, |s| s.0);
     let events = input.events.as_ref().map(|e| json!(e).to_string());
     crate::db::query(
         "UPDATE instances SET webhook_url = ?, webhook_secret = ?, webhook_events = ? WHERE id = ?",
     )
     .bind(&input.url)
-    .bind(&secret)
+    .bind(vault::seal(&secret))
     .bind(&events)
     .bind(&id)
     .execute(&state.pool)

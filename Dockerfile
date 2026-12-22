@@ -14,5 +14,10 @@ COPY --from=build /src/target/release/wasape-server /usr/local/bin/wasape-server
 ENV WASAPE_ADDR=[::]:8080 \
     WASAPE_DATABASE_URL=sqlite:///data/wasape.db \
     RUST_LOG=info
+LABEL org.opencontainers.image.source=https://github.com/jeronimotech/wasape \
+      org.opencontainers.image.url=https://wasape.com \
+      org.opencontainers.image.documentation=https://wasape.com/docs/ \
+      org.opencontainers.image.description="Unofficial, open-source WhatsApp API with its own engine in Rust" \
+      org.opencontainers.image.licenses=Apache-2.0
 EXPOSE 8080
 CMD ["wasape-server"]

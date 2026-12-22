@@ -49,6 +49,17 @@ const ES = {
   keyHint: 'Por ejemplo, el sistema que la usará', revoke: 'Revocar', revokeSure: 'Sí, revocar', revoked: 'Llave revocada',
   current: 'La que usas ahora', net: 'No hay conexión con wasape. Revisa tu internet e inténtalo de nuevo.',
   operator: 'Esta es la llave del servidor: ves los números de todas las cuentas.',
+  plan: 'Plan', planTitle: 'Tu plan', month: 'al mes', has: (n, m) => `${n === 1 ? '1 número' : `${number(n)} números`} y ${number(m)} mensajes al mes`,
+  until: (d) => `Pagado hasta el ${d}.`, trial: (d) => `De prueba hasta el ${d}.`, forever: 'Tu cuenta no tiene fecha de vencimiento.',
+  dueSoon: (d) => `Tu plan vence el ${d}. Paga para que tus números sigan en línea.`,
+  late: (d) => `Tu plan ya venció. Tus números se desconectan el ${d}.`,
+  stopped: 'Tu plan venció y tus números están desconectados. Al pagar vuelven solos, sin vincularlos otra vez.',
+  pay: 'Pagar un mes', paySame: 'Pagar otro mes', payChange: 'Cambiar a este plan', yours: 'Tu plan actual',
+  payHow: 'Pagas en la página de Bold, mes a mes. No hay cobros automáticos: te avisamos antes de que venza. Los precios son en dólares y Bold cobra en pesos con la TRM del día.',
+  payKeep: 'Si pagas antes de tiempo o cambias de plan, los días que te quedan se suman.',
+  bigger: '¿Necesitas más números o una instalación propia?', talk: 'Escríbenos',
+  waiting: 'Estamos confirmando tu pago con Bold. Puede tardar un par de minutos.', paid: 'Pago recibido. Gracias.',
+  history: 'Pagos', voided: 'Anulado', leads: 'Solicitudes', noLeads: 'Todavía nadie ha escrito desde la página.',
 };
 const EN = {
   keys: 'Keys', numbers: 'Numbers', out: 'Sign out', other: 'Español',
@@ -98,6 +109,17 @@ const EN = {
   keyHint: 'For example, the system that will use it', revoke: 'Revoke', revokeSure: 'Yes, revoke', revoked: 'Key revoked',
   current: 'The one you are using', net: 'Cannot reach wasape. Check your internet and try again.',
   operator: 'This is the server’s key: you see the numbers of every account.',
+  plan: 'Plan', planTitle: 'Your plan', month: 'a month', has: (n, m) => `${n === 1 ? '1 number' : `${number(n)} numbers`} and ${number(m)} messages a month`,
+  until: (d) => `Paid until ${d}.`, trial: (d) => `On trial until ${d}.`, forever: 'Your account has no end date.',
+  dueSoon: (d) => `Your plan ends on ${d}. Pay to keep your numbers online.`,
+  late: (d) => `Your plan has ended. Your numbers disconnect on ${d}.`,
+  stopped: 'Your plan ended and your numbers are disconnected. They come back when you pay, with no need to link them again.',
+  pay: 'Pay for a month', paySame: 'Pay for another month', payChange: 'Switch to this plan', yours: 'Your current plan',
+  payHow: 'You pay on Bold’s page, month by month. Nothing is charged automatically: we tell you before it ends. Prices are in US dollars; Bold charges in Colombian pesos at the day’s official rate.',
+  payKeep: 'If you pay early or change plans, the days you have left are added.',
+  bigger: 'Need more numbers, or an installation of your own?', talk: 'Write to us',
+  waiting: 'We are confirming your payment with Bold. It can take a couple of minutes.', paid: 'Payment received. Thank you.',
+  history: 'Payments', voided: 'Voided', leads: 'Requests', noLeads: 'Nobody has written from the website yet.',
 };
 
 let lang = localStorage.getItem('lang') || (navigator.language.startsWith('es') ? 'es' : 'en');
@@ -263,9 +285,12 @@ function enterPage() {
   gate(el('div', {}, el('h1', {}, T.enterTitle), el('p', { class: 'soft' }, T.enterText)),
     form(T.enter, async () => {
       key = input.value.trim();
+      const typed = key;
       try { await api('GET', '/instances'); } catch (e) {
-        key = null;
-        throw e.status === 401 ? new Error(T.badKey) : e;
+        key = e.status === 402 ? typed : null;
+        if (e.status === 401) throw new Error(T.badKey);
+        // It can still come in and pay.
+        if (e.status !== 402) throw e;
       }
       (keep.checked ? localStorage : sessionStorage).setItem('key', key);
       route();
@@ -300,6 +325,16 @@ function gauge(used, max, label) {
   return el('div', { class: 'gauge' }, el('div', {}, el('b', {}, number(used)), ` ${label}`), p);
 }
 
+const day = (t) => new Date(t * 1000).toLocaleDateString(lang === 'es' ? 'es-CO' : 'en', { day: 'numeric', month: 'long', year: 'numeric' });
+/** What to say about a plan that is ending, if anything. */
+function dueText(a) {
+  if (!a?.paidUntil) return null;
+  const now = Date.now() / 1000;
+  if (a.status === 'unpaid') return T.stopped;
+  if (a.paidUntil < now) return T.late(day(a.stopsAt));
+  return a.paidUntil < now + 5 * 86400 ? T.dueSoon(day(a.paidUntil)) : null;
+}
+
 let rail = { alive: false };
 
 /** Draws the rail and keeps it current until the user signs out. */
@@ -311,7 +346,8 @@ async function openRail() {
   const plan = el('div', { class: 'foot' });
   const add = el('a', { class: 'add', href: '#/new' }, T.add);
   const links = el('nav', {});
-  const box = el('div', {}, el('div', {}, brand()), list, add, plan);
+  const due = el('div', { class: 'due' });
+  const box = el('div', {}, el('div', {}, brand()), due, list, add, plan);
   $('rail').replaceChildren(box);
   $('rail').hidden = false;
   me.mark = () => {
@@ -321,14 +357,19 @@ async function openRail() {
   };
   me.load = async () => {
     // The operator's key has no account.
-    const [{ data }, account] = await Promise.all([api('GET', '/instances'),
+    const [{ data }, account] = await Promise.all([
+      api('GET', '/instances').catch((e) => { if (e.status === 402) return { data: [] }; throw e; }),
       api('GET', '/account').catch((e) => { if (e.status === 400) return null; throw e; })]);
     if (!me.alive) return null;
+    me.plans ??= account ? (await api('GET', '/account/plans')).data : [];
+    const alarm = dueText(account);
+    due.replaceChildren(...(alarm ? [el('a', { href: '#/plan' }, alarm)] : []));
     list.replaceChildren(...data.map((i) => el('li', {}, el('a', { href: `#/n/${i.id}` }, seal(i.state.status),
       el('div', {}, el('b', {}, i.name), el('span', {}, T.s[i.state.status]))))));
     me.mark();
-    add.hidden = account && account.usage.instances >= account.maxInstances;
-    links.replaceChildren(...[account && el('a', { href: '#/keys' }, T.keys), language(),
+    add.hidden = account && (account.status === 'unpaid' || account.usage.instances >= account.maxInstances);
+    links.replaceChildren(...[me.plans?.length > 0 && el('a', { href: '#/plan' }, T.plan),
+      account ? el('a', { href: '#/keys' }, T.keys) : el('a', { href: '#/leads' }, T.leads), language(),
       el('button', { class: 'link', onclick: signOut }, T.out)].filter(Boolean));
     plan.replaceChildren(...(account ? [
       gauge(account.usage.instances, account.maxInstances, T.planNumbers(0, number(account.maxInstances))),
@@ -353,6 +394,7 @@ const back = () => el('a', { class: 'back', href: '#/' }, T.back);
 const sheet = (...children) => show(el('div', { class: 'page' }, children));
 
 function homePage() {
+  if (rail.account?.status === 'unpaid') { location.replace('#/plan'); return; }
   // Wide screens show the numbers and one of them; go to the first.
   if (rail.data.length) {
     if (matchMedia('(min-width: 860px)').matches) location.replace(`#/n/${rail.data[0].id}`);
@@ -497,7 +539,7 @@ function apiView(i) {
   return el('div', { class: 'panel' }, el('h2', {}, T.idTitle), el('p', { class: 'soft' }, T.apiText),
     el('div', { class: 'secret' }, el('code', {}, curl), el('div', { class: 'row' }, copyButton(curl), copyButton(i.id, T.copyId),
       rail.account && el('a', { href: '#/keys' }, T.makeKey),
-      el('a', { href: 'https://github.com/jeronimotech/wasape/blob/main/docs/api.md', rel: 'noopener', target: '_blank' }, T.docs))));
+      el('a', { href: 'https://wasape.com/docs/api/', rel: 'noopener', target: '_blank' }, T.docs))));
 }
 
 function moreView(base, state) {
@@ -577,7 +619,6 @@ async function keysPage(me) {
   const load = async () => {
     const { data } = await api('GET', '/account/keys');
     if (!me.alive) return;
-    const day = (t) => new Date(t * 1000).toLocaleDateString(lang === 'es' ? 'es-CO' : 'en');
     list.replaceChildren(...data.map((k) => el('li', {},
       el('div', {}, el('b', {}, k.name), ' ', el('code', {}, `${k.prefix}…`),
         el('div', { class: 'soft' }, k.lastUsedAt ? T.used(day(k.lastUsedAt)) : T.neverUsed)),
@@ -593,6 +634,67 @@ async function keysPage(me) {
       await load();
     }, field(T.keyName, T.keyHint, name))));
   await load();
+}
+
+async function planPage(me) {
+  const money = (n, c) => new Intl.NumberFormat(lang === 'es' ? 'es-CO' : 'en', { style: 'currency', currency: c, currencyDisplay: 'code', maximumFractionDigits: 0 }).format(n);
+  const status = el('p', { role: 'status' });
+  const plans = el('ul', { class: 'plans' });
+  const past = el('div', { class: 'panel' });
+  const draw = async () => {
+    const { data } = await api('GET', '/account/payments');
+    const a = rail.account;
+    if (!me.alive) return data;
+    status.textContent = dueText(a) ?? (a.paidUntil ? (a.plan ? T.until : T.trial)(day(a.paidUntil)) : T.forever);
+    status.className = dueText(a) ? 'error' : 'soft';
+    plans.replaceChildren(...rail.plans.map((p) => {
+      const mine = p.id === a.plan;
+      const error = el('p', { class: 'error', role: 'alert' });
+      const b = el('button', { class: a.plan && !mine ? null : 'main', onclick: async () => {
+        b.disabled = true;
+        error.textContent = '';
+        try { location.assign((await api('POST', '/account/checkout', { plan: p.id })).url); } catch (e) { error.textContent = e.message; b.disabled = false; }
+      } }, mine ? T.paySame : a.plan ? T.payChange : T.pay);
+      return el('li', { class: mine ? 'mine' : null }, el('div', {}, el('h2', {}, p.name), mine && el('span', { class: 'soft' }, T.yours)),
+        el('p', { class: 'price' }, el('b', {}, money(p.price, p.currency)), ` ${T.month}`),
+        el('p', { class: 'soft' }, T.has(p.maxInstances, p.monthlyMessages)), error, el('div', {}, b));
+    }));
+    past.replaceChildren(...(data.length ? [el('h2', {}, T.history), el('ul', { class: 'keys' }, data.map((p) => el('li', {},
+      el('div', {}, el('b', {}, rail.plans.find((x) => x.id === p.plan)?.name ?? p.plan), ' ', el('span', { class: 'soft' }, day(p.paidAt ?? p.createdAt))),
+      el('span', {}, money(p.amount, p.currency), p.status === 'voided' && ` (${T.voided})`))))] : []));
+    return data;
+  };
+  const wait = el('p', { class: 'wait', role: 'status', hidden: true });
+  sheet(back(), el('div', { class: 'panel' }, el('h1', {}, T.planTitle), status, wait), plans,
+    el('div', { class: 'panel' }, el('p', { class: 'soft' }, T.payHow), el('p', { class: 'soft' }, T.payKeep),
+      el('p', { class: 'soft' }, T.bigger, ' ', el('a', { href: `https://wasape.com/${lang === 'es' ? 'es/precios' : 'pricing'}/#enterprise` }, T.talk))), past);
+  const known = (await draw()).length;
+  // Back from Bold: its address says nothing we can trust, so ask our own server.
+  if (!new URLSearchParams(location.search).has('paid')) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  const recent = (list) => list.some((p) => p.status === 'approved' && p.paidAt > Date.now() / 1000 - 120);
+  wait.textContent = T.waiting;
+  wait.hidden = false;
+  for (let n = 0; n < 60 && me.alive; n++) {
+    const list = await api('GET', '/account/payments').then((r) => r.data);
+    if (list.length > known || recent(list)) {
+      await rail.load();
+      await draw();
+      wait.textContent = T.paid;
+      return;
+    }
+    await sleep(5000);
+  }
+}
+
+async function leadsPage(me) {
+  const { data } = await api('GET', '/admin/leads');
+  if (!me.alive) return;
+  sheet(back(), el('h1', {}, T.leads), data.length ? el('ul', { class: 'keys leads' }, data.map((l) => el('li', {},
+    el('div', {}, el('b', {}, l.name), l.company && `, ${l.company}`, ' ', el('span', { class: 'soft' }, day(l.createdAt)),
+      el('div', {}, el('a', { href: `mailto:${encodeURIComponent(l.email).replace('%40', '@')}` }, l.email), l.numbers && `, ${l.numbers}`),
+      l.message && el('p', { class: 'said' }, l.message)))))
+    : el('p', { class: 'soft' }, T.noLeads));
 }
 
 // ---- routing -------------------------------------------------------------
@@ -619,13 +721,17 @@ async function route() {
       if (railFor !== key + lang) { await openRail(); railFor = key + lang; }
       if (!me.alive) return;
       document.body.className = 'app';
+      // Bold sends people back here without the part after #.
+      if (!hash && location.search.includes('paid=') && rail.plans.length) { location.replace('#/plan'); return; }
       const home = !hash || hash === '/';
       document.body.dataset.view = home && rail.data.length ? 'list' : 'page';
       rail.mark();
       const id = hash.match(/^\/n\/([\w-]+)$/);
       if (id) await numberPage(me, id[1]);
       else if (hash === '/new') newPage();
-      else if (hash === '/keys' && rail.account) await keysPage(me);
+      else if (hash === '/keys' && rail.account && rail.account.status !== 'unpaid') await keysPage(me);
+      else if (hash === '/plan' && rail.plans.length) await planPage(me);
+      else if (hash === '/leads' && !rail.account) await leadsPage(me);
       else homePage();
       return;
     } catch (e) {

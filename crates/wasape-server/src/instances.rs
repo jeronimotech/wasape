@@ -113,6 +113,11 @@ impl Manager {
         let limit = std::time::Duration::from_secs(10);
         let mine = tokio::time::timeout(limit, nodes::beat(&self.pool, &self.node)).await??;
         self.last_beat.store(now(), Ordering::Relaxed);
+        if nodes::retired(&self.pool, &self.node).await? {
+            tracing::info!("a newer server takes over: letting go");
+            self.shutdown().await;
+            return Ok(());
+        }
         let running: Vec<String> = self.running.lock().await.keys().cloned().collect();
         for id in running.iter().filter(|id| !mine.contains(id)) {
             tracing::warn!(instance = %id, "no longer ours: stopping");
@@ -128,11 +133,15 @@ impl Manager {
                 pool: self.pool.clone(),
                 instance_id: id.clone(),
             };
-            let paired = wasape_engine::Store::load(&store)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|s| s.account.is_some());
+            let paired = match wasape_engine::Store::load(&store).await {
+                Ok(s) => s.is_some_and(|s| s.account.is_some()),
+                // Not a sign that it is unlinked: leave it to a node that
+                // can read it.
+                Err(e) => {
+                    tracing::error!(instance = %id, "session: {e:#}");
+                    continue;
+                }
+            };
             if !paired {
                 // Abandoned while linking: leave it until someone connects it.
                 self.set_paused(&id, true).await?;
