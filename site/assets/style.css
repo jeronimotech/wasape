@@ -54,16 +54,18 @@ code, pre, kbd { font-family: var(--mono); font-size: .9em; }
 /* Header */
 .top { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--paper) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
 .top .wrap { display: flex; align-items: center; gap: 1.5rem; min-height: 64px; }
-.brand { display: flex; align-items: center; gap: .55rem; text-decoration: none; color: var(--ink); font: 800 1.35rem/1 var(--display); letter-spacing: -0.02em; }
+.brand { flex: none; min-height: 44px; display: flex; align-items: center; gap: .55rem; text-decoration: none; color: var(--ink); font: 800 1.35rem/1 var(--display); letter-spacing: -0.02em; }
 .brand img { width: 30px; height: 30px; }
 .nav { display: flex; gap: 1.2rem; margin-left: auto; align-items: center; flex-wrap: wrap; }
-.nav a { color: var(--ink-2); text-decoration: none; font-size: .95rem; }
+.nav a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink-2); text-decoration: none; font-size: .95rem; }
 .nav a:hover { color: var(--ink); text-decoration: underline; }
+.nav .lang, .nav .gh { min-height: 34px; }
 .nav .lang { border: 1px solid var(--line); border-radius: 999px; padding: .2rem .7rem; color: var(--ink); }
 .nav .gh { background: var(--ink); color: #fff; border-radius: 999px; padding: .35rem .9rem; }
 .nav .gh:hover { color: #fff; background: var(--indigo); }
 @media (max-width: 860px) { .nav .sec { display: none; } }
-@media (max-width: 560px) { .nav .gh { display: none; } .nav { flex-wrap: nowrap; } }
+@media (max-width: 560px) { .nav .gh { display: none; } .nav { flex-wrap: nowrap; gap: .9rem; } }
+@media (max-width: 1040px) { .nav { gap: .9rem; } }
 
 /* Buttons */
 .btn { display: inline-flex; align-items: center; gap: .5rem; padding: .8rem 1.25rem; border-radius: 12px; font-weight: 650; text-decoration: none; border: 2px solid var(--ink); color: var(--ink); background: transparent; }
@@ -130,7 +132,7 @@ section.alt { background: #fff; }
 .demo > input:focus-visible + label { outline: 3px solid var(--amber); outline-offset: 3px; }
 .pane { display: none; flex: 1 0 100%; grid-template-columns: 1.1fr .9fr; margin-top: .8rem; border-radius: 34px; overflow: hidden; background: var(--code-bg); min-width: 0; }
 #d0:checked ~ .p0, #d1:checked ~ .p1, #d2:checked ~ .p2, #d3:checked ~ .p3, #d4:checked ~ .p4, #d5:checked ~ .p5 { display: grid; }
-.pane pre { margin: 0; border-radius: 0; padding: clamp(1.4rem, 4vw, 2.8rem); font-size: 1rem; align-content: center; }
+.pane pre { margin: 0; border-radius: 0; padding: clamp(1.4rem, 4vw, 2.8rem); font-size: 1rem; align-content: center; white-space: pre-wrap; overflow-wrap: anywhere; }
 .phone { background: var(--indigo); padding: clamp(1.2rem, 4vw, 2.6rem); display: grid; place-items: center; }
 .scr { background: var(--paper); border-radius: 26px; width: 100%; max-width: 330px; min-height: 330px; padding: 1.2rem; display: flex; flex-direction: column; justify-content: flex-end; gap: .7rem; outline: 10px solid #3D2FA3; }
 .scr p { margin: 0; }

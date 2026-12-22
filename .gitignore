@@ -16,3 +16,4 @@ __pycache__/
 
 # Local sessions (private keys)
 /.wasape/
+.playwright-mcp/

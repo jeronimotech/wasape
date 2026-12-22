@@ -182,3 +182,13 @@ hr { border: 0; border-top: 1px solid var(--line); margin: .8rem 0; width: 100%;
   .gate form { max-width: 440px; }
 }
 @media (min-width: 860px) and (max-width: 1080px) { .linking { grid-template-columns: minmax(0, 440px); } }
+
+/* Fingers need room: 44 px, without moving the text around. */
+@media (max-width: 859px), (pointer: coarse) {
+  .back, button.link, .foot nav a, .secret .row a { min-height: 44px; display: inline-flex; align-items: center; }
+  .check { min-height: 44px; }
+  .back { margin-top: -.6rem; }
+  .foot nav { gap: 0 1.4rem; }
+}
+/* A phone lying down has little height to spare. */
+@media (max-width: 859px) and (max-height: 480px) { .enter main { grid-template-rows: 96px 1fr; } }
