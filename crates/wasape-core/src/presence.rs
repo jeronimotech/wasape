@@ -23,6 +23,9 @@ pub fn read_receipt(
         .attr("type", if private { "read-self" } else { "read" })
         .attr("id", first.as_str())
         .attr("t", time.to_string());
+    if chat.is_status() {
+        n = n.attr("class", "status");
+    }
     if let Some(p) = participant {
         n = n.attr("participant", p.to_string());
     }

@@ -626,6 +626,8 @@ pub struct Receipt {
 enum Command {
     Send {
         to: Jid,
+        /// For a status: who gets it.
+        audience: Option<send::Audience>,
         content: Box<Message>,
         id: Option<String>,
         reply: oneshot::Sender<Result<String>>,
@@ -725,10 +727,32 @@ impl Client {
         content: Message,
         id: Option<String>,
     ) -> Result<String> {
+        self.queue_send(to, None, content, id).await
+    }
+
+    /// Posts a status, or deletes one, for `audience` only.
+    pub async fn send_status(
+        &self,
+        audience: send::Audience,
+        content: Message,
+        id: Option<String>,
+    ) -> Result<String> {
+        let to = Jid::new("status", wasape_core::jid::SERVER_BROADCAST);
+        self.queue_send(to, Some(audience), content, id).await
+    }
+
+    async fn queue_send(
+        &self,
+        to: Jid,
+        audience: Option<send::Audience>,
+        content: Message,
+        id: Option<String>,
+    ) -> Result<String> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Command::Send {
                 to,
+                audience,
                 content: Box::new(content),
                 id,
                 reply,
@@ -994,9 +1018,9 @@ impl<S: Store> Runner<S> {
                 cmd = self.rx.recv() => {
                     match cmd {
                         None | Some(Command::Stop) => return Ok(Exit::Stop),
-                        Some(Command::Send { to, content, id, reply }) => {
+                        Some(Command::Send { to, audience, content, id, reply }) => {
                             let r = if connected {
-                                self.send_content(conn, session, &to, *content, id).await
+                                self.send_content(conn, session, &to, audience, *content, id).await
                             } else {
                                 Err(anyhow!("not connected"))
                             };
@@ -1110,7 +1134,8 @@ impl<S: Store> Runner<S> {
                         self.upload_pre_keys(conn, session).await?;
                     }
                 }
-                ("message", _) => self.on_message(conn, session, &node).await?,
+                // Newer status updates come in their own element.
+                ("message" | "status", _) => self.on_message(conn, session, &node).await?,
                 ("presence", ty) => {
                     if let Some(from) = node.get_attr("from") {
                         self.emit(Event::Presence {
@@ -1132,7 +1157,9 @@ impl<S: Store> Runner<S> {
                 }
                 ("receipt", ty) => {
                     conn.send(&stanza::ack(&node)).await?;
-                    self.emit(Event::Receipt(receipt(&node, own_users(session))));
+                    for r in receipts(&node, &own_users(session)) {
+                        self.emit(Event::Receipt(r));
+                    }
                     if ty == Some("retry") {
                         self.on_retry(conn, session, &node).await;
                     }
@@ -1340,10 +1367,13 @@ impl<S: Store> Runner<S> {
         conn: &mut Conn,
         session: &mut Session,
         to: &Jid,
+        audience: Option<send::Audience>,
         content: Message,
         id: Option<String>,
     ) -> Result<String> {
-        let out = if to.is_group() {
+        let out = if let Some(a) = audience {
+            send::send_status(conn, session, &a, content, id).await
+        } else if to.is_group() {
             send::send_group(conn, session, to, content, id).await
         } else {
             send::send(conn, session, to, content, id).await
@@ -1408,7 +1438,41 @@ fn own_users(session: &Session) -> Vec<String> {
         .collect()
 }
 
-fn receipt(node: &Node, own_users: Vec<String>) -> Receipt {
+/// The receipts in a stanza: usually one, or one per user when the server
+/// groups them (`<participants message_id><user jid type t/>…`).
+fn receipts(node: &Node, own_users: &[String]) -> Vec<Receipt> {
+    let grouped: Vec<Receipt> = node
+        .child_nodes()
+        .iter()
+        .filter(|p| p.tag == "participants")
+        .filter_map(|p| Some((p.get_attr("message_id")?, p)))
+        .flat_map(|(id, p)| p.child_nodes().iter().map(move |u| (id, u)))
+        .filter_map(|(id, u)| {
+            let jid = u.get_attr("jid")?;
+            Some(Receipt {
+                ids: vec![id.to_owned()],
+                from_own_account: jid
+                    .parse::<Jid>()
+                    .is_ok_and(|j| own_users.contains(&j.user)),
+                from: node.get_attr("from").unwrap_or_default().to_owned(),
+                participant: Some(jid.to_owned()),
+                kind: u.get_attr("type").unwrap_or("delivery").to_owned(),
+                timestamp: u
+                    .get_attr("t")
+                    .or(node.get_attr("t"))
+                    .and_then(|t| t.parse().ok())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect();
+    if grouped.is_empty() {
+        vec![receipt(node, own_users)]
+    } else {
+        grouped
+    }
+}
+
+fn receipt(node: &Node, own_users: &[String]) -> Receipt {
     let mut ids: Vec<String> = node.get_attr("id").map(str::to_owned).into_iter().collect();
     if let Some(list) = node.child("list") {
         ids.extend(
@@ -1583,6 +1647,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn splits_grouped_receipts() {
+        let user = |jid: &str, ty: &str| {
+            Node::new("user")
+                .attr("jid", jid)
+                .attr("t", "7")
+                .attr("type", ty)
+        };
+        let n = Node::new("receipt")
+            .attr("from", "status@broadcast")
+            .attr("id", "SAGR1")
+            .children(vec![Node::new("participants")
+                .attr("message_id", "A")
+                .children(vec![
+                    user("1:1@lid", "delivery"),
+                    user("2@lid", "read"),
+                ])]);
+        let r = receipts(&n, &["2".to_owned()]);
+        assert_eq!(r.len(), 2);
+        assert_eq!(
+            (r[0].ids[0].as_str(), r[0].kind.as_str()),
+            ("A", "delivery")
+        );
+        assert_eq!(r[1].participant.as_deref(), Some("2@lid"));
+        assert_eq!((r[1].kind.as_str(), r[1].from_own_account), ("read", true));
+        let plain = Node::new("receipt").attr("from", "1@lid").attr("id", "B");
+        assert_eq!(receipts(&plain, &[])[0].ids, ["B"]);
+    }
+
+    #[test]
     fn reads_group_updates() {
         let n = Node::new("notification")
             .attr("from", "1203630@g.us")
@@ -1668,15 +1761,15 @@ mod tests {
             .children(vec![
                 Node::new("list").children(vec![Node::new("item").attr("id", "B")])
             ]);
-        let r = receipt(&n, vec!["9".into()]);
+        let r = receipt(&n, &["9".into()]);
         assert!(!r.from_own_account);
-        assert!(receipt(&n, vec!["1".into()]).from_own_account);
+        assert!(receipt(&n, &["1".into()]).from_own_account);
         let g = Node::new("receipt")
             .attr("from", "120@g.us")
             .attr("participant", "1@lid")
             .attr("id", "A")
             .attr("type", "sender");
-        assert!(receipt(&g, vec!["1".into()]).from_own_account);
+        assert!(receipt(&g, &["1".into()]).from_own_account);
         assert_eq!(r.ids, ["A", "B"]);
         assert_eq!(r.kind, "read");
         assert_eq!(r.timestamp, 5);

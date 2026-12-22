@@ -190,7 +190,8 @@ async fn content(
             .ok(),
         _ => None,
     };
-    let is_group = m.chat.ends_with("@g.us");
+    let is_status = m.chat == wasape_core::jid::STATUS_CHAT;
+    let is_group = is_status || m.chat.ends_with("@g.us");
     let key = |k: &serde_json::Value| {
         let from_me = k["fromMe"].as_bool().unwrap_or(false);
         wasape_proto::pb::protocol::MessageKey {
@@ -222,15 +223,19 @@ async fn content(
         })
     });
     match m.kind.as_str() {
-        "text" if context.is_some() => {
+        "text" if context.is_some() || is_status => {
+            // Only a status has colors (ARGB).
+            let color = |k: &str| body[k].as_u64().and_then(|c| u32::try_from(c).ok());
             return Ok(Message {
                 extended_text_message: Some(Box::new(ExtendedTextMessage {
                     text: s("text"),
+                    background_argb: color("backgroundArgb"),
+                    text_argb: color("textArgb"),
                     context_info: context,
                     ..Default::default()
                 })),
                 ..Default::default()
-            })
+            });
         }
         "text" => {
             return Ok(Message {
@@ -376,6 +381,66 @@ async fn content(
                 ..Default::default()
             })),
             ..Default::default()
+        },
+    })
+}
+
+/// Who a queued status (or its delete) goes to: the recipients it names, or
+/// for `audience: "contacts"` the saved contacts, minus anyone the account's
+/// own status privacy leaves out. An audience is fixed at the first attempt,
+/// so a later delete reaches the same people.
+async fn status_audience(
+    pool: &SqlitePool,
+    instance_id: &str,
+    m: &OutMessage,
+) -> Result<wasape_engine::send::Audience> {
+    use wasape_engine::send::Audience;
+    let mut body: serde_json::Value = serde_json::from_str(&m.body)?;
+    let jids = |v: &serde_json::Value| -> Vec<Jid> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|j| j.as_str()?.parse().ok())
+            .collect()
+    };
+    if body["recipients"].is_null() {
+        let (privacy,): (Option<String>,) =
+            sqlx::query_as("SELECT status_privacy FROM instances WHERE id = ?")
+                .bind(instance_id)
+                .fetch_one(pool)
+                .await?;
+        let privacy: serde_json::Value =
+            serde_json::from_str(privacy.as_deref().unwrap_or("null"))?;
+        let contacts: Vec<(String,)> = sqlx::query_as(
+            "SELECT jid FROM contacts WHERE instance_id = ? AND full_name IS NOT NULL",
+        )
+        .bind(instance_id)
+        .fetch_all(pool)
+        .await?;
+        let contacts = json!(contacts.into_iter().map(|c| c.0).collect::<Vec<_>>());
+        let (recipients, excluded, setting) = match privacy["mode"].as_i64() {
+            Some(0) => (privacy["users"].clone(), json!([]), "allowlist"),
+            Some(1) => (contacts, privacy["users"].clone(), "denylist"),
+            Some(2) => (contacts, json!([]), "contacts"),
+            _ => anyhow::bail!("the account's status privacy is not known: name the recipients"),
+        };
+        body["recipients"] = recipients;
+        body["excluded"] = excluded;
+        body["setting"] = json!(setting);
+        sqlx::query("UPDATE messages_out SET body = ? WHERE id = ?")
+            .bind(body.to_string())
+            .bind(&m.id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(Audience {
+        users: jids(&body["recipients"]),
+        excluded: jids(&body["excluded"]),
+        setting: match body["setting"].as_str() {
+            _ if m.kind == "revoke" => None,
+            Some("contacts") => Some("contacts"),
+            Some("denylist") => Some("denylist"),
+            _ => Some("allowlist"),
         },
     })
 }
@@ -533,6 +598,10 @@ async fn step(
         .map_err(|e| anyhow::anyhow!("bad chat {}: {e}", m.chat))?;
     let result = tokio::time::timeout(SEND_TIMEOUT, async {
         let msg = content(pool, client, http, &m).await?;
+        if m.chat == wasape_core::jid::STATUS_CHAT {
+            let audience = status_audience(pool, instance_id, &m).await?;
+            return client.send_status(audience, msg, Some(m.id.clone())).await;
+        }
         client.send_message(chat, msg, Some(m.id.clone())).await
     })
     .await;
@@ -602,5 +671,73 @@ async fn step(
             }
             Ok(None)
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn status_audiences() {
+        let pool = crate::db::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("INSERT INTO instances (id, name, created_at) VALUES ('i', 'x', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (jid, name) in [("1@lid", Some("A")), ("2@lid", Some("B")), ("3@lid", None)] {
+            sqlx::query("INSERT INTO contacts (instance_id, jid, full_name, updated_at) VALUES ('i', ?, ?, 0)")
+                .bind(jid)
+                .bind(name)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let chat: Jid = wasape_core::jid::STATUS_CHAT.parse().unwrap();
+        let post = |body: serde_json::Value| {
+            let (pool, chat) = (pool.clone(), chat.clone());
+            async move {
+                let (m, _) = enqueue(&pool, "i", &chat, "text", body, None, None)
+                    .await
+                    .unwrap();
+                let a = status_audience(&pool, "i", &m).await;
+                a.map(|a| {
+                    let s = |v: Vec<Jid>| v.iter().map(ToString::to_string).collect::<Vec<_>>();
+                    (s(a.users), s(a.excluded), a.setting)
+                })
+            }
+        };
+        let privacy = |v: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("UPDATE instances SET status_privacy = ?")
+                    .bind(v)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+        // Named recipients go as named.
+        let (users, _, setting) = post(json!({"text": "x", "recipients": ["9@lid"]}))
+            .await
+            .unwrap();
+        assert_eq!(
+            (users, setting),
+            (vec!["9@lid".to_owned()], Some("allowlist"))
+        );
+        // Unknown privacy: nobody, rather than everybody.
+        assert!(post(json!({"text": "x"})).await.is_err());
+        privacy(r#"{"mode":4,"users":[]}"#).await;
+        assert!(post(json!({"text": "x"})).await.is_err());
+        privacy(r#"{"mode":1,"users":["2@lid"]}"#).await;
+        let (users, excluded, setting) = post(json!({"text": "x"})).await.unwrap();
+        assert_eq!(users, ["1@lid", "2@lid"]);
+        assert_eq!(excluded, ["2@lid"]);
+        assert_eq!(setting, Some("denylist"));
+        privacy(r#"{"mode":0,"users":["1@lid"]}"#).await;
+        assert_eq!(post(json!({"text": "x"})).await.unwrap().0, ["1@lid"]);
+        privacy(r#"{"mode":2,"users":[]}"#).await;
+        assert_eq!(post(json!({"text": "x"})).await.unwrap().0.len(), 2);
     }
 }

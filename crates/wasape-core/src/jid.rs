@@ -13,6 +13,8 @@ use crate::Error;
 pub const SERVER_USER: &str = "s.whatsapp.net";
 pub const SERVER_LID: &str = "lid";
 pub const SERVER_GROUP: &str = "g.us";
+/// The chat of every status update.
+pub const STATUS_CHAT: &str = "status@broadcast";
 pub const SERVER_BROADCAST: &str = "broadcast";
 pub const SERVER_NEWSLETTER: &str = "newsletter";
 pub const SERVER_HOSTED: &str = "hosted";
@@ -55,6 +57,11 @@ impl Jid {
     pub fn with_device(mut self, device: u16) -> Self {
         self.device = device;
         self
+    }
+
+    /// The status chat, `status@broadcast`.
+    pub fn is_status(&self) -> bool {
+        self.user == "status" && self.server == SERVER_BROADCAST
     }
 
     /// The JID without device or agent: the account itself.

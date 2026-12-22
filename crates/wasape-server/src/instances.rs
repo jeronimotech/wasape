@@ -34,6 +34,10 @@ pub fn event_type(e: &Event) -> &'static str {
         Event::Connected { .. } => "instance.connected",
         Event::Disconnected { .. } => "instance.disconnected",
         Event::LoggedOut { .. } => "instance.logged_out",
+        Event::Message(m) if m.chat == wasape_core::jid::STATUS_CHAT => match m.kind.as_str() {
+            "revoke" => "status.deleted",
+            _ => "status.received",
+        },
         Event::Message(m) => match m.kind.as_str() {
             "reaction" => "message.reaction",
             "edit" => "message.edited",

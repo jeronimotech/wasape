@@ -113,6 +113,24 @@ These are sent at once, not queued.
 - **Typing** fades on its own, so repeat it every few seconds while it applies.
 - **Presence** resets when the instance reconnects: send it, and subscribe, again. Contacts who hide their last seen or online status may send no updates.
 
+## Status updates
+
+```json
+POST /v1/instances/{id}/status-updates
+{"type": "text", "text": "…", "backgroundColor": "#128C7E", "recipients": ["+57 300 …"]}
+{"type": "image", "media": {"url": "…"}, "caption": "…", "audience": "contacts"}
+```
+
+- `type` is `text` (up to 700 characters), `image` or `video`.
+- The audience is always explicit. Give one of these:
+  - `recipients`: exactly these people, up to 1000.
+  - `"audience": "contacts"`: the saved contacts, following the status privacy set on the phone. If that setting is not known, or uses close friends or custom lists, the post fails. An instance paired before this feature must pair again to learn it.
+- People see an update only if they have the account's number saved, and it has theirs.
+- Updates go through the queue and expire after 24 hours, like any status.
+- `DELETE /v1/instances/{id}/status-updates/{messageId}` deletes one for the people who got it.
+
+Contacts' updates arrive as `status.received`, with media downloadable like any message, and `status.deleted`.
+
 ## Groups
 
 **Create a group**
@@ -232,6 +250,8 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `message.reaction` | Someone reacted: `text` is the emoji (`""` when removed), `target.id` the message |
 | `message.edited` | A message was edited: `text` is the new text, `target.id` the message. `text` is missing if the edit was encrypted and we never received the original |
 | `message.deleted` | A message was deleted for everyone: `target.id` |
+| `status.received` | A contact posted a status: the same fields as `message.received` |
+| `status.deleted` | A contact deleted one: `target.id` |
 | `chat.typing` | `chat`, `sender` and `state` (`composing`, `recording` or `paused`) |
 | `presence.update` | A contact we subscribed to: `from`, `online`, and `lastSeen` when they share it |
 | `message.sent` | A queued message reached the server (`id`, `chat`) |

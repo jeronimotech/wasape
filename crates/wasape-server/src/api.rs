@@ -36,9 +36,14 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/connect", post(connect))
         .route("/instances/{id}/stop", post(stop))
         .route("/instances/{id}/logout", post(logout))
-        .route("/instances/{id}/status", get(status))
         .route("/instances/{id}/qr", get(qr))
         .route("/instances/{id}/messages", post(send_message))
+        .route("/instances/{id}/status", get(status))
+        .route("/instances/{id}/status-updates", post(post_status))
+        .route(
+            "/instances/{id}/status-updates/{msg}",
+            axum::routing::delete(delete_status),
+        )
         .route("/instances/{id}/messages/read", post(mark_read))
         .route("/instances/{id}/presence", axum::routing::put(put_presence))
         .route("/instances/{id}/chats/{chat}/typing", post(chat_typing))
@@ -673,6 +678,11 @@ async fn send_message(
     }
     let jid =
         parse_chat(to).ok_or_else(|| Problem::bad_request("to must be a JID or a phone number"))?;
+    if jid.server == wasape_core::jid::SERVER_BROADCAST {
+        return Err(Problem::bad_request(
+            "post status updates with POST …/status-updates",
+        ));
+    }
     let key = idempotency_key.clone();
     let (m, created) = match input {
         SendMessage::Text { text, reply_to, .. } => {
@@ -1496,7 +1506,8 @@ async fn mark_read(
         if t.from_me {
             return Err(Problem::bad_request(format!("{msg} is our own message")));
         }
-        let author = t.chat.ends_with("@g.us").then_some(t.sender).flatten();
+        let shared = t.chat.ends_with("@g.us") || t.chat == wasape_core::jid::STATUS_CHAT;
+        let author = shared.then_some(t.sender).flatten();
         let ids = groups.entry((t.chat, author)).or_default();
         if !ids.contains(msg) {
             ids.push(msg.clone());
@@ -1577,6 +1588,137 @@ async fn subscribe_presence(
     tracing::debug!(has_token = token.is_some(), "presence subscription");
     cast(&client, wasape_core::presence::subscribe(&jid, token)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- status updates -----------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StatusInput {
+    /// `text`, `image` or `video`.
+    r#type: String,
+    text: Option<String>,
+    /// Text only: `#RRGGBB`.
+    background_color: Option<String>,
+    media: Option<MediaSource>,
+    caption: Option<String>,
+    mimetype: Option<String>,
+    thumbnail: Option<String>,
+    /// Exactly who gets it. Give this or `audience`.
+    recipients: Option<Vec<String>>,
+    /// `contacts`: everyone the account's status privacy allows.
+    audience: Option<String>,
+    idempotency_key: Option<String>,
+}
+
+fn argb(color: &str) -> Option<u32> {
+    let hex = color.strip_prefix('#').filter(|h| h.len() == 6)?;
+    Some(0xFF00_0000 | u32::from_str_radix(hex, 16).ok()?)
+}
+
+/// Queues a status update. The audience must be explicit, so nothing goes
+/// to every contact by accident.
+async fn post_status(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<StatusInput>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    row(&state.pool, &id).await?;
+    let key = input.idempotency_key.as_deref();
+    if key.is_some_and(|k| k.is_empty() || k.len() > 200) {
+        return Err(Problem::bad_request(
+            "idempotencyKey must be 1 to 200 characters",
+        ));
+    }
+    let recipients = match (&input.recipients, input.audience.as_deref()) {
+        (Some(r), None) if r.len() <= 1000 => Some(
+            people(r)?
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+        ),
+        (None, Some("contacts")) => None,
+        _ => {
+            return Err(Problem::bad_request(
+                "give recipients (1 to 1000 people) or \"audience\": \"contacts\"",
+            ))
+        }
+    };
+    let (mut body, file) = match input.r#type.as_str() {
+        "text" => {
+            let text = input.text.as_deref().unwrap_or_default();
+            if text.is_empty() || text.chars().count() > 700 {
+                return Err(Problem::bad_request("text must be 1 to 700 characters"));
+            }
+            let background = argb(input.background_color.as_deref().unwrap_or("#1B5E4F"))
+                .ok_or_else(|| Problem::bad_request("backgroundColor must be #RRGGBB"))?;
+            let body = json!({
+                "text": text, "backgroundArgb": background, "textArgb": 0xFFFF_FFFFu32,
+            });
+            (body, None)
+        }
+        "image" | "video" => {
+            let media = input
+                .media
+                .as_ref()
+                .ok_or_else(|| Problem::bad_request("media is required"))?;
+            let data = media_bytes(media).await?;
+            let mimetype = input
+                .mimetype
+                .clone()
+                .unwrap_or_else(|| crate::media::sniff_mimetype(&data, None).to_owned());
+            let body = json!({
+                "caption": input.caption, "mimetype": mimetype, "thumbnail": input.thumbnail,
+            });
+            (body, Some(data))
+        }
+        _ => return Err(Problem::bad_request("type must be text, image or video")),
+    };
+    if let Some(r) = recipients {
+        body["recipients"] = json!(r);
+    }
+    let chat = Jid::new("status", wasape_core::jid::SERVER_BROADCAST);
+    let kind = input.r#type.as_str();
+    let (m, created) =
+        queue::enqueue(&state.pool, &id, &chat, kind, body, file.as_deref(), key).await?;
+    let status = if created {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(m.to_json())))
+}
+
+/// Deletes one of our status updates, for the people who got it.
+async fn delete_status(
+    AxState(state): AxState<AppState>,
+    Path((id, msg)): Path<(String, String)>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    row(&state.pool, &id).await?;
+    let sent: Option<(String,)> = sqlx::query_as(
+        "SELECT body FROM messages_out WHERE instance_id = ? AND id = ? AND chat = ? AND status = 'sent' AND kind != 'revoke'",
+    )
+    .bind(&id)
+    .bind(&msg)
+    .bind(wasape_core::jid::STATUS_CHAT)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (sent,) = sent.ok_or_else(|| {
+        Problem::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "no sent status with that id",
+        )
+    })?;
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap_or_default();
+    let body = json!({
+        "key": { "id": msg, "remoteJid": wasape_core::jid::STATUS_CHAT, "fromMe": true },
+        "recipients": sent["recipients"],
+        "excluded": sent["excluded"],
+    });
+    let chat = Jid::new("status", wasape_core::jid::SERVER_BROADCAST);
+    let (m, _) = queue::enqueue(&state.pool, &id, &chat, "revoke", body, None, None).await?;
+    Ok((StatusCode::ACCEPTED, Json(m.to_json())))
 }
 
 // ---- webhook ------------------------------------------------------------

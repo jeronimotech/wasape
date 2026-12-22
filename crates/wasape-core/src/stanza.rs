@@ -74,7 +74,7 @@ pub fn retry_receipt(
     let n = copy(n, message, "from", "to");
     let n = copy(n, message, "participant", "participant");
     let n = copy(n, message, "recipient", "recipient");
-    let n = n.attr("type", "retry");
+    let n = status_class(n.attr("type", "retry"), message);
     let n = if message.get_attr("category") == Some("peer") {
         n.attr("category", "peer")
     } else {
@@ -152,7 +152,16 @@ impl ReceiptType {
     }
 }
 
-/// `<receipt>` for a received `<message>`.
+/// Receipts for status updates carry `class="status"`.
+fn status_class(n: Node, message: &Node) -> Node {
+    if message.get_attr("from") == Some(crate::jid::STATUS_CHAT) {
+        n.attr("class", "status")
+    } else {
+        n
+    }
+}
+
+/// `<receipt>` for a received `<message>` or `<status>`.
 pub fn receipt(message: &Node, ty: ReceiptType) -> Node {
     let n = Node::new("receipt");
     let n = copy(n, message, "id", "id");
@@ -161,6 +170,7 @@ pub fn receipt(message: &Node, ty: ReceiptType) -> Node {
         Some(t) => n.attr("type", t),
         None => n,
     };
+    let n = status_class(n, message);
     copy(n, message, "participant", "participant")
 }
 
@@ -168,6 +178,50 @@ pub fn receipt(message: &Node, ty: ReceiptType) -> Node {
 #[allow(clippy::unwrap_used)]
 mod send_tests {
     use super::*;
+
+    #[test]
+    fn status_receipts_have_a_class() {
+        let s = Node::new("status")
+            .attr("from", "status@broadcast")
+            .attr("id", "A")
+            .attr("participant", "1@lid");
+        assert_eq!(
+            receipt(&s, ReceiptType::Delivery).get_attr("class"),
+            Some("status")
+        );
+        assert_eq!(
+            retry_receipt(&s, 1, 1, None).get_attr("class"),
+            Some("status")
+        );
+        let m = Node::new("message").attr("from", "1@lid").attr("id", "A");
+        assert_eq!(receipt(&m, ReceiptType::Delivery).get_attr("class"), None);
+    }
+
+    #[test]
+    fn statuses_name_everyone() {
+        let chat: Jid = "status@broadcast".parse().unwrap();
+        let (new, keyed): (Jid, Jid) = ("1:2@lid".parse().unwrap(), "3@lid".parse().unwrap());
+        let m = group_message(
+            "A",
+            &chat,
+            "text",
+            None,
+            vec![(new, "msg", vec![1])],
+            vec![2],
+            None,
+        );
+        let m = status_message(m, &[keyed], Some("allowlist"));
+        assert_eq!(m.get_attr("to"), Some("status@broadcast"));
+        let to = m.child("participants").unwrap().child_nodes();
+        assert_eq!(to.len(), 2);
+        assert!(to[0].child("enc").is_some());
+        assert_eq!(to[1].get_attr("jid"), Some("3@lid"));
+        assert!(to[1].child("enc").is_none());
+        assert_eq!(
+            m.child("meta").unwrap().get_attr("status_setting"),
+            Some("allowlist")
+        );
+    }
 
     #[test]
     fn retry_receipts() {
@@ -656,6 +710,41 @@ pub fn group_message(
         children.push(Node::new("device-identity").bytes(di.to_vec()));
     }
     n.children(children)
+}
+
+/// Turns a [`group_message`] into a status: users who already hold our
+/// sender key are listed by user (the server delivers only to those named),
+/// and `setting` says how the audience was chosen (`contacts`,
+/// `allowlist` or `denylist`).
+pub fn status_message(message: Node, keyed_users: &[Jid], setting: Option<&str>) -> Node {
+    let Node {
+        tag,
+        attrs,
+        content,
+    } = message;
+    let mut children = match content {
+        crate::binary::Content::Nodes(n) => n,
+        _ => Vec::new(),
+    };
+    let mut to = match children.iter().position(|c| c.tag == "participants") {
+        Some(i) => children.remove(i).child_nodes().to_vec(),
+        None => Vec::new(),
+    };
+    to.extend(
+        keyed_users
+            .iter()
+            .map(|u| Node::new("to").attr("jid", u.to_non_device().to_string())),
+    );
+    children.insert(0, Node::new("participants").children(to));
+    if let Some(s) = setting {
+        children.push(Node::new("meta").attr("status_setting", s));
+    }
+    Node {
+        tag,
+        attrs,
+        content: crate::binary::Content::None,
+    }
+    .children(children)
 }
 
 /// The encrypted part of a per-device `<message>`.

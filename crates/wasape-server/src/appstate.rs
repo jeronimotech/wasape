@@ -454,6 +454,18 @@ async fn apply_action(
     instance_id: &str,
     m: &Mutation,
 ) -> Result<()> {
+    if m.index.first().map(String::as_str) == Some("status_privacy") {
+        let p = m.value.as_ref().and_then(|v| v.status_privacy.as_ref());
+        let json = p
+            .filter(|_| m.op == Op::Set)
+            .map(|p| json!({ "mode": p.mode, "users": p.user_jid }).to_string());
+        sqlx::query("UPDATE instances SET status_privacy = ? WHERE id = ?")
+            .bind(json)
+            .bind(instance_id)
+            .execute(&mut **tx)
+            .await?;
+        return Ok(());
+    }
     let (Some(action), Some(target)) = (m.index.first(), m.index.get(1)) else {
         return Ok(());
     };

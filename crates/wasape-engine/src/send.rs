@@ -67,12 +67,40 @@ fn hide_decrypt_fail(m: &Message) -> bool {
         || m.poll_update_message.is_some()
 }
 
-fn mark_enc(node: &mut Node) {
-    if node.tag == "enc" {
-        node.attrs.push(("decrypt-fail".into(), "hide".into()));
+/// The `mediatype` of an attachment's `<enc>`.
+fn media_type(m: &Message) -> Option<&'static str> {
+    if m.image_message.is_some() {
+        Some("image")
+    } else if m.video_message.is_some() {
+        Some("video")
+    } else if let Some(a) = &m.audio_message {
+        Some(if a.ptt == Some(true) { "ptt" } else { "audio" })
+    } else if m.document_message.is_some() {
+        Some("document")
+    } else if m.sticker_message.is_some() {
+        Some("sticker")
+    } else {
+        None
     }
-    if let wasape_core::binary::Content::Nodes(children) = &mut node.content {
-        children.iter_mut().for_each(mark_enc);
+}
+
+/// Sets an attribute on each `<enc>` that holds the content: the one at the
+/// top, or without one, each device's copy. (With a sender key, the devices'
+/// copies only carry that key.)
+fn mark_enc(node: &mut Node, key: &str, value: &str) {
+    use wasape_core::binary::Content;
+    let Content::Nodes(children) = &mut node.content else {
+        return;
+    };
+    let mut found = false;
+    for c in children.iter_mut().filter(|c| c.tag == "enc") {
+        c.attrs.push((key.into(), value.into()));
+        found = true;
+    }
+    if !found {
+        for c in children {
+            mark_enc(c, key, value);
+        }
     }
 }
 
@@ -81,8 +109,11 @@ fn with_edit(node: Node, m: &Message) -> Node {
         Some(v) => node.attr("edit", v),
         None => node,
     };
+    if let Some(t) = media_type(m) {
+        mark_enc(&mut node, "mediatype", t);
+    }
     if hide_decrypt_fail(m) {
-        mark_enc(&mut node);
+        mark_enc(&mut node, "decrypt-fail", "hide");
     }
     node
 }
@@ -137,6 +168,18 @@ pub struct Outgoing {
     pub msg: Message,
     /// What our own other devices get.
     pub dsm: Message,
+    /// The users it was for (ours included); nobody else gets a resend.
+    pub users: Vec<String>,
+}
+
+/// Who gets a status.
+#[derive(Debug, Clone)]
+pub struct Audience {
+    pub users: Vec<Jid>,
+    /// People left out even if they are in `users`, in either JID form.
+    pub excluded: Vec<Jid>,
+    /// `contacts`, `allowlist` or `denylist`; `None` for a delete.
+    pub setting: Option<&'static str>,
 }
 
 fn unix_now() -> Result<u64> {
@@ -315,7 +358,14 @@ pub async fn send(
         &msg,
     );
     conn.send(&node).await?;
-    Ok(Outgoing { id, to, msg, dsm })
+    let users = vec![to.user.clone(), own.user.clone()];
+    Ok(Outgoing {
+        id,
+        to,
+        msg,
+        dsm,
+        users,
+    })
 }
 
 /// Answers a retry receipt from `device`: a new session from fresh keys,
@@ -327,6 +377,21 @@ pub async fn resend(
     device: &Jid,
     count: u32,
 ) -> Result<()> {
+    anyhow::ensure!(
+        out.users.contains(&device.user),
+        "{device} was not a recipient"
+    );
+    let shared_chat = out.to.is_group() || out.to.is_status();
+    if shared_chat {
+        // It may lack our sender key: send the key again with the next message.
+        if let Some(d) = session
+            .signal
+            .sender_key_shared
+            .get_mut(&out.to.to_string())
+        {
+            d.remove(&device.to_string());
+        }
+    }
     start_sessions(conn, session, std::slice::from_ref(device)).await?;
     let own = session.account.as_ref().context("not paired")?.lid.clone();
     let mine = device.user == own.user;
@@ -336,11 +401,11 @@ pub async fn resend(
         if mine { &out.dsm } else { &out.msg },
     )?;
     let identity = e2e::device_identity(session).context("no signed device identity")?;
-    let node = with_edit(
+    let mut node = with_edit(
         stanza::device_message(
             &out.id,
             device,
-            mine.then_some(&out.to),
+            (mine && !shared_chat).then_some(&out.to),
             stanza_type(&out.msg),
             stanza::Enc {
                 enc_type: ty.as_str(),
@@ -351,6 +416,19 @@ pub async fn resend(
         ),
         &out.msg,
     );
+    if shared_chat {
+        // Addressed to the chat, for one participant's device.
+        for (k, v) in &mut node.attrs {
+            if k == "to" {
+                *v = out.to.to_string();
+            }
+        }
+        node = node.attr("participant", device.to_string());
+        if out.to.is_group() {
+            let mode = if device.server == "lid" { "lid" } else { "pn" };
+            node = node.attr("addressing_mode", mode);
+        }
+    }
     conn.send(&node).await
 }
 
@@ -365,7 +443,6 @@ pub async fn send_group(
     message_id: Option<String>,
 ) -> Result<Outgoing> {
     use wasape_core::groups;
-    use wasape_proto::pb::e2e::message::SenderKeyDistributionMessage;
 
     let account = session.account.clone().context("not paired")?;
     let group = group.to_non_device();
@@ -385,7 +462,6 @@ pub async fn send_group(
             .clone()
             .context("no phone-number JID for a pn group")?
     };
-    let own_device = own.to_string();
 
     let users: Vec<Jid> = info
         .participants
@@ -396,6 +472,91 @@ pub async fn send_group(
         users.iter().any(|u| u.user == own.user),
         "we are not a member of {group}"
     );
+    let shape = Shape::Group {
+        addressing_mode: info.addressing_mode,
+    };
+    send_shared(conn, session, group, own, users, shape, content, message_id).await
+}
+
+/// Sends a status to an explicit audience (and our own devices).
+pub async fn send_status(
+    conn: &mut Conn,
+    session: &mut Session,
+    audience: &Audience,
+    content: Message,
+    message_id: Option<String>,
+) -> Result<Outgoing> {
+    let own = session.account.as_ref().context("not paired")?.lid.clone();
+    let mut users = resolve_lids(conn, session, &audience.users).await?;
+    let excluded = resolve_lids(conn, session, &audience.excluded).await?;
+    users.retain(|u| u.user != own.user && !excluded.contains(u));
+    anyhow::ensure!(
+        !users.is_empty(),
+        "status audience has no devices on WhatsApp"
+    );
+    users.push(own.to_non_device());
+    let chat = Jid::new("status", wasape_core::jid::SERVER_BROADCAST);
+    let shape = Shape::Status {
+        setting: audience.setting,
+    };
+    send_shared(conn, session, chat, own, users, shape, content, message_id).await
+}
+
+/// The LIDs of `users`, without duplicates or people not on WhatsApp.
+async fn resolve_lids(conn: &mut Conn, session: &mut Session, users: &[Jid]) -> Result<Vec<Jid>> {
+    let unknown: Vec<Jid> = users
+        .iter()
+        .map(Jid::to_non_device)
+        .filter(|u| {
+            u.server == "s.whatsapp.net" && !session.signal.pn_to_lid.contains_key(&u.to_string())
+        })
+        .collect();
+    if !unknown.is_empty() {
+        let (id, sid) = (conn.id(), conn.id());
+        let reply = conn.iq(&stanza::usync_lids(&id, &sid, &unknown)).await?;
+        for (pn, lid) in stanza::parse_usync_lids(&reply)? {
+            let key = pn.to_non_device().to_string();
+            session.signal.pn_to_lid.insert(key, lid.to_string());
+        }
+    }
+    let mut out: Vec<Jid> = Vec::new();
+    for u in users.iter().map(Jid::to_non_device) {
+        let lid = match u.server.as_str() {
+            "s.whatsapp.net" => match session.signal.pn_to_lid.get(&u.to_string()) {
+                Some(l) => l
+                    .parse()
+                    .map_err(|e| anyhow::anyhow!("stored LID {l:?}: {e}"))?,
+                None => continue,
+            },
+            _ => u,
+        };
+        if !out.contains(&lid) {
+            out.push(lid);
+        }
+    }
+    Ok(out)
+}
+
+enum Shape {
+    Group { addressing_mode: Option<String> },
+    Status { setting: Option<&'static str> },
+}
+
+/// Encrypts once with our sender key and sends to every device of `users`.
+#[allow(clippy::too_many_arguments)]
+async fn send_shared(
+    conn: &mut Conn,
+    session: &mut Session,
+    group: Jid,
+    own: Jid,
+    users: Vec<Jid>,
+    shape: Shape,
+    content: Message,
+    message_id: Option<String>,
+) -> Result<Outgoing> {
+    use wasape_proto::pb::e2e::message::SenderKeyDistributionMessage;
+
+    let own_device = own.to_string();
     let (id, sid) = (conn.id(), conn.id());
     let reply = conn
         .iq(&stanza::usync_devices(&id, &sid, "message", &users))
@@ -478,18 +639,30 @@ pub async fn send_group(
         ),
     };
     let identity = e2e::device_identity(session).context("no signed device identity")?;
-    let node = with_edit(
-        stanza::group_message(
-            &id,
-            &group,
-            stanza_type(&msg),
-            info.addressing_mode.as_deref(),
-            copies,
-            skmsg,
-            any_pkmsg.then_some(identity.as_slice()),
-        ),
-        &msg,
+    let mode = match &shape {
+        Shape::Group { addressing_mode } => addressing_mode.as_deref(),
+        Shape::Status { .. } => None,
+    };
+    let mut node = stanza::group_message(
+        &id,
+        &group,
+        stanza_type(&msg),
+        mode,
+        copies,
+        skmsg,
+        any_pkmsg.then_some(identity.as_slice()),
     );
+    if let Shape::Status { setting } = shape {
+        let mut keyed: Vec<Jid> = Vec::new();
+        for d in targets.iter().filter(|d| !need_key.contains(d)) {
+            let u = d.to_non_device();
+            if !keyed.contains(&u) {
+                keyed.push(u);
+            }
+        }
+        node = stanza::status_message(node, &keyed, setting);
+    }
+    let node = with_edit(node, &msg);
     conn.send(&node).await?;
     session
         .signal
@@ -502,6 +675,7 @@ pub async fn send_group(
         to: group,
         dsm: msg.clone(),
         msg,
+        users: users.into_iter().map(|u| u.user).collect(),
     })
 }
 
