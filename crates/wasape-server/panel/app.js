@@ -18,10 +18,15 @@ const ES = {
   nameHint: 'Para reconocerlo tú, por ejemplo Ventas', back: 'Volver a los números', cancel: 'Cancelar',
   planFull: 'Tu plan no tiene espacio para otro número.',
   s: { connected: 'En línea', connecting: 'Conectando', starting: 'Conectando', reconnecting: 'Reconectando',
-    qr_required: 'Esperando que escanees el código', logged_out: 'Desvinculado desde el teléfono', stopped: 'Sin conectar' },
+    qr_required: 'Falta vincularlo', code_required: 'Esperando que escribas el código', logged_out: 'Desvinculado desde el teléfono', stopped: 'Sin conectar' },
   linkTitle: 'Vincula tu WhatsApp', linkText: 'Es como abrir WhatsApp Web: tu teléfono sigue funcionando igual.',
-  linkBtn: 'Mostrar código QR', waitQr: 'Preparando el código',
+  waitQr: 'Preparando el código',
   steps: ['Abre WhatsApp en el teléfono.', 'Entra a Dispositivos vinculados.', 'Toca Vincular un dispositivo y escanea este código.'],
+  withPhone: 'Vincular con el número', withQr: 'Usar código QR',
+  phoneLabel: 'Número de ese WhatsApp', getCode: 'Obtener código',
+  codeText: 'Escribe este código en WhatsApp:', codeFor: (p) => `Para ${p}. Vence en tres minutos.`,
+  codeSteps: ['WhatsApp te muestra una notificación: tócala y escribe el código.',
+    'Si no la ves, abre WhatsApp y entra a Dispositivos vinculados.', 'Toca Vincular un dispositivo y luego Vincular con número de teléfono.'],
   risk: 'wasape no es de WhatsApp ni de Meta. WhatsApp puede bloquear números que usan servicios no oficiales: empieza con uno que puedas perder.',
   tryTitle: 'Envía un mensaje de prueba', to: 'Para', toHint: 'Con el indicativo del país, por ejemplo +57 300 123 4567',
   text: 'Mensaje', send: 'Enviar mensaje', sentQ: 'Mensaje en camino', hello: 'Hola desde wasape',
@@ -55,10 +60,15 @@ const EN = {
   nameHint: 'So you can recognize it, for example Sales', back: 'Back to numbers', cancel: 'Cancel',
   planFull: 'Your plan has no room for another number.',
   s: { connected: 'Online', connecting: 'Connecting', starting: 'Connecting', reconnecting: 'Reconnecting',
-    qr_required: 'Waiting for you to scan the code', logged_out: 'Unlinked from the phone', stopped: 'Not connected' },
+    qr_required: 'Not linked yet', code_required: 'Waiting for you to type the code', logged_out: 'Unlinked from the phone', stopped: 'Not connected' },
   linkTitle: 'Link your WhatsApp', linkText: 'It is like opening WhatsApp Web: your phone keeps working as usual.',
-  linkBtn: 'Show QR code', waitQr: 'Getting the code ready',
+  waitQr: 'Getting the code ready',
   steps: ['Open WhatsApp on the phone.', 'Go to Linked devices.', 'Tap Link a device and scan this code.'],
+  withPhone: 'Link with the phone number', withQr: 'Use a QR code',
+  phoneLabel: 'That WhatsApp’s number', getCode: 'Get code',
+  codeText: 'Type this code in WhatsApp:', codeFor: (p) => `For ${p}. It expires in three minutes.`,
+  codeSteps: ['WhatsApp shows you a notification: tap it and type the code.',
+    'If you do not see it, open WhatsApp and go to Linked devices.', 'Tap Link a device, then Link with phone number.'],
   risk: 'wasape is not part of WhatsApp or Meta. WhatsApp may ban numbers that use unofficial services: start with one you can afford to lose.',
   tryTitle: 'Send a test message', to: 'To', toHint: 'With the country code, for example +57 300 123 4567',
   text: 'Message', send: 'Send message', sentQ: 'Message on its way', hello: 'Hello from wasape',
@@ -182,7 +192,7 @@ function paint(s, status) {
   const c = ['seal'];
   if (status === 'connected') c.push('linked', 'online');
   if (status === 'reconnecting') c.push('linked');
-  if (['connecting', 'starting', 'qr_required'].includes(status)) c.push('working');
+  if (['connecting', 'starting', 'qr_required', 'code_required'].includes(status)) c.push('working');
   s.setAttribute('class', c.join(' '));
 }
 const phone = (state) => (state.jid ? `+${state.jid.split(/[:@]/)[0]}` : null);
@@ -292,7 +302,6 @@ function newPage() {
   show(el('div', { class: 'head' }, el('h1', {}, T.newTitle)),
     form(T.add, async () => {
       const i = await api('POST', '/instances', { name: name.value });
-      await api('POST', `/instances/${i.id}/connect`);
       location.hash = `#/n/${i.id}`;
     }, field(T.nameLabel, T.nameHint, name)),
     el('p', {}, el('a', { href: '#/' }, T.back)));
@@ -309,13 +318,34 @@ async function numberPage(me, id) {
 
   // Linking
   const qr = el('div', { class: 'qr' });
-  const connect = el('button', { class: 'main', onclick: async () => {
-    connect.disabled = true;
-    try { await api('POST', `${base}/connect`); } catch (e) { toast(e.message); } finally { connect.disabled = false; }
-  } }, T.linkBtn);
   const guide = el('div', { class: 'link', hidden: true }, qr, el('ol', {}, T.steps.map((s) => el('li', {}, s))));
+  // On a phone, the WhatsApp to link is usually on that same phone, where a
+  // QR code on the screen cannot be scanned.
+  let byPhone = matchMedia('(pointer: coarse)').matches;
+  const tel = el('input', { type: 'tel', required: true, autocomplete: 'tel' });
+  const phoneForm = form(T.getCode, () => api('POST', `${base}/link-code`, { phone: tel.value }), field(T.phoneLabel, T.toHint, tel));
+  const code = el('div', { hidden: true });
+  const start = async () => {
+    try { await api('POST', `${base}/connect`); } catch (e) { toast(e.message); }
+  };
+  const swap = el('button', { type: 'button', class: 'link', onclick: async () => {
+    byPhone = !byPhone;
+    layout();
+    // A code in use blocks the QR: start over.
+    if (last === 'code_required') await api('POST', `${base}/stop`).catch(() => {});
+    if (!byPhone) await start();
+  } });
+  let last = i.state.status;
+  const layout = () => {
+    const typing = last === 'code_required';
+    swap.textContent = byPhone ? T.withQr : T.withPhone;
+    phoneForm.hidden = !byPhone || typing;
+    code.hidden = !byPhone || !typing;
+    guide.hidden = byPhone;
+  };
   const linking = el('section', { hidden: true }, el('h2', {}, T.linkTitle), el('p', { class: 'soft' }, T.linkText),
-    connect, guide, el('p', { class: 'soft risk' }, T.risk));
+    phoneForm, code, guide, swap, el('p', { class: 'soft risk' }, T.risk));
+  if (!byPhone && ['stopped', 'logged_out'].includes(last)) await start();
 
   // Trying it
   const to = el('input', { type: 'tel', required: true, autocomplete: 'off' });
@@ -370,10 +400,10 @@ async function numberPage(me, id) {
     const says = [phone(state), T.s[st]].filter(Boolean).join(', ');
     if (line.textContent !== says) line.textContent = says;
     const linked = ['connected', 'reconnecting'].includes(st);
-    const busy = ['qr_required', 'connecting', 'starting'].includes(st);
+    if (st === 'code_required') byPhone = true;
+    last = st;
+    layout();
     linking.hidden = linked;
-    connect.hidden = busy;
-    guide.hidden = !busy;
     trying.hidden = st !== 'connected';
     unlink.hidden = !linked;
     if (st === 'qr_required') {
@@ -385,9 +415,15 @@ async function numberPage(me, id) {
           shown = state.qr;
         }
       }
-    } else if (busy) {
+    } else {
       qr.replaceChildren(T.waitQr);
-      shown = null;
+      if (st === 'code_required' && state.code !== shown) {
+        const pretty = `${state.code.slice(0, 4)}-${state.code.slice(4)}`;
+        code.replaceChildren(el('p', {}, T.codeText), copyBox(pretty), el('p', { class: 'soft' }, T.codeFor(`+${state.phone}`)),
+          el('ol', {}, T.codeSteps.map((x) => el('li', {}, x))));
+        code.querySelector('code').className = 'big';
+      }
+      shown = state.code ?? null;
     }
     await sleep(linked ? 5000 : 1500);
   }

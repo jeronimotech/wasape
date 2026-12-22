@@ -15,6 +15,7 @@ pub mod devices;
 pub mod frame;
 pub mod groups;
 pub mod jid;
+pub mod link_code;
 pub mod login;
 pub mod media;
 pub mod noise;

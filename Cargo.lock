@@ -3093,6 +3093,7 @@ dependencies = [
  "aes-gcm",
  "base64 0.23.1",
  "cbc",
+ "ctr",
  "curve25519-dalek 4.1.3",
  "flate2",
  "hex",

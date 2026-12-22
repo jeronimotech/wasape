@@ -103,3 +103,5 @@ ol { margin: 0; padding-left: 1.3rem; display: grid; gap: .5rem; }
   .number { grid-template-columns: 60px 1fr; gap: .9rem; }
 }
 .risk { margin: 1.4rem 0 0; }
+.secret code.big { font-size: 1.7rem; font-weight: 700; letter-spacing: .08em; text-align: center; }
+section > button.link { margin-top: 1.1rem; }

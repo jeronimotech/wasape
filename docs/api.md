@@ -97,6 +97,7 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | DELETE | `/v1/instances/{id}/outbox/{msg}` | Cancel a queued message (409 once it is sending or sent) |
 | GET | `/v1/instances/{id}/limits` | Send limits and current usage |
 | PUT | `/v1/instances/{id}/limits` | Change send limits (omitted fields take the defaults) |
+| POST | `/v1/instances/{id}/link-code` | Link without a QR code: `{"phone": "+57 300 …"}` returns an 8-character `code`, good for 3 minutes. Type it on that phone, in WhatsApp > Linked devices > Link a device > Link with phone number |
 | GET | `/v1/instances/{id}/groups` | Groups the account belongs to, with participants |
 | GET | `/v1/instances/{id}/groups/{group}` | One group (`…@g.us` or the bare id) |
 | POST | `/v1/instances/{id}/groups` | Create a group |

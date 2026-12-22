@@ -50,6 +50,7 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/stop", post(stop))
         .route("/instances/{id}/logout", post(logout))
         .route("/instances/{id}/qr", get(qr))
+        .route("/instances/{id}/link-code", post(link_code))
         .route("/instances/{id}/messages", post(send_message))
         .route("/instances/{id}/status", get(status))
         .route(
@@ -538,6 +539,56 @@ async fn qr(
         }
         _ => Err(Problem::bad_request("format must be raw or svg")),
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkCodeInput {
+    /// The number of the phone to link, with its country code.
+    phone: String,
+}
+
+/// Links by phone number, for when the QR code cannot be scanned: returns
+/// the code to type on that phone.
+async fn link_code(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<LinkCodeInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let phone = parse_chat(&input.phone)
+        .filter(|j| j.server == wasape_core::jid::SERVER_USER)
+        .ok_or_else(|| Problem::bad_request("phone must be a number with its country code"))?;
+    let client = state.manager.start(&id).await;
+    let mut watch = client.watch_state();
+    let ready = watch.wait_for(|s| {
+        matches!(
+            s,
+            State::QrRequired { .. } | State::CodeRequired { .. } | State::Connected { .. }
+        )
+    });
+    let connected = match tokio::time::timeout(std::time::Duration::from_secs(20), ready).await {
+        Ok(Ok(s)) => matches!(*s, State::Connected { .. }),
+        _ => {
+            return Err(Problem::new(
+                StatusCode::BAD_GATEWAY,
+                "not_ready",
+                "WhatsApp did not answer in time; try again",
+            ))
+        }
+    };
+    if connected {
+        return Err(Problem::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "this instance is already linked",
+        ));
+    }
+    let code = client.link_code(phone).await.map_err(|e| iq_problem(&e))?;
+    Ok(Json(json!({
+        "code": code,
+        "expiresIn": wasape_core::link_code::LIFETIME_SECS,
+    })))
 }
 
 // ---- messages -----------------------------------------------------------

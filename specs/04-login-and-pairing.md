@@ -100,3 +100,32 @@ The prefixes are `[6,0]` account, `[6,1]` device, `[6,5]` and `[6,6]` hosted, an
 ## XEdDSA
 - XEdDSA is implemented from the Signal XEdDSA specification. Verification also accepts signatures that carry the Edwards sign bit in the top bit of byte 63.
 - Server certificates verify with it. **Verified** against the live root.
+
+## Linking with a phone number
+
+An 8-character code typed on the phone, for when a QR code cannot be scanned. Read from the public WhatsApp Web bundle (`WAWebAltDeviceLinkingAlgorithm`, `WAWebAltDeviceLinkingIq`, `WASmaxMdCompanionHelloRPC`, `WASmaxMdCompanionFinishRPC`).
+
+1. **Code:** 5 random bytes in base 32, with the alphabet `123456789ABCDEFGHJKLMNPQRSTVWXYZ`.
+2. **We send `companion_hello`,** on the unpaired connection:
+
+   ```
+   <iq type="set" xmlns="md" to="s.whatsapp.net">
+     <link_code_companion_reg jid=<phone>@s.whatsapp.net stage="companion_hello" should_show_push_notification="true">
+       <link_code_pairing_wrapped_companion_ephemeral_pub>salt32 ‖ iv16 ‖ ct32</…>
+       <companion_server_auth_key_pub>our Noise public key</…>
+       <companion_platform_id>9</…>
+       <companion_platform_display>Chrome (Linux)</…>
+       <link_code_pairing_nonce>one zero byte</…>
+     </link_code_companion_reg>
+   </iq>
+   ```
+
+   - `ct` is a fresh X25519 public key under AES-256-CTR (64-bit counter). Its key is PBKDF2-HMAC-SHA256(code, salt, 131072 iterations).
+   - The reply holds `<link_code_pairing_ref>`.
+   - The display name must be a browser the server knows: `wasape (Linux)` got error 400, `Chrome (Linux)` was accepted.
+3. **The phone answers** with `<notification type="link_code_companion_reg">`, `stage="primary_hello"`: its own wrapped ephemeral key (same layout), `<primary_identity_pub>` and the ref.
+4. **We send `companion_finish`,** with our identity public key, the ref and a bundle: salt32 ‖ iv12 ‖ AES-256-GCM(our identity ‖ phone identity ‖ 32 random bytes `root`).
+   - Bundle key: HKDF(ephemeral shared secret, salt, `link_code_pairing_key_bundle_encryption_key`).
+5. **Both sides derive the ADV secret:** HKDF(ephemeral shared ‖ identity shared ‖ `root`, no salt, `adv_secret`). It takes the place of the one in the QR code, and the usual `pair-success` follows.
+
+A code lasts 180 seconds and allows 3 answers from the phone. The server can ask for a new one with `stage="refresh_code"`.

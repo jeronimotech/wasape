@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use wasape_core::binary::Node;
 use wasape_core::jid::Jid;
+use wasape_core::link_code::{self, LinkCode};
 use wasape_core::login::{ClientConfig, DeviceKeys};
 use wasape_core::pairing::{self, PairSuccess};
 use wasape_core::stanza::{self, ReceiptType};
@@ -46,6 +47,12 @@ pub enum State {
     /// Not paired: scan `qr` with WhatsApp > Linked devices.
     QrRequired {
         qr: String,
+    },
+    /// Not paired: type `code` in WhatsApp > Linked devices > Link with
+    /// phone number, on the phone with that number.
+    CodeRequired {
+        code: String,
+        phone: String,
     },
     Connected {
         jid: Option<String>,
@@ -631,6 +638,10 @@ pub struct Receipt {
     pub from_own_account: bool,
 }
 
+/// What the phone calls us while linking by code, as `browser (system)`. The
+/// server refuses names other than well-known browsers.
+const LINK_DISPLAY: &str = "Chrome (Linux)";
+
 enum Command {
     Send {
         to: Jid,
@@ -658,6 +669,10 @@ enum Command {
     Publish {
         node: Node,
         reply: oneshot::Sender<Result<Node>>,
+    },
+    LinkCode {
+        phone: Jid,
+        reply: oneshot::Sender<Result<String>>,
     },
     Resolve {
         user: Jid,
@@ -807,6 +822,17 @@ impl Client {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Command::Publish { node, reply })
+            .await
+            .map_err(|_| anyhow!("client stopped"))?;
+        rx.await.map_err(|_| anyhow!("client stopped"))?
+    }
+
+    /// Links by phone number instead of QR: returns the code to type on that
+    /// phone. Only while waiting to be paired.
+    pub async fn link_code(&self, phone: Jid) -> Result<String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::LinkCode { phone, reply })
             .await
             .map_err(|_| anyhow!("client stopped"))?;
         rx.await.map_err(|_| anyhow!("client stopped"))?
@@ -999,6 +1025,9 @@ impl<S: Store> Runner<S> {
                 Some(Command::Resolve { reply, .. }) => {
                     let _ = reply.send(Err(anyhow!("not connected")));
                 }
+                Some(Command::LinkCode { reply, .. }) => {
+                    let _ = reply.send(Err(anyhow!("not ready to link")));
+                }
                 Some(Command::Publish { reply, .. }) => {
                     let _ = reply.send(Err(anyhow!("not connected")));
                 }
@@ -1017,6 +1046,19 @@ impl<S: Store> Runner<S> {
         exit
     }
 
+    async fn start_link(&self, conn: &mut Conn, session: &Session, phone: Jid) -> Result<LinkCode> {
+        let mut link = LinkCode::new(phone, &mut rand::rngs::OsRng);
+        let id = conn.id();
+        let hello = link.hello(&session.keys, LINK_DISPLAY, &mut rand::rngs::OsRng)?;
+        let reply = conn.iq(&hello.attr("id", id)).await?;
+        link.read_reply(&reply)?;
+        self.set(State::CodeRequired {
+            code: link.code().to_owned(),
+            phone: link.phone.user.clone(),
+        });
+        Ok(link)
+    }
+
     async fn save(&self, session: &Session) -> Result<()> {
         self.store.save(session).await.context("saving session")
     }
@@ -1028,9 +1070,14 @@ impl<S: Store> Runner<S> {
         let mut keepalive = tokio::time::interval(KEEPALIVE);
         keepalive.reset();
         let mut connected = false;
+        let mut link: Option<LinkCode> = None;
+        let mut link_ends = tokio::time::Instant::now();
         loop {
             let node = tokio::select! {
-                _ = rotate.tick(), if !refs.is_empty() => {
+                _ = tokio::time::sleep_until(link_ends), if link.is_some() => {
+                    return Err(anyhow!("link code expired"));
+                }
+                _ = rotate.tick(), if !refs.is_empty() && link.is_none() => {
                     if next_ref < refs.len() {
                         let qr = session.keys.qr_code(&refs[next_ref], None);
                         next_ref += 1;
@@ -1086,6 +1133,21 @@ impl<S: Store> Runner<S> {
                             };
                             let _ = reply.send(r);
                         }
+                        Some(Command::LinkCode { phone, reply }) => {
+                            let r = if refs.is_empty() || session.account.is_some() {
+                                Err(anyhow!("not ready to link"))
+                            } else {
+                                self.start_link(conn, session, phone).await
+                            };
+                            let r = r.map(|l| {
+                                let code = l.code().to_owned();
+                                link = Some(l);
+                                link_ends = tokio::time::Instant::now()
+                                    + Duration::from_secs(link_code::LIFETIME_SECS);
+                                code
+                            });
+                            let _ = reply.send(r);
+                        }
                         Some(Command::Resolve { user, reply }) => {
                             let r = if connected {
                                 let r = send::resolve_lid(conn, session, &user).await;
@@ -1132,6 +1194,7 @@ impl<S: Store> Runner<S> {
                 session.account = Some(account);
                 self.save(session).await?;
                 refs.clear();
+                link = None;
                 // The server now closes with 515 and we log in.
                 continue;
             }
@@ -1216,6 +1279,32 @@ impl<S: Store> Runner<S> {
                         .child("count")
                         .and_then(|c| c.get_attr("value"))
                         .and_then(|v| v.parse::<u32>().ok());
+                    if ty == Some("link_code_companion_reg") {
+                        if let Some(l) = link.as_mut().filter(|l| l.is_for(&node)) {
+                            let stage = node
+                                .child("link_code_companion_reg")
+                                .and_then(|r| r.get_attr("stage"));
+                            if stage == Some("primary_hello") {
+                                l.attempts += 1;
+                                if l.attempts > link_code::MAX_ATTEMPTS {
+                                    return Err(anyhow!("too many attempts with a link code"));
+                                }
+                                let (finish, secret) =
+                                    l.finish(&session.keys, &node, &mut rand::rngs::OsRng)?;
+                                session.keys.adv_secret = secret;
+                                self.save(session).await?;
+                                let id = conn.id();
+                                conn.iq(&finish.attr("id", id)).await?;
+                                tracing::info!("link code accepted by the phone");
+                            } else {
+                                // The server wants a new code.
+                                let phone = l.phone.clone();
+                                link = Some(self.start_link(conn, session, phone).await?);
+                                link_ends = tokio::time::Instant::now()
+                                    + Duration::from_secs(link_code::LIFETIME_SECS);
+                            }
+                        }
+                    }
                     if ty == Some("privacy_token") {
                         if let Some((from, token, timestamp)) = trust_token(&node) {
                             self.emit(Event::TrustToken {
