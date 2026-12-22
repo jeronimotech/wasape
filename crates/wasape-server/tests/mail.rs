@@ -23,6 +23,7 @@ async fn fake_resend() -> (String, Sent) {
         axum::routing::post(
             move |h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
                 assert_eq!(h["authorization"], "Bearer re_test");
+                assert!(h["user-agent"].to_str().unwrap().starts_with("wasape/"));
                 if !std::mem::replace(&mut *refused.lock().unwrap(), true) {
                     return (
                         StatusCode::TOO_MANY_REQUESTS,
