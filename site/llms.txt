@@ -24,6 +24,7 @@ What to know before deploying or calling it:
 ## Deployment guides
 
 - [Which option to choose](https://wasape.com/guides/index.md): comparison of all of them, and what every installation needs
+- [Control Claude Code from WhatsApp](https://wasape.com/guides/claude-code/index.md): Talk to Claude Code from your phone with an open-source plugin: a WhatsApp group for each project, permissions approved with a thumbs up, photos and files. Set up in ten minutes.
 - [Deploy a WhatsApp API with Docker on any server](https://wasape.com/guides/docker/index.md): Run wasape, the open-source WhatsApp API, on one machine with Docker Compose, HTTPS and an encrypted SQLite database. Five minutes, no cloud account.
 - [Deploy a WhatsApp API on AWS without servers (ECS Express Mode and Fargate)](https://wasape.com/guides/aws-ecs/index.md): Run wasape, the open-source WhatsApp API, on AWS Fargate with ECS Express Mode, RDS for PostgreSQL, HTTPS and two tasks that take over from each other.
 - [Deploy a WhatsApp API on Amazon EKS (Kubernetes on AWS)](https://wasape.com/guides/aws-eks/index.md): Run wasape, the open-source WhatsApp API, on an EKS Auto Mode cluster with RDS for PostgreSQL, two pods that take over from each other, and HTTPS.
@@ -33,6 +34,11 @@ What to know before deploying or calling it:
 - [Deploy a WhatsApp API on Google Kubernetes Engine (GKE Autopilot)](https://wasape.com/guides/google-gke/index.md): Run wasape, the open-source WhatsApp API, on GKE Autopilot with a private Cloud SQL database, two pods that take over from each other, and a Google-managed certificate.
 - [Kubernetes manifest](https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/kubernetes/wasape.yaml): Deployment, Service and PodDisruptionBudget for any cluster
 - [Docker Compose file](https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/docker-compose.yml): one machine with automatic HTTPS
+
+## Claude Code on WhatsApp
+
+- [Control Claude Code from WhatsApp](https://wasape.com/guides/claude-code/index.md): an open-source plugin with a group for each project and permissions approved from the phone
+- [Source of the plugin](https://github.com/jeronimotech/wasape-claude)
 
 ## Hosted
 

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maneja Claude Code desde WhatsApp | wasape</title>
+<meta name="description" content="Habla con Claude Code desde tu teléfono con un plugin de código abierto: un grupo de WhatsApp por proyecto, permisos con un pulgar arriba, fotos y archivos. Listo en diez minutos.">
+<link rel="canonical" href="https://wasape.com/es/guias/claude-code/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/claude-code/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/claude-code/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/claude-code/">
+<link rel="alternate" type="text/markdown" href="/es/guias/claude-code/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="es_CO">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="Maneja Claude Code desde WhatsApp | wasape">
+<meta property="og:description" content="Habla con Claude Code desde tu teléfono con un plugin de código abierto: un grupo de WhatsApp por proyecto, permisos con un pulgar arriba, fotos y archivos. Listo en diez minutos.">
+<meta property="og:url" content="https://wasape.com/es/guias/claude-code/">
+<meta property="og:image" content="https://wasape.com/assets/og-es.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/es/"}, {"@type": "ListItem", "position": 2, "name": "Desplegar wasape", "item": "https://wasape.com/es/guias/"}, {"@type": "ListItem", "position": 3, "name": "Claude Code por WhatsApp", "item": "https://wasape.com/es/guias/claude-code/"}]}, {"@type": "TechArticle", "headline": "Maneja Claude Code desde WhatsApp", "description": "Habla con Claude Code desde tu teléfono con un plugin de código abierto: un grupo de WhatsApp por proyecto, permisos con un pulgar arriba, fotos y archivos. Listo en diez minutos.", "inLanguage": "es", "url": "https://wasape.com/es/guias/claude-code/", "image": "https://wasape.com/assets/og-es.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copiar" data-copied="Copiado">
+<a class="skip" href="#main">Saltar al contenido</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/es/" aria-label="Inicio de wasape"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Principal">
+      <a class="sec" href="/es/#funciones">Funciones</a>
+      <a class="sec" href="/es/docs/">Documentación</a>
+      <a class="sec" href="/es/guias/" aria-current=page>Desplegar</a>
+      <a class="sec" href="/es/precios/">Precios</a>
+      <a class="lang" href="/guides/claude-code/" hreflang="en" lang="en">English</a>
+      <a href="https://app.wasape.com/panel">Entrar</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>En esta página</summary><ul><li><a href="#que-necesitas">Qué necesitas</a></li><li><a href="#instala-el-plugin">Instala el plugin</a></li><li><a href="#conecta-tu-computador">Conecta tu computador</a></li><li><a href="#abre-claude-code-con-whatsapp">Abre Claude Code con WhatsApp</a></li><li><a href="#para-que-no-pregunte-antes-de-cada-respuesta">Para que no pregunte antes de cada respuesta</a></li><li><a href="#varios-proyectos-al-tiempo">Varios proyectos al tiempo</a></li><li><a href="#como-te-protege">Cómo te protege</a></li><li><a href="#si-algo-no-funciona">Si algo no funciona</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="Estás aquí"><ol><li><a href="/es/">wasape</a></li><li><a href="/es/guias/">Desplegar wasape</a></li></ol></nav>
+    <h1>Maneja Claude Code desde WhatsApp</h1>
+<p>Claude Code trabaja en tu computador y tú le hablas por WhatsApp: le pides algo, respondes sus preguntas, apruebas lo que quiere ejecutar y recibes el resultado en el teléfono.</p>
+<ul>
+<li><strong>Un grupo por proyecto.</strong> Abre Claude Code en tres carpetas y tienes tres grupos, cada uno con su agente. No se mezclan.</li>
+<li><strong>Permisos con un pulgar.</strong> Cuando Claude necesita permiso, pregunta en el grupo. Reaccionas con 👍 o 👎.</li>
+<li><strong>Fotos y archivos</strong>, en los dos sentidos.</li>
+<li><strong>Solo te obedece a ti.</strong> El servidor comprueba quién escribe, por su identidad de WhatsApp. Lo que escriban otros nunca llega a tu computador.</li>
+</ul>
+<p>El plugin es de <a href="https://github.com/jeronimotech/wasape-claude">código abierto</a>. Ni él ni wasape tienen relación con Anthropic, WhatsApp o Meta.</p>
+<h2 id="que-necesitas">Qué necesitas</h2>
+<ul>
+<li><a href="https://code.claude.com/docs/en/quickstart">Claude Code</a> 2.1.234 o más nuevo, y <a href="https://nodejs.org">Node</a> 20 o más nuevo.</li>
+<li><strong>Un número de WhatsApp para Claude</strong>, conectado a <a href="/es/precios/">wasape cloud</a> o a <a href="/es/guias/">tu propio wasape</a>. Mejor si no es el tuyo: así el teléfono te avisa cuando Claude escribe. WhatsApp puede bloquear números que usan clientes no oficiales, así que usa uno que puedas perder.</li>
+<li>En un plan Team o Enterprise, un administrador tiene que <a href="https://code.claude.com/docs/en/channels#enterprise-controls">activar los canales</a> primero.</li>
+</ul>
+<h2 id="instala-el-plugin">1. Instala el plugin</h2>
+<p>En Claude Code:</p>
+<pre tabindex="0"><code>/plugin marketplace add jeronimotech/wasape-claude
+/plugin install wasape@wasape</code></pre>
+<p>Cierra Claude Code y ábrelo de nuevo.</p>
+<h2 id="conecta-tu-computador">2. Conecta tu computador</h2>
+<pre tabindex="0"><code>/wasape:login</code></pre>
+<p>Con tu propio servidor, agrega su dirección: <code>/wasape:login https://wasape.example.com</code>.</p>
+<p>Se abre una página de wasape. Entra, <strong>comprueba que el código sea el de tu terminal</strong> y elige el número que usará Claude y tu teléfono. Ahí decides si quieres aprobar permisos desde WhatsApp.</p>
+<h2 id="abre-claude-code-con-whatsapp">3. Abre Claude Code con WhatsApp</h2>
+<p>En la carpeta de tu proyecto:</p>
+<pre tabindex="0"><code>claude --dangerously-load-development-channels plugin:wasape@wasape</code></pre>
+<blockquote>
+<p><strong>Claude Code te va a advertir, y con razón.</strong> Los canales están en vista previa y solo los de la lista de Anthropic abren sin aviso. La advertencia dice que no uses esta opción con canales descargados de internet, y este es uno. Antes de aceptar, mira <a href="https://github.com/jeronimotech/wasape-claude">el código</a> y <a href="https://github.com/jeronimotech/wasape-claude/blob/main/SECURITY.md">qué te protege y qué no</a> (en inglés).</p>
+</blockquote>
+<p>En tu teléfono aparece un grupo llamado <strong>Claude · tu-carpeta</strong>. Escribe ahí.</p>
+<p>Para escribir menos, agrega esto a tu <code>~/.zshrc</code> o <code>~/.bashrc</code> y ábrelo con <code>claudew</code>:</p>
+<pre tabindex="0"><code>alias claudew=&#x27;claude --dangerously-load-development-channels plugin:wasape@wasape&#x27;</code></pre>
+<h2 id="para-que-no-pregunte-antes-de-cada-respuesta">Para que no pregunte antes de cada respuesta</h2>
+<p>Mandarte un mensaje también es usar una herramienta. Permítelo una sola vez en <code>~/.claude/settings.json</code>:</p>
+<pre tabindex="0"><code>{
+  &quot;permissions&quot;: {
+    &quot;allow&quot;: [
+      &quot;mcp__plugin_wasape_whatsapp__reply&quot;,
+      &quot;mcp__plugin_wasape_whatsapp__react&quot;,
+      &quot;mcp__plugin_wasape_whatsapp__edit_message&quot;
+    ]
+  }
+}</code></pre>
+<h2 id="varios-proyectos-al-tiempo">Varios proyectos al tiempo</h2>
+<p>Abre una terminal en cada carpeta y arranca Claude Code en todas. Cada una tiene su grupo, y siempre el mismo: si vuelves mañana, la conversación sigue ahí. Si abres dos veces la misma carpeta, la segunda recibe otro grupo.</p>
+<p>Si le escribes a un proyecto que no está abierto, wasape te responde que nadie está escuchando. Ese mensaje no se guarda para después, para que Claude no actúe sobre órdenes viejas.</p>
+<h2 id="como-te-protege">Cómo te protege</h2>
+<ul>
+<li><strong>Solo tu teléfono.</strong> Aunque alguien más entre al grupo, no se le hace caso. Y mientras esté ahí, nada entra ni sale.</li>
+<li><strong>Una llave que solo abre esto.</strong> Tu computador no puede ver los demás chats del número. Si lo pierdes, desconéctalo en el panel, en la pestaña <strong>Claude Code</strong> del número.</li>
+<li><strong>Cada permiso vale una vez</strong>, para una petición, durante una hora.</li>
+</ul>
+<p><strong>Lo que no cubre:</strong> quien tenga tu WhatsApp desbloqueado puede darle órdenes a Claude. Activa la verificación en dos pasos de WhatsApp y, si trabajas con algo delicado, conéctate sin permisos desde el teléfono. El servidor de wasape también lee estas conversaciones para entregarlas: si prefieres no confiar en nadie, <a href="/es/guias/">córrelo tú</a>.</p>
+<h2 id="si-algo-no-funciona">Si algo no funciona</h2>
+<ul>
+<li><strong>No aparece el grupo:</strong> escribe <code>/wasape:status</code>. Si WhatsApp no nos dejó agregarte, te da un enlace para entrar.</li>
+<li><strong>«blocked by org policy»:</strong> un administrador tiene que activar los canales.</li>
+<li><strong>«hay alguien más en el grupo de WhatsApp»:</strong> saca a esa persona desde el teléfono del número de Claude.</li>
+<li><strong>Dice que nadie está escuchando:</strong> Claude Code no está abierto en esa carpeta, o lo abriste sin la opción del paso 3.</li>
+</ul>
+
+    <p class="checked"><strong>Cómo comprobamos esto.</strong> Lo usamos con un número real y Claude Code 2.1.355 en macOS: mensajes, un permiso aprobado desde el teléfono y una foto. No lo hemos probado en Windows ni en Linux.</p>
+    <p class="meta">Actualizada: <time datetime="2026-12-22">2026-12-22</time>. <a href="/es/guias/claude-code/index.md">Leer en Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/es/claude-code.md">Sugerir un cambio</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/es/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Desplegar wasape</h2>
+        <ul>
+          <li><a href="/es/guias/claude-code/">Claude Code por WhatsApp</a></li>
+          <li><a href="/es/guias/docker/">Docker, cualquier servidor</a></li>
+          <li><a href="/es/guias/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/es/guias/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/es/guias/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/es/guias/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/es/guias/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/es/guias/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Proyecto</h2>
+        <ul>
+          <li><a href="/es/docs/">Documentación</a></li>
+          <li><a href="/docs/api/">Referencia de la API (en inglés)</a></li>
+          <li><a href="/es/docs/agentes/">Para agentes de IA</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Código fuente</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Notas del protocolo</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Reportes</a></li>
+          <li><a href="/es/terminos/">Términos del servicio</a></li>
+          <li><a href="/es/privacidad/">Tratamiento de datos</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape es un proyecto no oficial. No tiene relación con WhatsApp LLC ni con Meta Platforms, Inc., ni cuenta con su respaldo o patrocinio. "WhatsApp" es una marca registrada de WhatsApp LLC, usada aquí solo para describir compatibilidad. Usar clientes no oficiales puede violar los Términos de Servicio de WhatsApp y hacer que bloqueen tus números; tú respondes por el uso que le des.</p>
+  </div>
+</footer>
+</body>
+</html>

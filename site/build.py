@@ -23,7 +23,7 @@ SRC = ROOT / "src"
 SITE = "https://wasape.com"
 REPO = "https://github.com/jeronimotech/wasape"
 UPDATED = json.loads((SRC / "updated.json").read_text())
-ORDER = ["docker", "aws-ecs", "aws-eks", "azure-container-apps", "azure-aks", "google-cloud-run", "google-gke"]
+ORDER = ["claude-code", "docker", "aws-ecs", "aws-eks", "azure-container-apps", "azure-aks", "google-cloud-run", "google-gke"]
 OUT: dict[str, str] = {}
 
 UI = {

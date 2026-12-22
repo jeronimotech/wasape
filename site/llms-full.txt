@@ -24,6 +24,7 @@ What to know before deploying or calling it:
 ## Deployment guides
 
 - [Which option to choose](https://wasape.com/guides/index.md): comparison of all of them, and what every installation needs
+- [Control Claude Code from WhatsApp](https://wasape.com/guides/claude-code/index.md): Talk to Claude Code from your phone with an open-source plugin: a WhatsApp group for each project, permissions approved with a thumbs up, photos and files. Set up in ten minutes.
 - [Deploy a WhatsApp API with Docker on any server](https://wasape.com/guides/docker/index.md): Run wasape, the open-source WhatsApp API, on one machine with Docker Compose, HTTPS and an encrypted SQLite database. Five minutes, no cloud account.
 - [Deploy a WhatsApp API on AWS without servers (ECS Express Mode and Fargate)](https://wasape.com/guides/aws-ecs/index.md): Run wasape, the open-source WhatsApp API, on AWS Fargate with ECS Express Mode, RDS for PostgreSQL, HTTPS and two tasks that take over from each other.
 - [Deploy a WhatsApp API on Amazon EKS (Kubernetes on AWS)](https://wasape.com/guides/aws-eks/index.md): Run wasape, the open-source WhatsApp API, on an EKS Auto Mode cluster with RDS for PostgreSQL, two pods that take over from each other, and HTTPS.
@@ -33,6 +34,11 @@ What to know before deploying or calling it:
 - [Deploy a WhatsApp API on Google Kubernetes Engine (GKE Autopilot)](https://wasape.com/guides/google-gke/index.md): Run wasape, the open-source WhatsApp API, on GKE Autopilot with a private Cloud SQL database, two pods that take over from each other, and a Google-managed certificate.
 - [Kubernetes manifest](https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/kubernetes/wasape.yaml): Deployment, Service and PodDisruptionBudget for any cluster
 - [Docker Compose file](https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/docker-compose.yml): one machine with automatic HTTPS
+
+## Claude Code on WhatsApp
+
+- [Control Claude Code from WhatsApp](https://wasape.com/guides/claude-code/index.md): an open-source plugin with a group for each project and permissions approved from the phone
+- [Source of the plugin](https://github.com/jeronimotech/wasape-claude)
 
 ## Hosted
 
@@ -52,6 +58,8 @@ What to know before deploying or calling it:
 > Step-by-step guides to run wasape, the open-source WhatsApp API, on your own server, on serverless containers or on Kubernetes, in AWS, Azure and Google Cloud.
 
 wasape is one program and one database. It runs wherever a container runs, as long as it **stays on all the time**: it keeps a connection to WhatsApp open, and messages arrive through it.
+
+**Do you use Claude Code?** See [how to control it from WhatsApp](https://wasape.com/guides/claude-code/).
 
 ## Which one
 
@@ -81,6 +89,108 @@ One server with half a CPU and 512 MB to 1 GB of memory is a comfortable start. 
 ## With an AI agent
 
 Your coding agent can follow these guides: see [how to point it here](https://wasape.com/docs/agents/).
+
+
+<!-- https://wasape.com/guides/claude-code/ -->
+
+# Control Claude Code from WhatsApp
+
+> Talk to Claude Code from your phone with an open-source plugin: a WhatsApp group for each project, permissions approved with a thumbs up, photos and files. Set up in ten minutes.
+
+Claude Code works on your computer, and you talk to it from WhatsApp: ask for something, answer its questions, approve what it wants to run, and get the result on your phone.
+
+- **A group for each project.** Open Claude Code in three folders and you have three groups, each with its own agent. They do not get mixed up.
+- **Permissions with a thumb.** When Claude needs permission, it asks in the group. You react with 👍 or 👎.
+- **Photos and files**, both ways.
+- **It obeys only you.** The server checks who writes, by their WhatsApp identity. What others write never reaches your computer.
+
+The plugin is [open source](https://github.com/jeronimotech/wasape-claude). Neither it nor wasape is affiliated with Anthropic, WhatsApp or Meta.
+
+## What you need
+
+- [Claude Code](https://code.claude.com/docs/en/quickstart) 2.1.234 or newer, and [Node](https://nodejs.org) 20 or newer.
+- **A WhatsApp number for Claude**, connected to [wasape cloud](https://wasape.com/pricing/) or to [your own wasape](https://wasape.com/guides/). It is best if it is not yours: that way your phone notifies you when Claude writes. WhatsApp can ban numbers that use unofficial clients, so use one you can afford to lose.
+- On a Team or Enterprise plan, an administrator has to [enable channels](https://code.claude.com/docs/en/channels#enterprise-controls) first.
+
+## 1. Install the plugin
+
+In Claude Code:
+
+```
+/plugin marketplace add jeronimotech/wasape-claude
+/plugin install wasape@wasape
+```
+
+Close Claude Code and open it again.
+
+## 2. Connect your computer
+
+```
+/wasape:login
+```
+
+With your own server, add its address: `/wasape:login https://wasape.example.com`.
+
+A page of wasape opens. Sign in, **check that the code is the one in your terminal**, and choose the number Claude will use and your own phone. Decide there whether you want to approve permissions from WhatsApp.
+
+## 3. Start Claude Code with WhatsApp
+
+In the folder of your project:
+
+```sh
+claude --dangerously-load-development-channels plugin:wasape@wasape
+```
+
+> **Claude Code will warn you, and with reason.** Channels are in preview, and only those on Anthropic's list start without a warning. The warning says not to use this option with channels downloaded from the internet, and this is one. Before you accept, look at [the code](https://github.com/jeronimotech/wasape-claude) and at [what protects you and what does not](https://github.com/jeronimotech/wasape-claude/blob/main/SECURITY.md).
+
+A group called **Claude · your-folder** appears on your phone. Write there.
+
+To type less, add this to your `~/.zshrc` or `~/.bashrc`, and start with `claudew`:
+
+```sh
+alias claudew='claude --dangerously-load-development-channels plugin:wasape@wasape'
+```
+
+## So that it does not ask before each answer
+
+Sending you a message is also using a tool. Allow it once in `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_wasape_whatsapp__reply",
+      "mcp__plugin_wasape_whatsapp__react",
+      "mcp__plugin_wasape_whatsapp__edit_message"
+    ]
+  }
+}
+```
+
+## Several projects at once
+
+Open a terminal in each folder and start Claude Code in all of them. Each one has its own group, and always the same one: when you come back tomorrow, the conversation is still there. If you open the same folder twice, the second gets another group.
+
+If you write to a project that is not open, wasape answers that nobody is listening. That message is not saved for later, so that Claude does not act on old orders.
+
+## How it protects you
+
+- **Only your phone.** Even if someone else gets into the group, they are not heard. And while they are there, nothing goes in or out.
+- **A key that opens only this.** Your computer cannot see the number's other chats. If you lose it, disconnect it in the panel, in the number's **Claude Code** tab.
+- **Each permission counts once**, for one request, for an hour.
+
+**What it does not cover:** whoever has your unlocked WhatsApp can give Claude orders. Turn on two-step verification in WhatsApp, and if you work with something delicate, connect without permissions from the phone. The wasape server also reads these conversations to deliver them: if you would rather trust nobody, [run it yourself](https://wasape.com/guides/).
+
+## If something does not work
+
+- **The group does not appear:** type `/wasape:status`. If WhatsApp did not let us add you, it gives you a link to join.
+- **"blocked by org policy":** an administrator has to enable channels.
+- **"someone else is in the WhatsApp group":** remove that person from the number's own phone.
+- **It says nobody is listening:** Claude Code is not open in that folder, or was started without the option in step 3.
+
+---
+
+How we checked this: We used it with a real number and Claude Code 2.1.355 on macOS: messages, a permission approved from the phone, and a photo. We have not tried it on Windows or Linux.
 
 
 <!-- https://wasape.com/guides/docker/ -->
@@ -1133,6 +1243,27 @@ In Bold's panel, point the webhook to `https://<your server>/webhooks/bold`.
 - Paying early adds up. When changing plans, what is left of the old one is turned into days of the new one.
 - Five days before the end, the account's webhooks get `account.payment_due` with `paidUntil` and `stopsAt`. Five days after it, its numbers disconnect and the API answers `402 payment_required`. They stay linked, and come back on paying. Ninety days after it (`erasedAt`), an account that has not paid loses its numbers and their messages for good.
 - Accounts without `paidUntil` never expire: those you had before, or invited without `trialDays`.
+
+### Coding agents
+
+Programs such as Claude Code can use a number to talk with their owner: see [the guide](https://wasape.com/guides/claude-code/) and [the plugin](https://github.com/jeronimotech/wasape-claude).
+
+1. The program asks to be connected with `POST /connect` and shows its person the `code`.
+2. The person approves it in the panel, or with `POST /v1/instances/{id}/agents`: `{"code": "…", "owners": ["+57 300 …"], "permissions": true}`.
+3. The program picks up its key with `POST /connect/key`. The key opens only `/v1/agent`.
+
+| Method | Path (agent's key) | What it does |
+|---|---|---|
+| GET | `/v1/agent/me` | Who it obeys, and whether they may approve permissions |
+| POST, DELETE | `/v1/agent/sessions`, `…/{session}` | Open the conversation of a project, in a group of its own; close it |
+| GET | `/v1/agent/sessions/{session}/events` | Wait up to 25 seconds for messages and permissions |
+| POST, PATCH | `/v1/agent/sessions/{session}/messages` | Write, send a file, or edit |
+| POST | `/v1/agent/sessions/{session}/reactions`, `…/typing` | React, or show typing |
+| POST | `/v1/agent/sessions/{session}/permissions` | Ask the owners whether a tool may be used |
+| GET | `/v1/agent/sessions/{session}/media/{msg}` | Download a file an owner sent |
+
+- Only messages from `owners`, in the agent's own groups, are delivered. If anyone else is in a group, nothing goes in or out.
+- `GET`, `DELETE /v1/instances/{id}/agents` list and revoke them.
 
 ### Emails
 

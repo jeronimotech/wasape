@@ -5,6 +5,8 @@ description: Guías paso a paso para correr wasape, la API de WhatsApp de códig
 ---
 wasape es un programa y una base de datos. Corre donde corra un contenedor, siempre que **esté encendido todo el tiempo**: mantiene abierta una conexión con WhatsApp, y por ahí llegan los mensajes.
 
+**¿Usas Claude Code?** Mira [cómo manejarlo desde WhatsApp](/es/guias/claude-code/).
+
 ## Cuál elegir
 
 | Dónde | Serverless | Kubernetes |

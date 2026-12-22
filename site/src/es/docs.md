@@ -30,6 +30,10 @@ La referencia está en inglés.
 - [Cifrado de la base](/docs/api/#encryption-at-rest) y cómo cambiar la llave.
 - [Ofrecerla a otros](/docs/api/#hosting-it-for-others): cuentas, planes y pagos.
 
+## Claude Code por WhatsApp
+
+[Maneja Claude Code desde tu teléfono](/es/guias/claude-code/), con un grupo de WhatsApp por proyecto.
+
 ## Para agentes de IA
 
 [Cómo darle esta documentación a tu agente](/es/docs/agentes/), con `llms.txt`, cada página en Markdown y la especificación OpenAPI.

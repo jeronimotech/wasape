@@ -8,6 +8,8 @@ use crate::agents::{self, Agent, Owner, Session};
 /// badly on numbers that create many groups.
 const MAX_SESSIONS: i64 = 50;
 const MAX_NEW_A_DAY: i64 = 10;
+/// A session that comes back within this time is not announced again.
+const QUIET: i64 = 600;
 /// How long a request for events waits for one.
 const WAIT: std::time::Duration = std::time::Duration::from_secs(25);
 
@@ -440,7 +442,10 @@ pub(super) async fn open_session(
     while let Some(s) = agents::take(&state.pool, &agent.id, &project, &holder).await? {
         match check_group(&state, &agent, &s).await {
             Ok(true) => {
-                greet(&state, &agent, &s).await?;
+                // Opening it again a moment later is not news.
+                if s.held_before < now() - QUIET {
+                    greet(&state, &agent, &s).await?;
+                }
                 return Ok(Json(session_json(&s, None)));
             }
             Ok(false) => {
@@ -531,6 +536,7 @@ pub(super) async fn open_session(
         holder: Some(holder.clone()),
         held_until: now() + agents::HOLD,
         exposed: false,
+        held_before: 0,
     };
     crate::db::query(
         "INSERT INTO agent_sessions (id, agent_id, project, slot, name, chat, holder, held_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

@@ -29,6 +29,10 @@ La referencia está en inglés.
 - [Cifrado de la base](https://wasape.com/docs/api/#encryption-at-rest) y cómo cambiar la llave.
 - [Ofrecerla a otros](https://wasape.com/docs/api/#hosting-it-for-others): cuentas, planes y pagos.
 
+## Claude Code por WhatsApp
+
+[Maneja Claude Code desde tu teléfono](https://wasape.com/es/guias/claude-code/), con un grupo de WhatsApp por proyecto.
+
 ## Para agentes de IA
 
 [Cómo darle esta documentación a tu agente](https://wasape.com/es/docs/agentes/), con `llms.txt`, cada página en Markdown y la especificación OpenAPI.

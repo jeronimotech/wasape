@@ -53,6 +53,8 @@ pub struct Session {
     pub holder: Option<String>,
     pub held_until: i64,
     pub exposed: bool,
+    /// When it was last open, before whoever took it now.
+    pub held_before: i64,
 }
 
 pub fn hash(secret: &str) -> Vec<u8> {
@@ -114,6 +116,7 @@ fn session((id, name, chat, holder, held_until, Flag(exposed)): SessionRow) -> S
         holder,
         held_until,
         exposed,
+        held_before: 0,
     }
 }
 
@@ -136,8 +139,8 @@ pub async fn take(
     holder: &str,
 ) -> Result<Option<Session>> {
     let t = now();
-    let rows: Vec<(String,)> = query_as(
-        "SELECT id FROM agent_sessions WHERE agent_id = ? AND project = ? AND (held_until < ? OR holder = ?) ORDER BY slot",
+    let rows: Vec<(String, i64)> = query_as(
+        "SELECT id, held_until FROM agent_sessions WHERE agent_id = ? AND project = ? AND (held_until < ? OR holder = ?) ORDER BY slot",
     )
     .bind(agent)
     .bind(project)
@@ -145,7 +148,7 @@ pub async fn take(
     .bind(holder)
     .fetch_all(pool)
     .await?;
-    for (id,) in rows {
+    for (id, held_before) in rows {
         let row: Option<SessionRow> = query_as(&format!(
             "UPDATE agent_sessions SET holder = ?1, held_until = ?2 WHERE id = ?3 AND (held_until < ?4 OR holder = ?1)
              RETURNING {SESSION}"
@@ -162,7 +165,10 @@ pub async fn take(
                 .bind(&id)
                 .execute(pool)
                 .await?;
-            return Ok(Some(session(r)));
+            return Ok(Some(Session {
+                held_before,
+                ..session(r)
+            }));
         }
     }
     Ok(None)
@@ -180,7 +186,9 @@ pub async fn hold(pool: &Pool, session: &str, holder: &str) -> Result<bool> {
 }
 
 pub async fn release(pool: &Pool, session: &str, holder: &str) -> Result<()> {
-    query("UPDATE agent_sessions SET held_until = 0, holder = NULL WHERE id = ? AND holder = ?")
+    // Not zero: it says when it was last open.
+    query("UPDATE agent_sessions SET held_until = ?, holder = NULL WHERE id = ? AND holder = ?")
+        .bind(now() - 1)
         .bind(session)
         .bind(holder)
         .execute(pool)

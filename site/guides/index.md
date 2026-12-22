@@ -4,6 +4,8 @@
 
 wasape is one program and one database. It runs wherever a container runs, as long as it **stays on all the time**: it keeps a connection to WhatsApp open, and messages arrive through it.
 
+**Do you use Claude Code?** See [how to control it from WhatsApp](https://wasape.com/guides/claude-code/).
+
 ## Which one
 
 | Where | Serverless | Kubernetes |

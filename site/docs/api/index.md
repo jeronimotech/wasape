@@ -104,6 +104,27 @@ In Bold's panel, point the webhook to `https://<your server>/webhooks/bold`.
 - Five days before the end, the account's webhooks get `account.payment_due` with `paidUntil` and `stopsAt`. Five days after it, its numbers disconnect and the API answers `402 payment_required`. They stay linked, and come back on paying. Ninety days after it (`erasedAt`), an account that has not paid loses its numbers and their messages for good.
 - Accounts without `paidUntil` never expire: those you had before, or invited without `trialDays`.
 
+### Coding agents
+
+Programs such as Claude Code can use a number to talk with their owner: see [the guide](https://wasape.com/guides/claude-code/) and [the plugin](https://github.com/jeronimotech/wasape-claude).
+
+1. The program asks to be connected with `POST /connect` and shows its person the `code`.
+2. The person approves it in the panel, or with `POST /v1/instances/{id}/agents`: `{"code": "…", "owners": ["+57 300 …"], "permissions": true}`.
+3. The program picks up its key with `POST /connect/key`. The key opens only `/v1/agent`.
+
+| Method | Path (agent's key) | What it does |
+|---|---|---|
+| GET | `/v1/agent/me` | Who it obeys, and whether they may approve permissions |
+| POST, DELETE | `/v1/agent/sessions`, `…/{session}` | Open the conversation of a project, in a group of its own; close it |
+| GET | `/v1/agent/sessions/{session}/events` | Wait up to 25 seconds for messages and permissions |
+| POST, PATCH | `/v1/agent/sessions/{session}/messages` | Write, send a file, or edit |
+| POST | `/v1/agent/sessions/{session}/reactions`, `…/typing` | React, or show typing |
+| POST | `/v1/agent/sessions/{session}/permissions` | Ask the owners whether a tool may be used |
+| GET | `/v1/agent/sessions/{session}/media/{msg}` | Download a file an owner sent |
+
+- Only messages from `owners`, in the agent's own groups, are delivered. If anyone else is in a group, nothing goes in or out.
+- `GET`, `DELETE /v1/instances/{id}/agents` list and revoke them.
+
 ### Emails
 
 wasape can write to the owners of accounts through [Resend](https://resend.com): on opening the account, five days before the plan ends, when it ends, when the numbers disconnect, a week before they are erased, on each payment, and when WhatsApp unlinks a number. Emails are in Spanish or English, wait in the database until they go out, and are retried for about 11 hours.

@@ -27,6 +27,10 @@ wasape is an open-source WhatsApp API that you can run yourself. It links your n
 - [Encryption at rest](https://wasape.com/docs/api/#encryption-at-rest), and how to change the key.
 - [Hosting it for others](https://wasape.com/docs/api/#hosting-it-for-others): accounts, plans and payments.
 
+## Claude Code on WhatsApp
+
+[Control Claude Code from your phone](https://wasape.com/guides/claude-code/), with a WhatsApp group for each project.
+
 ## For AI agents
 
 [How to give this documentation to your agent](https://wasape.com/docs/agents/), with `llms.txt`, Markdown versions of every page and the OpenAPI specification.

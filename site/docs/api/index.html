@@ -270,6 +270,63 @@ cargo run -p wasape-server</code></pre>
 <li>Five days before the end, the account's webhooks get <code>account.payment_due</code> with <code>paidUntil</code> and <code>stopsAt</code>. Five days after it, its numbers disconnect and the API answers <code>402 payment_required</code>. They stay linked, and come back on paying. Ninety days after it (<code>erasedAt</code>), an account that has not paid loses its numbers and their messages for good.</li>
 <li>Accounts without <code>paidUntil</code> never expire: those you had before, or invited without <code>trialDays</code>.</li>
 </ul>
+<h3 id="coding-agents">Coding agents</h3>
+<p>Programs such as Claude Code can use a number to talk with their owner: see <a href="https://wasape.com/guides/claude-code/">the guide</a> and <a href="https://github.com/jeronimotech/wasape-claude">the plugin</a>.</p>
+<ol>
+<li>The program asks to be connected with <code>POST /connect</code> and shows its person the <code>code</code>.</li>
+<li>The person approves it in the panel, or with <code>POST /v1/instances/{id}/agents</code>: <code>{&quot;code&quot;: &quot;…&quot;, &quot;owners&quot;: [&quot;+57 300 …&quot;], &quot;permissions&quot;: true}</code>.</li>
+<li>The program picks up its key with <code>POST /connect/key</code>. The key opens only <code>/v1/agent</code>.</li>
+</ol>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path (agent's key)</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/v1/agent/me</code></td>
+<td>Who it obeys, and whether they may approve permissions</td>
+</tr>
+<tr>
+<td>POST, DELETE</td>
+<td><code>/v1/agent/sessions</code>, <code>…/{session}</code></td>
+<td>Open the conversation of a project, in a group of its own; close it</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/agent/sessions/{session}/events</code></td>
+<td>Wait up to 25 seconds for messages and permissions</td>
+</tr>
+<tr>
+<td>POST, PATCH</td>
+<td><code>/v1/agent/sessions/{session}/messages</code></td>
+<td>Write, send a file, or edit</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/agent/sessions/{session}/reactions</code>, <code>…/typing</code></td>
+<td>React, or show typing</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/v1/agent/sessions/{session}/permissions</code></td>
+<td>Ask the owners whether a tool may be used</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/v1/agent/sessions/{session}/media/{msg}</code></td>
+<td>Download a file an owner sent</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>Only messages from <code>owners</code>, in the agent's own groups, are delivered. If anyone else is in a group, nothing goes in or out.</li>
+<li><code>GET</code>, <code>DELETE /v1/instances/{id}/agents</code> list and revoke them.</li>
+</ul>
 <h3 id="emails">Emails</h3>
 <p>wasape can write to the owners of accounts through <a href="https://resend.com">Resend</a>: on opening the account, five days before the plan ends, when it ends, when the numbers disconnect, a week before they are erased, on each payment, and when WhatsApp unlinks a number. Emails are in Spanish or English, wait in the database until they go out, and are retried for about 11 hours.</p>
 <div class="scroll"><table>
@@ -881,6 +938,7 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
       <nav aria-labelledby="f-guides">
         <h2 id="f-guides">Deploy wasape</h2>
         <ul>
+          <li><a href="/guides/claude-code/">Claude Code on WhatsApp</a></li>
           <li><a href="/guides/docker/">Docker, any server</a></li>
           <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
           <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>

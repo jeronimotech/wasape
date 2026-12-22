@@ -28,6 +28,11 @@ What to know before deploying or calling it:
 - [Kubernetes manifest](https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/kubernetes/wasape.yaml): Deployment, Service and PodDisruptionBudget for any cluster
 - [Docker Compose file](https://raw.githubusercontent.com/jeronimotech/wasape/main/deploy/docker-compose.yml): one machine with automatic HTTPS
 
+## Claude Code on WhatsApp
+
+- [Control Claude Code from WhatsApp](https://wasape.com/guides/claude-code/index.md): an open-source plugin with a group for each project and permissions approved from the phone
+- [Source of the plugin](https://github.com/jeronimotech/wasape-claude)
+
 ## Hosted
 
 - [wasape cloud](https://wasape.com/pricing/): the same software run by its maintainers, by invitation. Starter: US$19 a month, 1 number, 10,000 messages. Team: US$59 a month, 5 numbers, 50,000 messages. Enterprise, for more numbers: contact us. Terms: https://wasape.com/terms/index.md
