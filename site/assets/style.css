@@ -87,7 +87,6 @@ code, pre, kbd { font-family: var(--mono); font-size: .9em; }
 .hero { padding: clamp(3rem, 8vw, 6rem) 0 clamp(2.5rem, 6vw, 4.5rem); }
 .hero .wrap { display: grid; grid-template-columns: 1.15fr .85fr; gap: clamp(2rem, 5vw, 4rem); align-items: center; }
 .hero h1 { max-width: 13ch; }
-.status { display: inline-block; font-size: .9rem; color: var(--amber-ink); background: #FFF1D6; border: 1px solid #F3D28F; border-radius: 999px; padding: .2rem .75rem; margin-bottom: 1.2rem; }
 @media (max-width: 900px) { .hero .wrap { grid-template-columns: 1fr; } }
 
 /* The envelope: one message, wrapped layer by layer. The one animated moment on the page. */
