@@ -129,3 +129,5 @@ An 8-character code typed on the phone, for when a QR code cannot be scanned. Re
 5. **Both sides derive the ADV secret:** HKDF(ephemeral shared ‖ identity shared ‖ `root`, no salt, `adv_secret`). It takes the place of the one in the QR code, and the usual `pair-success` follows.
 
 A code lasts 180 seconds and allows 3 answers from the phone. The server can ask for a new one with `stage="refresh_code"`.
+
+**Checked live on 2026-12-22:** a phone linked itself this way, with the code shown in its own browser. The device appears as `wasape` in Linked devices: that name comes from the registration payload, not from `companion_platform_display`. `refresh_code` has not been seen.
