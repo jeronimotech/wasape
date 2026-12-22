@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod appstate;
+pub mod calls;
 pub mod db;
 pub mod governor;
 pub mod history;

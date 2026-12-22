@@ -115,6 +115,10 @@ pub enum Event {
         sender: String,
         state: &'static str,
     },
+    /// Someone is calling, or a call changed. Kept out of serialized events:
+    /// the server reports calls by their status.
+    #[serde(skip)]
+    Call(wasape_core::calls::CallSignal),
     /// A trust token from a contact, needed to see their presence.
     TrustToken {
         from: String,
@@ -1171,6 +1175,13 @@ impl<S: Store> Runner<S> {
                 }
                 // Newer status updates come in their own element.
                 ("message" | "status", _) => self.on_message(conn, session, &node).await?,
+                ("call", _) => {
+                    conn.send(&wasape_core::calls::acknowledge(&node)).await?;
+                    if let Some(c) = wasape_core::calls::parse(&node) {
+                        tracing::debug!(kind = %c.kind, reason = ?c.reason, "call signal");
+                        self.emit(Event::Call(c));
+                    }
+                }
                 ("presence", ty) => {
                     if let Some(from) = node.get_attr("from") {
                         self.emit(Event::Presence {

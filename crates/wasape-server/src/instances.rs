@@ -58,6 +58,7 @@ pub fn event_type(e: &Event) -> &'static str {
         Event::Presence { .. } => "presence.update",
         Event::Typing { .. } => "chat.typing",
         Event::TrustToken { .. } => "trust_token",
+        Event::Call(_) => "call",
     }
 }
 
@@ -212,6 +213,23 @@ impl Manager {
                                 .await
                                 {
                                     tracing::error!(%instance, "storing trust token: {err:#}");
+                                }
+                                continue;
+                            }
+                            Event::Call(signal) => {
+                                let r = match crate::calls::apply(&pool, &instance, signal).await {
+                                    Ok(Some(call)) => match weak.upgrade() {
+                                        Some(c) => {
+                                            crate::calls::on_ringing(&pool, &c, &instance, &call)
+                                                .await
+                                        }
+                                        None => Ok(()),
+                                    },
+                                    Ok(None) => Ok(()),
+                                    Err(e) => Err(e),
+                                };
+                                if let Err(err) = r {
+                                    tracing::error!(%instance, "handling a call: {err:#}");
                                 }
                                 continue;
                             }

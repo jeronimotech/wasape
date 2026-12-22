@@ -16,3 +16,4 @@ pub use client::{
     IncomingMedia, IncomingMessage, MessageRef, Quote, Receipt, SecretEdit, State,
 };
 pub use store::{FileStore, Store};
+pub use wasape_core::calls::CallSignal;

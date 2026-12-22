@@ -147,6 +147,19 @@ Channels are public: anyone with the link can read them, and **posts are not end
 
 New posts arrive as `channel.post`, `channel.post_edited` and `channel.post_deleted`.
 
+## Calls
+
+Wasape reports incoming calls and can reject them. It cannot answer them or place them.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/v1/instances/{id}/calls` | The latest 100 incoming calls |
+| POST | `/v1/instances/{id}/calls/{callId}/reject` | Reject a call that is still ringing |
+| GET, PUT | `/v1/instances/{id}/call-settings` | `{"autoReject": true, "message": "…"}` |
+
+- With `autoReject`, one-to-one calls are rejected as they come in, on every device of the account. `message` is optional: a text for the caller. Group calls are left alone.
+- `status` is `ringing`, `accepted`, `rejected` or `missed`. When a call is answered on the phone, wasape does not learn when it ends.
+
 ## Groups
 
 **Create a group**
@@ -270,6 +283,7 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `status.deleted` | A contact deleted one: `target.id` |
 | `channel.post` | A post in a channel we own or follow: the same fields as `message.received`, plus `serverId` |
 | `channel.post_edited`, `channel.post_deleted` | A post changed: `target.id`, and `text` for edits |
+| `call.update` | An incoming call started or changed: `id`, `from`, `video`, `group`, `status`, `reason`, `startedAt`, `endedAt` |
 | `chat.typing` | `chat`, `sender` and `state` (`composing`, `recording` or `paused`) |
 | `presence.update` | A contact we subscribed to: `from`, `online`, and `lastSeen` when they share it |
 | `message.sent` | A queued message reached the server (`id`, `chat`) |

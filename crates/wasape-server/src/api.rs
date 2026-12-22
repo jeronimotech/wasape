@@ -57,6 +57,12 @@ pub fn router(state: AppState) -> Router {
             "/instances/{id}/channels/{channel}/messages",
             get(channel_messages),
         )
+        .route("/instances/{id}/calls", get(list_calls))
+        .route("/instances/{id}/calls/{call}/reject", post(reject_call))
+        .route(
+            "/instances/{id}/call-settings",
+            get(get_call_settings).put(put_call_settings),
+        )
         .route("/instances/{id}/status-updates", post(post_status))
         .route(
             "/instances/{id}/status-updates/{msg}",
@@ -2023,6 +2029,65 @@ async fn channel_messages(
         data.push(v);
     }
     Ok(Json(json!({ "data": data })))
+}
+
+// ---- calls --------------------------------------------------------------
+
+/// The latest 100 incoming calls.
+async fn list_calls(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let calls = crate::calls::list(&state.pool, &id, 100).await?;
+    let data: Vec<_> = calls.iter().map(crate::calls::Call::to_json).collect();
+    Ok(Json(json!({ "data": data })))
+}
+
+/// Rejects a call that is still ringing.
+async fn reject_call(
+    AxState(state): AxState<AppState>,
+    Path((id, call)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let call = crate::calls::get(&state.pool, &id, &call)
+        .await?
+        .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "not_found", "no such call"))?;
+    if call.status != "ringing" {
+        return Err(Problem::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "the call is not ringing any more",
+        ));
+    }
+    let client = connected_client(&state, &id).await?;
+    let call = crate::calls::reject(&state.pool, &client, &id, &call, "rejected_by_api").await?;
+    Ok(Json(call.to_json()))
+}
+
+async fn get_call_settings(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<crate::calls::CallSettings>> {
+    row(&state.pool, &id).await?;
+    Ok(Json(crate::calls::settings(&state.pool, &id).await?))
+}
+
+async fn put_call_settings(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<crate::calls::CallSettings>,
+) -> ApiResult<Json<crate::calls::CallSettings>> {
+    row(&state.pool, &id).await?;
+    if input.message.as_ref().is_some_and(|m| m.len() > 4096) {
+        return Err(Problem::bad_request("message must be at most 4096 bytes"));
+    }
+    sqlx::query("UPDATE instances SET call_settings = ? WHERE id = ?")
+        .bind(serde_json::to_string(&input).unwrap_or_default())
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(input))
 }
 
 // ---- webhook ------------------------------------------------------------
