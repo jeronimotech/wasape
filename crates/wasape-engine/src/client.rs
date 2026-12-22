@@ -98,6 +98,95 @@ pub enum Event {
     AppStateChanged {
         collections: Vec<String>,
     },
+    /// A group changed: members, admins, subject, description, settings.
+    GroupUpdate(Box<GroupUpdate>),
+}
+
+/// A `w:gp2` notification: who changed which group, and how.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupUpdate {
+    pub group: String,
+    /// Who made the change, when the server says.
+    pub author: Option<String>,
+    pub author_pn: Option<String>,
+    pub timestamp: Option<u64>,
+    pub changes: Vec<GroupChange>,
+}
+
+/// One change. `action` is the server's element name: `create`, `add`,
+/// `remove`, `leave`, `promote`, `demote`, `subject`, `description`,
+/// `announcement`, `not_announcement`, `locked`, `unlocked`, `ephemeral`,
+/// `not_ephemeral`, `membership_approval_mode`, `invite`, …
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupChange {
+    pub action: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub participants: Vec<GroupMember>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Disappearing messages, in seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expiration: Option<u64>,
+    /// Why members were added or removed, such as `invite` or `linked_group_join`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMember {
+    pub jid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_number: Option<String>,
+}
+
+/// Reads a `<notification type="w:gp2">`.
+pub fn group_update(node: &Node) -> Option<GroupUpdate> {
+    let group = node.get_attr("from")?.to_owned();
+    let text = |n: &Node| n.content_bytes().map(|b| String::from_utf8_lossy(b).into_owned());
+    let members = |n: &Node| -> Vec<GroupMember> {
+        n.child_nodes()
+            .iter()
+            .filter(|p| p.tag == "participant")
+            .filter_map(|p| {
+                Some(GroupMember {
+                    jid: p.get_attr("jid")?.to_owned(),
+                    phone_number: p.get_attr("phone_number").map(str::to_owned),
+                })
+            })
+            .collect()
+    };
+    let changes = node
+        .child_nodes()
+        .iter()
+        .map(|c| {
+            let inner = c.child("group");
+            GroupChange {
+                action: c.tag.clone(),
+                participants: members(inner.unwrap_or(c)),
+                subject: c
+                    .get_attr("subject")
+                    .or_else(|| inner.and_then(|g| g.get_attr("subject")))
+                    .map(str::to_owned),
+                description: (c.tag == "description")
+                    .then(|| c.child("body").and_then(text))
+                    .flatten(),
+                expiration: c.get_attr("expiration").and_then(|e| e.parse().ok()),
+                reason: c.get_attr("reason").map(str::to_owned),
+            }
+        })
+        .collect();
+    Some(GroupUpdate {
+        group,
+        author: node.get_attr("participant").map(str::to_owned),
+        author_pn: node.get_attr("participant_pn").map(str::to_owned),
+        timestamp: node.get_attr("t").and_then(|t| t.parse().ok()),
+        changes,
+    })
 }
 
 /// An app state sync key. The key itself never reaches serialized events.
@@ -809,6 +898,11 @@ impl<S: Store> Runner<S> {
                         .child("count")
                         .and_then(|c| c.get_attr("value"))
                         .and_then(|v| v.parse::<u32>().ok());
+                    if ty == Some("w:gp2") {
+                        if let Some(u) = group_update(&node) {
+                            self.emit(Event::GroupUpdate(Box::new(u)));
+                        }
+                    }
                     if ty == Some("server_sync") {
                         let collections: Vec<String> = node
                             .child_nodes()
@@ -1217,6 +1311,28 @@ fn to_camel(s: &str) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_group_updates() {
+        let n = Node::new("notification")
+            .attr("from", "1203630@g.us")
+            .attr("type", "w:gp2")
+            .attr("participant", "1@lid")
+            .attr("participant_pn", "57300@s.whatsapp.net")
+            .attr("t", "1797900000")
+            .children(vec![
+                Node::new("promote").children(vec![Node::new("participant").attr("jid", "2@lid")]),
+                Node::new("subject").attr("subject", "nuevo"),
+                Node::new("ephemeral").attr("expiration", "86400"),
+            ]);
+        let u = group_update(&n).unwrap();
+        assert_eq!(u.group, "1203630@g.us");
+        assert_eq!(u.author_pn.as_deref(), Some("57300@s.whatsapp.net"));
+        assert_eq!(u.changes[0].action, "promote");
+        assert_eq!(u.changes[0].participants[0].jid, "2@lid");
+        assert_eq!(u.changes[1].subject.as_deref(), Some("nuevo"));
+        assert_eq!(u.changes[2].expiration, Some(86400));
+    }
 
     #[test]
     fn sync_type_names() {

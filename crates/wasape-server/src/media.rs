@@ -240,6 +240,23 @@ pub fn preview(data: &[u8]) -> Option<Preview> {
     })
 }
 
+/// A square JPEG for a profile or group picture: the image's center,
+/// scaled to 640 × 640 (WhatsApp Web's size).
+pub fn profile_jpeg(data: &[u8]) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(data).ok()?;
+    let side = img.width().min(img.height());
+    let (x, y) = ((img.width() - side) / 2, (img.height() - side) / 2);
+    let square = img
+        .crop_imm(x, y, side, side)
+        .resize_exact(640, 640, image::imageops::FilterType::Lanczos3)
+        .to_rgb8();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+        .encode_image(&square)
+        .ok()?;
+    Some(jpeg)
+}
+
 /// A best guess at a file's MIME type from its first bytes or its name.
 pub fn sniff_mimetype(data: &[u8], file_name: Option<&str>) -> &'static str {
     let starts = |p: &[u8]| data.starts_with(p);

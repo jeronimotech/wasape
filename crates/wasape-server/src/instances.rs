@@ -40,6 +40,7 @@ pub fn event_type(e: &Event) -> &'static str {
         Event::HistorySync(_) => "history.notice",
         Event::AppStateKeys { .. } => "app_state.keys",
         Event::AppStateChanged { .. } => "app_state.changed",
+        Event::GroupUpdate(_) => "group.update",
     }
 }
 

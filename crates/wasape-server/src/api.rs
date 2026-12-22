@@ -50,8 +50,31 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(cancel_message),
         )
         .route("/instances/{id}/limits", get(get_limits).put(put_limits))
-        .route("/instances/{id}/groups", get(list_groups))
-        .route("/instances/{id}/groups/{group}", get(get_group))
+        .route("/instances/{id}/groups", get(list_groups).post(create_group))
+        .route("/instances/{id}/groups/join", post(join_group))
+        .route("/instances/{id}/invites/{code}", get(invite_info))
+        .route(
+            "/instances/{id}/groups/{group}",
+            get(get_group).patch(update_group),
+        )
+        .route(
+            "/instances/{id}/groups/{group}/participants",
+            post(group_participants),
+        )
+        .route("/instances/{id}/groups/{group}/leave", post(leave_group))
+        .route("/instances/{id}/groups/{group}/invite", get(group_invite))
+        .route(
+            "/instances/{id}/groups/{group}/invite/reset",
+            post(reset_group_invite),
+        )
+        .route(
+            "/instances/{id}/groups/{group}/picture",
+            axum::routing::put(put_group_picture).delete(delete_group_picture),
+        )
+        .route(
+            "/instances/{id}/groups/{group}/requests",
+            get(list_join_requests).post(answer_join_requests),
+        )
         .route(
             "/instances/{id}/webhook",
             axum::routing::put(put_webhook).delete(delete_webhook),
@@ -756,6 +779,10 @@ fn group_json(g: &wasape_core::groups::GroupInfo) -> serde_json::Value {
         "creator": g.creator.as_ref().map(ToString::to_string),
         "creation": g.creation,
         "addressingMode": g.addressing_mode,
+        "announcement": g.announcement,
+        "locked": g.locked,
+        "approvalRequired": g.approval_required,
+        "ephemeral": g.ephemeral,
         "participants": g.participants.iter().map(|p| json!({
             "jid": p.jid.to_string(),
             "phoneNumber": p.phone_number.as_ref().map(ToString::to_string),
@@ -814,6 +841,16 @@ async fn get_group(
     Path((id, group)): Path<(String, String)>,
 ) -> ApiResult<Json<serde_json::Value>> {
     row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let client = connected_client(&state, &id).await?;
+    let groups = group_query(&client, wasape_core::groups::group_info(&jid)).await?;
+    let g = groups
+        .first()
+        .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "not_found", "no such group"))?;
+    Ok(Json(group_json(g)))
+}
+
+fn group_param(group: &str) -> ApiResult<Jid> {
     let jid: Jid = if group.contains('@') {
         group
             .parse()
@@ -824,12 +861,400 @@ async fn get_group(
     if !jid.is_group() {
         return Err(Problem::bad_request("not a group id"));
     }
+    Ok(jid)
+}
+
+fn random_id() -> String {
+    rand::random::<[u8; 8]>()
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect()
+}
+
+/// Maps a failed group iq to a problem by the server's error code.
+fn iq_problem(e: &anyhow::Error) -> Problem {
+    let text = format!("{e:#}");
+    let code = text
+        .find("code=\"")
+        .and_then(|k| text[k + 6..].split('"').next())
+        .and_then(|c| c.parse::<u16>().ok());
+    let (status, kind) = match code {
+        Some(400 | 406) => (StatusCode::BAD_REQUEST, "rejected"),
+        Some(401 | 403) => (StatusCode::FORBIDDEN, "not_allowed"),
+        Some(404) => (StatusCode::NOT_FOUND, "not_found"),
+        Some(409) => (StatusCode::CONFLICT, "conflict"),
+        Some(410) => (StatusCode::GONE, "gone"),
+        Some(419 | 429) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+        _ => (StatusCode::BAD_GATEWAY, "query_failed"),
+    };
+    Problem::new(status, kind, text)
+}
+
+async fn group_iq(
+    client: &wasape_engine::Client,
+    node: wasape_core::binary::Node,
+) -> ApiResult<wasape_core::binary::Node> {
+    let reply = client.iq(node).await.map_err(|e| iq_problem(&e))?;
+    tracing::debug!("group iq result: {reply}");
+    Ok(reply)
+}
+
+fn people(list: &[String]) -> ApiResult<Vec<Jid>> {
+    if list.is_empty() {
+        return Err(Problem::bad_request("participants must not be empty"));
+    }
+    list.iter()
+        .map(|p| parse_chat(p).ok_or_else(|| Problem::bad_request(format!("bad participant: {p}"))))
+        .collect()
+}
+
+fn member_results_json(r: &[wasape_core::groups::MemberResult]) -> serde_json::Value {
+    json!(r
+        .iter()
+        .map(|m| json!({
+            "jid": m.jid,
+            "phoneNumber": m.phone_number,
+            "ok": m.error.is_none(),
+            "error": m.error,
+        }))
+        .collect::<Vec<_>>())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateGroup {
+    subject: String,
+    #[serde(default)]
+    participants: Vec<String>,
+    description: Option<String>,
+    #[serde(default)]
+    announcement: bool,
+    #[serde(default)]
+    locked: bool,
+    ephemeral: Option<u64>,
+    #[serde(default)]
+    approval_required: bool,
+}
+
+/// Creates a group: `201` with the group, and per-participant results
+/// (someone whose privacy settings block adds gets `error: 403`).
+async fn create_group(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<CreateGroup>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    row(&state.pool, &id).await?;
+    let subject = input.subject.trim();
+    if subject.is_empty() || subject.chars().count() > 100 {
+        return Err(Problem::bad_request("subject must be 1 to 100 characters"));
+    }
+    let participants = if input.participants.is_empty() {
+        Vec::new()
+    } else {
+        people(&input.participants)?
+    };
     let client = connected_client(&state, &id).await?;
-    let groups = group_query(&client, wasape_core::groups::group_info(&jid)).await?;
-    let g = groups
+    let spec = wasape_core::groups::NewGroup {
+        subject: subject.to_owned(),
+        participants,
+        description: input.description,
+        announcement: input.announcement,
+        locked: input.locked,
+        ephemeral: input.ephemeral,
+        approval_required: input.approval_required,
+    };
+    let reply = group_iq(
+        &client,
+        wasape_core::groups::create(&spec, &random_id(), &random_id()),
+    )
+    .await?;
+    let group = wasape_core::groups::parse_groups(&reply)
+        .ok()
+        .and_then(|g| g.into_iter().next())
+        .ok_or_else(|| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply"))?;
+    let results = wasape_core::groups::parse_member_results(&reply, "group");
+    let mut body = group_json(&group);
+    body["participantResults"] = member_results_json(&results);
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateGroup {
+    subject: Option<String>,
+    /// A string sets the description; `null` or `""` clears it.
+    #[serde(default, deserialize_with = "double_option")]
+    description: Option<Option<String>>,
+    announcement: Option<bool>,
+    locked: Option<bool>,
+    /// Disappearing messages in seconds; 0 turns them off.
+    ephemeral: Option<u64>,
+    approval_required: Option<bool>,
+}
+
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// Changes a group's subject, description or settings; returns the group.
+async fn update_group(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+    Json(input): Json<UpdateGroup>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use wasape_core::groups::{self as g, Setting};
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let client = connected_client(&state, &id).await?;
+    if let Some(subject) = &input.subject {
+        let subject = subject.trim();
+        if subject.is_empty() || subject.chars().count() > 100 {
+            return Err(Problem::bad_request("subject must be 1 to 100 characters"));
+        }
+        group_iq(&client, g::set_subject(&jid, subject)).await?;
+    }
+    if let Some(text) = &input.description {
+        let current = group_query(&client, g::group_info(&jid)).await?;
+        let prev = current.first().and_then(|c| c.description_id.clone());
+        group_iq(
+            &client,
+            g::set_description(&jid, text.as_deref(), &random_id(), prev.as_deref()),
+        )
+        .await?;
+    }
+    let settings = [
+        input.announcement.map(Setting::Announcement),
+        input.locked.map(Setting::Locked),
+        input.ephemeral.map(Setting::Ephemeral),
+        input.approval_required.map(Setting::ApprovalRequired),
+    ];
+    for s in settings.into_iter().flatten() {
+        group_iq(&client, g::set_setting(&jid, s)).await?;
+    }
+    let groups = group_query(&client, g::group_info(&jid)).await?;
+    let info = groups
         .first()
         .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "not_found", "no such group"))?;
-    Ok(Json(group_json(g)))
+    Ok(Json(group_json(info)))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParticipantsInput {
+    /// `add`, `remove`, `promote` or `demote`.
+    action: String,
+    participants: Vec<String>,
+}
+
+/// Adds, removes, promotes or demotes members, with a result per person.
+async fn group_participants(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+    Json(input): Json<ParticipantsInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use wasape_core::groups as g;
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let action = g::MemberAction::parse(&input.action)
+        .ok_or_else(|| Problem::bad_request("action must be add, remove, promote or demote"))?;
+    let who = people(&input.participants)?;
+    let client = connected_client(&state, &id).await?;
+    let reply = group_iq(&client, g::members(&jid, action, &who)).await?;
+    let results = g::parse_member_results(&reply, action.tag());
+    Ok(Json(json!({ "data": member_results_json(&results) })))
+}
+
+async fn leave_group(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let client = connected_client(&state, &id).await?;
+    group_iq(&client, wasape_core::groups::leave(&[jid])).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn invite_json(code: &str) -> serde_json::Value {
+    json!({ "code": code, "link": format!("https://chat.whatsapp.com/{code}") })
+}
+
+/// The group's current invite link. Admins only.
+async fn group_invite(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use wasape_core::groups as g;
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let client = connected_client(&state, &id).await?;
+    let reply = client.iq(g::invite_code_mex(&jid)).await.map_err(|e| {
+        Problem::new(
+            StatusCode::BAD_GATEWAY,
+            "query_failed",
+            format!("{e:#}; resetting the link with POST …/invite/reset gives a new one"),
+        )
+    })?;
+    tracing::debug!("invite code reply: {reply}");
+    let code = g::parse_invite_code_mex(&reply).ok_or_else(|| {
+        Problem::new(
+            StatusCode::FORBIDDEN,
+            "not_allowed",
+            "no invite code: only admins can read the link",
+        )
+    })?;
+    Ok(Json(invite_json(&code)))
+}
+
+/// Replaces the invite link: the old one stops working.
+async fn reset_group_invite(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use wasape_core::groups as g;
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let client = connected_client(&state, &id).await?;
+    let reply = group_iq(&client, g::reset_invite(&jid)).await?;
+    let code = g::parse_invite_code(&reply)
+        .ok_or_else(|| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no code in reply"))?;
+    Ok(Json(invite_json(&code)))
+}
+
+/// An invite code from a link (`https://chat.whatsapp.com/<code>`) or as is.
+fn invite_code(s: &str) -> ApiResult<String> {
+    let code = s.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    if code.is_empty() || code.len() > 64 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(Problem::bad_request("bad invite code"));
+    }
+    Ok(code.to_owned())
+}
+
+/// The group behind an invite code, without joining.
+async fn invite_info(
+    AxState(state): AxState<AppState>,
+    Path((id, code)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let code = invite_code(&code)?;
+    let client = connected_client(&state, &id).await?;
+    let reply = group_iq(&client, wasape_core::groups::invite_info(&code)).await?;
+    let group = wasape_core::groups::parse_groups(&reply)
+        .ok()
+        .and_then(|g| g.into_iter().next())
+        .ok_or_else(|| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply"))?;
+    Ok(Json(group_json(&group)))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JoinInput {
+    /// The invite code or the whole link.
+    code: String,
+}
+
+/// Joins a group by invite; `pending: true` when an admin must approve.
+async fn join_group(
+    AxState(state): AxState<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<JoinInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let code = invite_code(&input.code)?;
+    let client = connected_client(&state, &id).await?;
+    let reply = group_iq(&client, wasape_core::groups::join(&code)).await?;
+    let (jid, pending) = wasape_core::groups::parse_join(&reply)
+        .ok_or_else(|| Problem::new(StatusCode::BAD_GATEWAY, "query_failed", "no group in reply"))?;
+    Ok(Json(json!({ "id": jid.to_string(), "pending": pending })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PictureInput {
+    media: MediaSource,
+}
+
+/// Sets the group picture from an image (cropped to a square).
+async fn put_group_picture(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+    Json(input): Json<PictureInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let data = media_bytes(&input.media).await?;
+    let jpeg = crate::media::profile_jpeg(&data)
+        .ok_or_else(|| Problem::bad_request("media must be a JPEG, PNG, GIF or WebP image"))?;
+    let client = connected_client(&state, &id).await?;
+    let reply = group_iq(&client, wasape_core::groups::set_picture(&jid, Some(jpeg))).await?;
+    let pic = reply.child("picture").and_then(|p| p.get_attr("id"));
+    Ok(Json(json!({ "pictureId": pic })))
+}
+
+async fn delete_group_picture(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let client = connected_client(&state, &id).await?;
+    group_iq(&client, wasape_core::groups::set_picture(&jid, None)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Pending requests to join (groups that need approval).
+async fn list_join_requests(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let client = connected_client(&state, &id).await?;
+    let reply = group_iq(&client, wasape_core::groups::join_requests(&jid)).await?;
+    let data: Vec<_> = wasape_core::groups::parse_join_requests(&reply)
+        .into_iter()
+        .map(|(jid, t)| json!({ "jid": jid, "requestedAt": t }))
+        .collect();
+    Ok(Json(json!({ "data": data })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerRequests {
+    /// `approve` or `reject`.
+    action: String,
+    participants: Vec<String>,
+}
+
+async fn answer_join_requests(
+    AxState(state): AxState<AppState>,
+    Path((id, group)): Path<(String, String)>,
+    Json(input): Json<AnswerRequests>,
+) -> ApiResult<Json<serde_json::Value>> {
+    row(&state.pool, &id).await?;
+    let jid = group_param(&group)?;
+    let approve = match input.action.as_str() {
+        "approve" => true,
+        "reject" => false,
+        _ => return Err(Problem::bad_request("action must be approve or reject")),
+    };
+    let who = people(&input.participants)?;
+    let client = connected_client(&state, &id).await?;
+    let reply = group_iq(
+        &client,
+        wasape_core::groups::answer_join_requests(&jid, approve, &who),
+    )
+    .await?;
+    let tag = if approve { "approve" } else { "reject" };
+    let results = reply
+        .child("membership_requests_action")
+        .map(|a| wasape_core::groups::parse_member_results(a, tag))
+        .unwrap_or_default();
+    Ok(Json(json!({ "data": member_results_json(&results) })))
 }
 
 // ---- webhook ------------------------------------------------------------

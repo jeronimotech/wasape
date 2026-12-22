@@ -69,8 +69,58 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | PUT | `/v1/instances/{id}/limits` | Change send limits (omitted fields take the defaults) |
 | GET | `/v1/instances/{id}/groups` | Groups the account belongs to, with participants |
 | GET | `/v1/instances/{id}/groups/{group}` | One group (`…@g.us` or the bare id) |
+| POST | `/v1/instances/{id}/groups` | Create a group |
+| PATCH | `/v1/instances/{id}/groups/{group}` | Change subject, description or settings |
+| POST | `/v1/instances/{id}/groups/{group}/participants` | Add, remove, promote or demote members |
+| POST | `/v1/instances/{id}/groups/{group}/leave` | Leave the group |
+| GET | `/v1/instances/{id}/groups/{group}/invite` | Read the invite link (admins only) |
+| POST | `/v1/instances/{id}/groups/{group}/invite/reset` | Replace the invite link |
+| PUT, DELETE | `/v1/instances/{id}/groups/{group}/picture` | Set the group picture (`{"media":{"data"\|"url"}}`), or remove it |
+| GET, POST | `/v1/instances/{id}/groups/{group}/requests` | List join requests; answer them with `{"action":"approve"\|"reject","participants":[…]}` |
+| POST | `/v1/instances/{id}/groups/join` | Join with `{"code": "<code or link>"}` |
+| GET | `/v1/instances/{id}/invites/{code}` | Look up the group behind an invite code |
 | PUT | `/v1/instances/{id}/webhook` | Set `{url, events?}` (keeps the secret; returns it) |
 | DELETE | `/v1/instances/{id}/webhook` | Remove the webhook |
+
+## Groups
+
+**Create a group**
+
+```json
+POST /v1/instances/{id}/groups
+{
+  "subject": "Equipo",
+  "participants": ["+57 300 000 0000"],
+  "description": "…",
+  "announcement": false,
+  "locked": false,
+  "ephemeral": 86400,
+  "approvalRequired": false
+}
+```
+
+The reply is `201` with the group plus `participantResults`.
+- Each participant gets `ok`, or an `error` code.
+- `403` means their privacy settings block adds, so send them the invite link instead.
+- `408` means they left recently, and `409` means they are already in.
+
+**Change a group**
+
+`PATCH` accepts any of `subject`, `description`, `announcement`, `locked`, `ephemeral` and `approvalRequired`.
+- `announcement: true` means only admins send messages.
+- `locked: true` means only admins edit the group's info.
+- `"description": null` clears the description, and `"ephemeral": 0` turns disappearing messages off.
+
+**Errors**
+
+When WhatsApp refuses a change, the error code maps to HTTP:
+- `403 not_allowed`: we are not an admin.
+- `404 not_found`
+- `429 rate_limited`
+
+**Changes made elsewhere**
+
+Changes made by anyone, from any device, arrive as the `group.update` webhook.
 
 ## Media
 
@@ -152,6 +202,7 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 | `message.failed` | A queued message gave up (`id`, `chat`, `error`, `detail`) |
 | `message.receipt` | A contact's delivery, read, played or retry receipt (`kind`) for messages we sent |
 | `message.self_receipt` | Our own account's devices syncing what they did: e.g. the phone read an incoming message (`kind: read`), or `kind: sender` when our phone got a copy of a message we sent |
+| `group.update` | A group changed: `group`, `author`, `authorPn`, `timestamp`, and `changes[]`, each with an `action` (`create`, `add`, `remove`, `leave`, `promote`, `demote`, `subject`, `description`, `announcement`, `not_announcement`, `locked`, `unlocked`, `ephemeral`, `not_ephemeral`, …), plus `participants`, `subject`, `description` or `expiration` |
 | `app_state.sync` | An app state collection was loaded from a snapshot (`collection`, `version`, `mutations`) |
 | `app_state.update` | A change made on the phone: `action` (`contact`, `archive`, `pin_v1`, `mute`, `markChatAsRead`, labels, settings…), `operation`, `index`, `value` |
 | `history.sync` | A chunk of chat history from the phone was applied (or failed); see History |
