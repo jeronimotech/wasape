@@ -2,6 +2,7 @@
 //! behind them.
 
 pub mod accounts;
+pub mod agents;
 pub mod api;
 pub mod appstate;
 pub mod billing;

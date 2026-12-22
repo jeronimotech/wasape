@@ -63,6 +63,10 @@
   },
   {
    "name": "Operator"
+  },
+  {
+   "name": "Coding agents",
+   "description": "Programs such as Claude Code, reached from WhatsApp. An agent's key opens only /v1/agent."
   }
  ],
  "paths": {
@@ -3675,6 +3679,973 @@
      }
     }
    }
+  },
+  "/connect": {
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Ask to connect a program",
+    "operationId": "askToConnect",
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string",
+          "description": "What the person will recognize, such as the computer's name."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "deviceCode": {
+           "type": "string",
+           "description": "Kept by the program, to pick up its key."
+          },
+          "code": {
+           "type": "string",
+           "description": "Shown to the person, who approves it in the panel."
+          },
+          "path": {
+           "type": "string",
+           "description": "The page to approve it, on this server."
+          },
+          "expiresAt": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/connect/key": {
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Pick up the key of an approved program",
+    "operationId": "pickUpAgentKey",
+    "description": "202 while nobody has approved it.",
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "deviceCode"
+        ],
+        "properties": {
+         "deviceCode": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "key": {
+           "type": "string",
+           "description": "Given once."
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/connect/{code}": {
+   "get": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "See what a code would approve",
+    "operationId": "getConnectCode",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "description": "The code the program shows.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string"
+          },
+          "expiresAt": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/agents": {
+   "get": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "List the agents of a number",
+    "operationId": "listAgents",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Approve an agent",
+    "operationId": "approveAgent",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "code",
+         "owners"
+        ],
+        "properties": {
+         "code": {
+          "type": "string"
+         },
+         "owners": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "description": "A phone number with its country code."
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "description": "The only people it obeys."
+         },
+         "permissions": {
+          "type": "boolean",
+          "description": "Whether they may approve tool use from WhatsApp."
+         },
+         "lang": {
+          "type": "string",
+          "enum": [
+           "es",
+           "en"
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/agents/{agent}": {
+   "delete": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Revoke an agent",
+    "operationId": "revokeAgent",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "agent",
+      "in": "path",
+      "required": true,
+      "description": "An agent id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/me": {
+   "get": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Get this agent",
+    "operationId": "getThisAgent",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions": {
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Open the conversation of a project",
+    "operationId": "openAgentSession",
+    "description": "The group it had, or a new one with the owners.",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "project",
+         "name",
+         "holder"
+        ],
+        "properties": {
+         "project": {
+          "type": "string",
+          "description": "Tells projects apart, such as a hash of the path."
+         },
+         "name": {
+          "type": "string"
+         },
+         "holder": {
+          "type": "string",
+          "description": "Tells apart the sessions open at once."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "inviteLink": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "If an owner does not let others add them to groups."
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions/{session}": {
+   "delete": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Close a conversation",
+    "operationId": "closeAgentSession",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "holder",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions/{session}/events": {
+   "get": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Wait for what the owners write",
+    "operationId": "getAgentEvents",
+    "description": "Answers at once if there is something, or after 25 seconds. `after` is the `seq` of the last event received. Types: message, permission.",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "holder",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions/{session}/messages": {
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Write to the owners",
+    "operationId": "sendAsAgent",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "The message, or the caption of the file."
+         },
+         "replyTo": {
+          "type": "string"
+         },
+         "file": {
+          "type": "object",
+          "required": [
+           "data"
+          ],
+          "properties": {
+           "data": {
+            "type": "string",
+            "description": "Base64, up to 16 MB."
+           }
+          }
+         },
+         "fileName": {
+          "type": "string"
+         },
+         "mimetype": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Edit a message of this agent",
+    "operationId": "editAsAgent",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "messageId",
+         "text"
+        ],
+        "properties": {
+         "messageId": {
+          "type": "string"
+         },
+         "text": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions/{session}/reactions": {
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "React as this agent",
+    "operationId": "reactAsAgent",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "messageId",
+         "emoji"
+        ],
+        "properties": {
+         "messageId": {
+          "type": "string"
+         },
+         "emoji": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions/{session}/typing": {
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Show typing as this agent",
+    "operationId": "typeAsAgent",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions/{session}/permissions": {
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Ask the owners about a tool",
+    "operationId": "askPermission",
+    "description": "The answer comes as a `permission` event with `requestId` and `behavior`: allow or deny.",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "requestId",
+         "tool"
+        ],
+        "properties": {
+         "requestId": {
+          "type": "string",
+          "description": "Five lowercase letters."
+         },
+         "tool": {
+          "type": "string"
+         },
+         "description": {
+          "type": "string"
+         },
+         "preview": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions/{session}/media/{msg}": {
+   "get": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Download a file an owner sent",
+    "operationId": "getAgentMedia",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "msg",
+      "in": "path",
+      "required": true,
+      "description": "A message id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "webhooks": {
@@ -4730,6 +5701,11 @@
     "type": "apiKey",
     "in": "header",
     "name": "X-Api-Key"
+   },
+   "agent": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "An agent's key, from POST /connect/key."
    }
   },
   "schemas": {

@@ -38,6 +38,8 @@ pub struct AppState {
     pub terms_url: Option<Arc<String>>,
 }
 
+mod agents;
+
 /// Largest request: a 16 MB file in base64, plus the JSON around it.
 const MAX_BODY: usize = 24 * 1024 * 1024;
 
@@ -66,6 +68,15 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/logout", post(logout))
         .route("/instances/{id}/qr", get(qr))
         .route("/instances/{id}/link-code", post(link_code))
+        .route(
+            "/instances/{id}/agents",
+            get(agents::list_agents).post(agents::approve_agent),
+        )
+        .route(
+            "/instances/{id}/agents/{agent}",
+            axum::routing::delete(agents::delete_agent),
+        )
+        .route("/connect/{code}", get(agents::get_link))
         .route("/instances/{id}/messages", post(send_message))
         .route("/instances/{id}/status", get(status))
         .route(
@@ -150,7 +161,35 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         // A 16 MB file in base64, plus the JSON around it.
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY));
+    // Keys of agents open only this, and other keys do not open it.
+    let agent = Router::new()
+        .route("/me", get(agents::agent_me))
+        .route("/sessions", post(agents::open_session))
+        .route(
+            "/sessions/{session}",
+            axum::routing::delete(agents::close_session),
+        )
+        .route("/sessions/{session}/events", get(agents::session_events))
+        .route(
+            "/sessions/{session}/messages",
+            post(agents::agent_send).patch(agents::agent_edit),
+        )
+        .route("/sessions/{session}/reactions", post(agents::agent_react))
+        .route("/sessions/{session}/typing", post(agents::agent_typing))
+        .route(
+            "/sessions/{session}/permissions",
+            post(agents::agent_permission),
+        )
+        .route("/sessions/{session}/media/{msg}", get(agents::agent_media))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            agents::agent_auth,
+        ))
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY));
     Router::new()
+        .nest("/v1/agent", agent)
+        .route("/connect", post(agents::start_link))
+        .route("/connect/key", post(agents::link_key))
         .route("/health", get(|| async { "ok" }))
         .route(
             "/openapi.json",

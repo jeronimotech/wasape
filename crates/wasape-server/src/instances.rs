@@ -324,6 +324,12 @@ impl Manager {
                             Event::Connected { .. } => {
                                 let _ = sync_tx.send(Vec::new());
                             }
+                            Event::GroupUpdate(u) => {
+                                if let Err(err) = crate::agents::on_group(&pool, &instance, u).await
+                                {
+                                    tracing::error!(%instance, "group of an agent: {err:#}");
+                                }
+                            }
                             _ => {}
                         }
                         let data = match &e {
@@ -339,6 +345,11 @@ impl Manager {
                                     crate::media::store_incoming(&pool, &instance, m).await
                                 {
                                     tracing::error!(%instance, "storing message: {err:#}");
+                                }
+                                if let Err(err) =
+                                    crate::agents::on_message(&pool, &instance, m).await
+                                {
+                                    tracing::error!(%instance, "message for an agent: {err:#}");
                                 }
                                 crate::media::incoming_webhook_data(&instance, m)
                             }

@@ -830,7 +830,9 @@ fn the_specification_is_complete() {
         let prefix = match path {
             p if p.starts_with("/accounts") || p == "/invites" || p == "/leads" => "/v1/admin",
             p if p.starts_with("/instances") || p.starts_with("/account") => "/v1",
-            "/health" | "/signup" => "",
+            p if p.starts_with("/sessions") || p == "/me" => "/v1/agent",
+            "/connect/{code}" => "/v1",
+            "/health" | "/signup" | "/connect" | "/connect/key" => "",
             // Pages, and what only browsers and Bold call.
             _ => continue,
         };

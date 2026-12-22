@@ -20,7 +20,7 @@ const ES = {
   s: { connected: 'En línea', connecting: 'Conectando', starting: 'Conectando', reconnecting: 'Reconectando',
     qr_required: 'Falta vincularlo', code_required: 'Esperando que escribas el código', logged_out: 'Desvinculado desde el teléfono', stopped: 'Sin conectar' },
   welcome: 'Conecta tu primer número', languages: 'Idioma',
-  tabs: { link: 'Vincular', try: 'Probar', hook: 'Avisos', api: 'Tu sistema', more: 'Ajustes' },
+  tabs: { link: 'Vincular', try: 'Probar', claude: 'Claude Code', hook: 'Avisos', api: 'Tu sistema', more: 'Ajustes' },
   st: { queued: 'En cola', sending: 'Enviando', sent: 'Enviado', failed: 'No se pudo enviar', canceled: 'Cancelado' },
   apiText: 'Así se envía un mensaje desde tu código. Cambia TU_LLAVE por una llave de tu cuenta.', yourKey: 'TU_LLAVE',
   copyId: 'Copiar identificador', makeKey: 'Crear una llave',
@@ -49,6 +49,15 @@ const ES = {
   keyHint: 'Por ejemplo, el sistema que la usará', revoke: 'Revocar', revokeSure: 'Sí, revocar', revoked: 'Llave revocada',
   current: 'La que usas ahora', net: 'No hay conexión con wasape. Revisa tu internet e inténtalo de nuevo.',
   operator: 'Esta es la llave del servidor: ves los números de todas las cuentas.',
+  agTitle: 'Claude Code por WhatsApp', agText: 'Escríbele a Claude Code desde tu teléfono. Cada proyecto tiene su propio grupo, y solo obedece a los teléfonos que autorices.',
+  agNone: 'Todavía no hay computadores conectados.', agGuide: 'Cómo conectarlo', agObeys: (p) => `Obedece a ${p}`, agPerm: 'puede aprobar permisos', agNoPerm: 'los permisos se aprueban en el computador',
+  agOpen: 'abierto', agShut: 'cerrado', agExposed: 'en pausa: hay alguien más en el grupo', agCut: 'Desconectar', agCutSure: 'Sí, desconectar', agCutDone: 'Computador desconectado',
+  coTitle: 'Conectar un computador', coCheck: 'Comprueba que este código sea el mismo que ves en tu terminal. Si tú no lo pediste, cierra esta página.', coName: (n) => `Computador: ${n}`,
+  coNumber: 'Número de WhatsApp que usará Claude', coPhone: 'Tu teléfono', coPhoneHint: 'El único que Claude va a obedecer, con el indicativo del país',
+  coPerm: 'Puedo aprobar permisos desde WhatsApp', coPermText: 'Sin esto, Claude te escribe por WhatsApp, pero los permisos solo se aprueban en el computador.',
+  coRisk: 'Quien pueda usar ese WhatsApp podrá darle órdenes a Claude en tu computador. Activa la verificación en dos pasos de WhatsApp.',
+  coYes: 'Conectar', coDone: 'Computador conectado', coDoneText: 'Vuelve a tu terminal: Claude ya puede escribirte. Puedes desconectarlo cuando quieras en la pestaña Claude Code de este número.',
+  coNeed: 'Primero conecta un número de WhatsApp para Claude. Lo mejor es que no sea el tuyo, para que el teléfono te avise cuando te escriba.',
   plan: 'Plan', planTitle: 'Tu plan', month: 'al mes', has: (n, m) => `${n === 1 ? '1 número' : `${number(n)} números`} y ${number(m)} mensajes al mes`,
   until: (d) => `Pagado hasta el ${d}.`, trial: (d) => `De prueba hasta el ${d}.`, forever: 'Tu cuenta no tiene fecha de vencimiento.',
   dueSoon: (d) => `Tu plan vence el ${d}. Paga para que tus números sigan en línea.`,
@@ -81,7 +90,7 @@ const EN = {
   s: { connected: 'Online', connecting: 'Connecting', starting: 'Connecting', reconnecting: 'Reconnecting',
     qr_required: 'Not linked yet', code_required: 'Waiting for you to type the code', logged_out: 'Unlinked from the phone', stopped: 'Not connected' },
   welcome: 'Connect your first number', languages: 'Language',
-  tabs: { link: 'Link', try: 'Try it', hook: 'Notices', api: 'Your system', more: 'Settings' },
+  tabs: { link: 'Link', try: 'Try it', claude: 'Claude Code', hook: 'Notices', api: 'Your system', more: 'Settings' },
   st: { queued: 'Queued', sending: 'Sending', sent: 'Sent', failed: 'Could not be sent', canceled: 'Canceled' },
   apiText: 'This is how your code sends a message. Replace YOUR_KEY with one of your account’s keys.', yourKey: 'YOUR_KEY',
   copyId: 'Copy id', makeKey: 'Create a key',
@@ -110,6 +119,15 @@ const EN = {
   keyHint: 'For example, the system that will use it', revoke: 'Revoke', revokeSure: 'Yes, revoke', revoked: 'Key revoked',
   current: 'The one you are using', net: 'Cannot reach wasape. Check your internet and try again.',
   operator: 'This is the server’s key: you see the numbers of every account.',
+  agTitle: 'Claude Code on WhatsApp', agText: 'Write to Claude Code from your phone. Each project has a group of its own, and it only obeys the phones you authorize.',
+  agNone: 'No computers are connected yet.', agGuide: 'How to connect one', agObeys: (p) => `Obeys ${p}`, agPerm: 'can approve permissions', agNoPerm: 'permissions are approved on the computer',
+  agOpen: 'open', agShut: 'closed', agExposed: 'paused: someone else is in the group', agCut: 'Disconnect', agCutSure: 'Yes, disconnect', agCutDone: 'Computer disconnected',
+  coTitle: 'Connect a computer', coCheck: 'Check that this code is the one you see in your terminal. If you did not ask for it, close this page.', coName: (n) => `Computer: ${n}`,
+  coNumber: 'WhatsApp number that Claude will use', coPhone: 'Your phone', coPhoneHint: 'The only one Claude will obey, with the country code',
+  coPerm: 'I can approve permissions from WhatsApp', coPermText: 'Without this, Claude writes to you on WhatsApp, but permissions are only approved on the computer.',
+  coRisk: 'Whoever can use that WhatsApp will be able to give Claude orders on your computer. Turn on two-step verification in WhatsApp.',
+  coYes: 'Connect', coDone: 'Computer connected', coDoneText: 'Go back to your terminal: Claude can write to you now. You can disconnect it whenever you want in this number’s Claude Code tab.',
+  coNeed: 'First connect a WhatsApp number for Claude. It is best if it is not yours, so that your phone notifies you when it writes.',
   plan: 'Plan', planTitle: 'Your plan', month: 'a month', has: (n, m) => `${n === 1 ? '1 number' : `${number(n)} numbers`} and ${number(m)} messages a month`,
   until: (d) => `Paid until ${d}.`, trial: (d) => `On trial until ${d}.`, forever: 'Your account has no end date.',
   dueSoon: (d) => `Your plan ends on ${d}. Pay to keep your numbers online.`,
@@ -553,6 +571,46 @@ function apiView(i) {
       el('a', { href: 'https://wasape.com/docs/api/', rel: 'noopener', target: '_blank' }, T.docs))));
 }
 
+const guide = () => `https://wasape.com/${lang === 'es' ? 'es/guias' : 'guides'}/claude-code/`;
+
+/** Computers whose Claude Code uses this number. */
+function claudeView(base) {
+  const list = el('ul', { class: 'keys' });
+  const talk = (s) => el('li', { class: s.exposed ? 'bad' : s.open ? 'on' : null }, `${s.name}, ${s.exposed ? T.agExposed : s.open ? T.agOpen : T.agShut}`);
+  const load = async () => {
+    const { data } = await api('GET', `${base}/agents`);
+    list.replaceChildren(...data.map((a) => el('li', {},
+      el('div', {}, el('b', {}, a.name), el('div', { class: 'soft' }, `${T.agObeys(a.owners.join(', '))}; ${a.permissions ? T.agPerm : T.agNoPerm}`),
+        a.sessions.length > 0 && el('ul', { class: 'talks' }, a.sessions.map(talk))),
+      sure(T.agCut, T.agCutSure, async () => { await api('DELETE', `${base}/agents/${a.id}`); toast(T.agCutDone); await load(); }))));
+    if (!data.length) list.replaceChildren(el('li', { class: 'soft' }, T.agNone));
+  };
+  load().catch((e) => toast(e.message));
+  return el('div', { class: 'panel' }, el('h2', {}, T.agTitle), el('p', { class: 'soft' }, T.agText), list,
+    el('div', {}, el('a', { href: guide(), rel: 'noopener', target: '_blank' }, T.agGuide)));
+}
+
+/** Approving a computer that shows `code`. */
+async function connectPage(me, code) {
+  const ask = await api('GET', `/connect/${code}`);
+  if (!me.alive) return;
+  const ready = rail.data.filter((i) => i.state.status === 'connected');
+  const head = [el('h1', {}, T.coTitle), el('p', { class: 'code' }, code), el('p', {}, T.coName(ask.name)), el('p', { class: 'soft' }, T.coCheck)];
+  if (!ready.length) {
+    const next = rail.data.length ? [`#/n/${rail.data[0].id}`, T.tabs.link] : ['#/new', T.add];
+    sheet(back(), el('div', { class: 'panel' }, head, el('p', { class: 'error' }, T.coNeed), el('div', {}, el('a', { class: 'button', href: next[0] }, next[1]))));
+    return;
+  }
+  const which = el('select', {}, ready.map((i) => el('option', { value: i.id }, [i.name, phone(i.state)].filter(Boolean).join(', '))));
+  const tel = el('input', { type: 'tel', required: true, autocomplete: 'tel' });
+  const perm = el('input', { type: 'checkbox' });
+  sheet(back(), el('div', { class: 'panel' }, head, form(T.coYes, async () => {
+    await api('POST', `/instances/${which.value}/agents`, { code, owners: [tel.value], permissions: perm.checked, lang });
+    sheet(back(), el('div', { class: 'panel' }, el('h1', {}, T.coDone), el('p', {}, T.coDoneText)));
+  }, field(T.coNumber, null, which), field(T.coPhone, T.coPhoneHint, tel),
+  el('div', {}, el('label', { class: 'check' }, perm, T.coPerm), el('p', { class: 'soft' }, T.coPermText)), el('p', { class: 'risk' }, T.coRisk))));
+}
+
 function moreView(base, state) {
   const on = el('input', { type: 'checkbox' });
   const text = el('textarea', { rows: 2, maxlength: 1000 });
@@ -599,8 +657,8 @@ async function numberPage(me, id) {
     tab = name;
     link = name === 'link' ? linkView(base, state) : null;
     body.replaceChildren(link ? link.node
-      : { try: () => tryView(base), hook: () => hookView(base, i), api: () => apiView(i), more: () => moreView(base, state) }[name]());
-    const names = [linked() ? 'try' : 'link', 'hook', 'api', 'more'];
+      : { try: () => tryView(base), claude: () => claudeView(base), hook: () => hookView(base, i), api: () => apiView(i), more: () => moreView(base, state) }[name]());
+    const names = [linked() ? 'try' : 'link', 'claude', 'hook', 'api', 'more'];
     tabs.replaceChildren(...names.map((n) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(n === tab),
       onclick: () => { open(n); tabs.querySelector('[aria-selected=true]').focus(); } }, T.tabs[n])));
   };
@@ -738,7 +796,9 @@ async function route() {
       document.body.dataset.view = home && rail.data.length ? 'list' : 'page';
       rail.mark();
       const id = hash.match(/^\/n\/([\w-]+)$/);
+      const connect = hash.match(/^\/connect\/([A-Za-z]{4}-?[A-Za-z]{4})$/);
       if (id) await numberPage(me, id[1]);
+      else if (connect) await connectPage(me, connect[1].toUpperCase());
       else if (hash === '/new') newPage();
       else if (hash === '/keys' && rail.account && rail.account.status !== 'unpaid') await keysPage(me);
       else if (hash === '/plan' && rail.plans.length) await planPage(me);
