@@ -114,14 +114,16 @@ Programs such as Claude Code can use a number to talk with their owner: see [the
 |---|---|---|
 | GET | `/v1/agent/me` | Who it obeys, and whether they may approve permissions |
 | POST, DELETE | `/v1/agent/sessions`, `…/{session}` | Open the conversation of a project, in a group of its own; close it |
-| GET | `/v1/agent/sessions/{session}/events` | Wait up to 25 seconds for messages and permissions |
+| GET | `/v1/agent/sessions/{session}/events` | Wait up to 25 seconds for messages, permissions and what came of drafts |
 | POST, PATCH | `/v1/agent/sessions/{session}/messages` | Write, send a file, or edit |
 | POST | `/v1/agent/sessions/{session}/reactions`, `…/typing` | React, or show typing |
 | POST | `/v1/agent/sessions/{session}/permissions` | Ask the owners whether a tool may be used |
+| POST | `/v1/agent/sessions/{session}/drafts` | Ask the owners to send a message to someone else |
 | GET | `/v1/agent/sessions/{session}/media/{msg}` | Download a file an owner sent |
 
 - Only messages from `owners`, in the agent's own groups, are delivered. If anyone else is in a group, nothing goes in or out.
 - `GET`, `DELETE /v1/instances/{id}/agents` list and revoke them.
+- An agent writes only to its owners unless you say from which number it may write to others: `PATCH /v1/instances/{id}/agents/{agent}` with `{"contactsFrom": "…"}`, or `null` to stop it. Then `POST …/drafts` with `to` (a phone number, or the name of a contact saved in that number) and `text` puts the exact message in the group. It goes out only if an owner reacts to it with 👍, or quotes it and says yes, within an hour. Each number sends up to 20 of these a day.
 
 ### A free plan for agents
 

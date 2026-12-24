@@ -10,6 +10,7 @@ pub mod billing;
 pub mod calls;
 pub mod db;
 pub mod dev;
+pub mod drafts;
 pub mod governor;
 pub mod history;
 pub mod import;

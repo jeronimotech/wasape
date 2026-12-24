@@ -3955,6 +3955,10 @@
            "es",
            "en"
           ]
+         },
+         "contactsFrom": {
+          "type": "string",
+          "description": "The number from which it may write to other people, each message approved by an owner. Without it, it cannot."
          }
         }
        }
@@ -4012,6 +4016,71 @@
       }
      }
     ],
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Let an agent write to other people, or stop it",
+    "operationId": "updateAgent",
+    "description": "An owner still approves each message. Not on the Dev plan.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "agent",
+      "in": "path",
+      "required": true,
+      "description": "An agent id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "contactsFrom"
+        ],
+        "properties": {
+         "contactsFrom": {
+          "type": [
+           "string",
+           "null"
+          ],
+          "description": "One of your numbers, or null to stop it."
+         }
+        }
+       }
+      }
+     }
+    },
     "responses": {
      "204": {
       "description": "Done"
@@ -4200,7 +4269,7 @@
     ],
     "summary": "Wait for what the owners write",
     "operationId": "getAgentEvents",
-    "description": "Answers at once if there is something, or after 25 seconds. `after` is the `seq` of the last event received. Types: message, permission.",
+    "description": "Answers at once if there is something, or after 25 seconds. `after` is the `seq` of the last event received. Types: message, permission, draft.",
     "security": [
      {
       "agent": []
@@ -4908,6 +4977,90 @@
     "responses": {
      "204": {
       "description": "Done"
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agent/sessions/{session}/drafts": {
+   "post": {
+    "tags": [
+     "Coding agents"
+    ],
+    "summary": "Ask the owners to send a message to someone else",
+    "operationId": "draftAsAgent",
+    "description": "Nothing goes out unless an owner reacts to the question with 👍, or quotes it and says yes, within an hour. What came of it is a `draft` event with `draftId`, `to` and `status`: sent, denied or failed. Up to 20 a day from each number.",
+    "security": [
+     {
+      "agent": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session",
+      "in": "path",
+      "required": true,
+      "description": "A session of this agent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "to",
+         "text"
+        ],
+        "properties": {
+         "to": {
+          "type": "string",
+          "description": "A phone number with its country code, or the name of a contact saved in the number that sends. It must match only one."
+         },
+         "phoneEnding": {
+          "type": "string",
+          "description": "The last four digits, to tell apart contacts with the same name."
+         },
+         "text": {
+          "type": "string",
+          "description": "Up to 2,000 characters."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Waiting for an owner",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "to": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
      },
      "default": {
       "description": "An error.",

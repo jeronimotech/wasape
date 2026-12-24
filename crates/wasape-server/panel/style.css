@@ -152,6 +152,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: .8rem 0; width: 100%;
 /* Claude Code: a computer, its projects, and the code that connects it. */
 .code { font: 700 clamp(2.2rem, 11vw, 3.6rem)/1 var(--mono); letter-spacing: .04em; color: var(--violet); }
 .talks { list-style: none; margin: .7rem 0 0; padding: 0; display: grid; gap: .35rem; }
+.keys .talks + div { margin-top: 1rem; }
 .keys .talks li { display: block; border: 0; padding: 0 0 0 1.3rem; position: relative; color: var(--ink-2); }
 .talks li::before { content: ""; position: absolute; left: 0; top: .45em; width: .7rem; height: .7rem; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line); }
 .talks .on::before { background: var(--amber); box-shadow: none; }

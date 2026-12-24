@@ -3,7 +3,7 @@ path: guides/claude-code
 title: Control Claude Code from WhatsApp
 short: Claude Code on WhatsApp
 description: Talk to Claude Code from your phone with an open-source plugin: a WhatsApp group for each project, permissions approved with a thumbs up, photos and files. Set up in ten minutes.
-checked: We used it with a real number and Claude Code 2.1.355 on macOS: messages, a permission approved from the phone, and a photo. We have not tried it on Windows or Linux.
+checked: We used it with a real number and Claude Code 2.1.355 on macOS: messages, a permission approved from the phone, and a photo. We have not tried it on Windows or Linux. Messages to other people pass our automatic tests, but we have not used them with real numbers yet.
 ---
 Claude Code works on your computer, and you talk to it from WhatsApp: ask for something, answer its questions, approve what it wants to run, and get the result on your phone.
 
@@ -70,11 +70,25 @@ Sending you a message is also using a tool. Allow it once in `~/.claude/settings
     "allow": [
       "mcp__plugin_wasape_whatsapp__reply",
       "mcp__plugin_wasape_whatsapp__react",
-      "mcp__plugin_wasape_whatsapp__edit_message"
+      "mcp__plugin_wasape_whatsapp__edit_message",
+      "mcp__plugin_wasape_whatsapp__message_contact"
     ]
   }
 }
 ```
+
+The last one is for writing to other people. Allowing it here sends nothing: each message waits for your 👍 on WhatsApp.
+
+## Have Claude write to other people
+
+Ask it: "tell Ana the meeting moved to 4". Claude writes the message, and the draft reaches you in the group with the recipient and the exact text. With 👍 it goes out as it is; with 👎 it is discarded. To change something, say so and you get another one.
+
+It is off at first, and not part of the Dev plan. Turn it on in the panel, in the number's **Claude Code** tab, and choose which number the messages go out from. That is the number people will see: if they should come from you, connect your own WhatsApp to wasape and choose it there.
+
+- **Nothing goes out without you.** The server only takes your reaction to the draft, or a quote of it that says "yes", within an hour.
+- **One person at a time**, and up to 20 messages a day from each number. It is not for campaigns.
+- **By phone or by name.** The name has to be saved in the contacts of the number that sends. If several are alike, Claude sees those names and the last four digits, to ask you which one.
+- **Text only, and one way.** Claude does not see what they answer: replies reach that number's WhatsApp.
 
 ## Several projects at once
 
@@ -85,7 +99,7 @@ If you write to a project that is not open, wasape answers that nobody is listen
 ## How it protects you
 
 - **Only your phone.** Even if someone else gets into the group, they are not heard. And while they are there, nothing goes in or out.
-- **A key that opens only this.** Your computer cannot see the number's other chats. If you lose it, disconnect it in the panel, in the number's **Claude Code** tab.
+- **A key that opens only this.** Your computer cannot see the number's other chats. Only if you let it write to other people can it look up a contact by name. If you lose it, disconnect it in the panel, in the number's **Claude Code** tab.
 - **Each permission counts once**, for one request, for an hour.
 
 **What it does not cover:** whoever has your unlocked WhatsApp can give Claude orders. Turn on two-step verification in WhatsApp, and if you work with something delicate, connect without permissions from the phone. The wasape server also reads these conversations to deliver them: if you would rather trust nobody, [run it yourself](/guides/).

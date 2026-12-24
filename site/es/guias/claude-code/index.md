@@ -67,11 +67,25 @@ Mandarte un mensaje también es usar una herramienta. Permítelo una sola vez en
     "allow": [
       "mcp__plugin_wasape_whatsapp__reply",
       "mcp__plugin_wasape_whatsapp__react",
-      "mcp__plugin_wasape_whatsapp__edit_message"
+      "mcp__plugin_wasape_whatsapp__edit_message",
+      "mcp__plugin_wasape_whatsapp__message_contact"
     ]
   }
 }
 ```
+
+La última es para escribirles a otras personas. Permitirla aquí no envía nada: cada mensaje espera tu 👍 en WhatsApp.
+
+## Que Claude les escriba a otras personas
+
+Pídele «escríbele a Ana que la reunión pasó a las 4». Claude redacta, y en el grupo te llega el borrador con el destinatario y el texto exacto. Con 👍 sale tal cual; con 👎 se descarta. Si quieres cambiar algo, díselo y te manda otro.
+
+Viene apagado y no está en el plan Dev. Actívalo en el panel, en la pestaña **Claude Code** del número, y elige desde qué número saldrán. Quien reciba el mensaje verá ese número: si quieres que lo reciba de ti, conecta tu propio WhatsApp a wasape y elígelo ahí.
+
+- **Nada sale sin ti.** El servidor solo acepta tu reacción al borrador, o que lo cites y respondas «sí», durante una hora.
+- **De a una persona**, y hasta 20 mensajes al día por número. No sirve para campañas.
+- **Por teléfono o por nombre.** El nombre tiene que estar guardado en los contactos del número que envía. Si hay varios parecidos, Claude ve esos nombres y los últimos cuatro dígitos para preguntarte cuál es.
+- **Solo texto, y solo de ida.** Claude no ve lo que te respondan: la respuesta llega al WhatsApp de ese número.
 
 ## Varios proyectos al tiempo
 
@@ -82,7 +96,7 @@ Si le escribes a un proyecto que no está abierto, wasape te responde que nadie 
 ## Cómo te protege
 
 - **Solo tu teléfono.** Aunque alguien más entre al grupo, no se le hace caso. Y mientras esté ahí, nada entra ni sale.
-- **Una llave que solo abre esto.** Tu computador no puede ver los demás chats del número. Si lo pierdes, desconéctalo en el panel, en la pestaña **Claude Code** del número.
+- **Una llave que solo abre esto.** Tu computador no puede ver los demás chats del número. Solo si le permites escribir a otras personas, puede buscar un contacto por su nombre. Si lo pierdes, desconéctalo en el panel, en la pestaña **Claude Code** del número.
 - **Cada permiso vale una vez**, para una petición, durante una hora.
 
 **Lo que no cubre:** quien tenga tu WhatsApp desbloqueado puede darle órdenes a Claude. Activa la verificación en dos pasos de WhatsApp y, si trabajas con algo delicado, conéctate sin permisos desde el teléfono. El servidor de wasape también lee estas conversaciones para entregarlas: si prefieres no confiar en nadie, [córrelo tú](https://wasape.com/es/guias/).
@@ -101,4 +115,4 @@ Un número, un computador, un teléfono, tres proyectos y 1.500 mensajes al mes.
 
 ---
 
-Cómo comprobamos esto: Lo usamos con un número real y Claude Code 2.1.355 en macOS: mensajes, un permiso aprobado desde el teléfono y una foto. No lo hemos probado en Windows ni en Linux.
+Cómo comprobamos esto: Lo usamos con un número real y Claude Code 2.1.355 en macOS: mensajes, un permiso aprobado desde el teléfono y una foto. No lo hemos probado en Windows ni en Linux. Los mensajes a otras personas pasan nuestras pruebas automáticas, pero aún no los hemos usado con números reales.

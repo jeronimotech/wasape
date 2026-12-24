@@ -216,7 +216,7 @@ pub fn bell(session: &str) -> Arc<Notify> {
     bells.entry(session.to_owned()).or_default().clone()
 }
 
-async fn emit(pool: &Pool, session: &str, event: &Value) -> Result<()> {
+pub(crate) async fn emit(pool: &Pool, session: &str, event: &Value) -> Result<()> {
     query("INSERT INTO agent_events (session_id, payload, created_at) VALUES (?, ?, ?)")
         .bind(session)
         .bind(vault::seal(&event.to_string()))
@@ -339,6 +339,20 @@ async fn of_chat(pool: &Pool, instance: &str, chat: &str) -> Result<Option<(Agen
     }))
 }
 
+/// A session with its agent.
+pub(crate) async fn with_session(pool: &Pool, id: &str) -> Result<Option<(Agent, Session)>> {
+    let at: Option<(String, String)> = query_as(
+        "SELECT g.instance_id, s.chat FROM agent_sessions s JOIN agents g ON g.id = s.agent_id WHERE s.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    match at {
+        Some((instance, chat)) => of_chat(pool, &instance, &chat).await,
+        None => Ok(None),
+    }
+}
+
 /// Hands a message to the agent of its chat, if an owner sent it.
 pub async fn on_message(pool: &Pool, instance: &str, m: &IncomingMessage) -> Result<()> {
     if !m.chat.ends_with("@g.us") {
@@ -367,6 +381,12 @@ pub async fn on_message(pool: &Pool, instance: &str, m: &IncomingMessage) -> Res
         _ => None,
     };
     if let Some((allow, column, value)) = verdict {
+        // About a message to someone else: only on the question itself.
+        if column == "message_id"
+            && crate::drafts::answer(pool, &agent, &session, &value, allow).await?
+        {
+            return Ok(());
+        }
         if agent.permissions {
             if let Some(request) = answer(pool, &session.id, column, &value).await? {
                 let behavior = if allow { "allow" } else { "deny" };

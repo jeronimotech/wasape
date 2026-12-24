@@ -34,6 +34,7 @@ const TABLES: &[&str] = &[
     "agents",
     "agent_sessions",
     "agent_prompts",
+    "agent_drafts",
 ];
 
 /// Copies the database at `path`, all or nothing. Does nothing if the

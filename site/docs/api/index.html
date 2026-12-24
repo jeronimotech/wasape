@@ -300,7 +300,7 @@ cargo run -p wasape-server</code></pre>
 <tr>
 <td>GET</td>
 <td><code>/v1/agent/sessions/{session}/events</code></td>
-<td>Wait up to 25 seconds for messages and permissions</td>
+<td>Wait up to 25 seconds for messages, permissions and what came of drafts</td>
 </tr>
 <tr>
 <td>POST, PATCH</td>
@@ -318,6 +318,11 @@ cargo run -p wasape-server</code></pre>
 <td>Ask the owners whether a tool may be used</td>
 </tr>
 <tr>
+<td>POST</td>
+<td><code>/v1/agent/sessions/{session}/drafts</code></td>
+<td>Ask the owners to send a message to someone else</td>
+</tr>
+<tr>
 <td>GET</td>
 <td><code>/v1/agent/sessions/{session}/media/{msg}</code></td>
 <td>Download a file an owner sent</td>
@@ -327,6 +332,7 @@ cargo run -p wasape-server</code></pre>
 <ul>
 <li>Only messages from <code>owners</code>, in the agent's own groups, are delivered. If anyone else is in a group, nothing goes in or out.</li>
 <li><code>GET</code>, <code>DELETE /v1/instances/{id}/agents</code> list and revoke them.</li>
+<li>An agent writes only to its owners unless you say from which number it may write to others: <code>PATCH /v1/instances/{id}/agents/{agent}</code> with <code>{&quot;contactsFrom&quot;: &quot;…&quot;}</code>, or <code>null</code> to stop it. Then <code>POST …/drafts</code> with <code>to</code> (a phone number, or the name of a contact saved in that number) and <code>text</code> puts the exact message in the group. It goes out only if an owner reacts to it with 👍, or quotes it and says yes, within an hour. Each number sends up to 20 of these a day.</li>
 </ul>
 <h3 id="a-free-plan-for-agents">A free plan for agents</h3>
 <p><code>WASAPE_DEV_SEATS=100</code> lets that many people open an account without an invitation, only to talk with their coding agent. It needs <a href="#emails">emails</a>, because the way in is a link sent to an address.</p>

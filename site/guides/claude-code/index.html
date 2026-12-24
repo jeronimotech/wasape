@@ -53,7 +53,7 @@
 <main id="main">
 <div class="wrap doc">
   <aside>
-    <details><summary>On this page</summary><ul><li><a href="#what-you-need">What you need</a></li><li><a href="#install-the-plugin">Install the plugin</a></li><li><a href="#connect-your-computer">Connect your computer</a></li><li><a href="#start-claude-code-with-whatsapp">Start Claude Code with WhatsApp</a></li><li><a href="#so-that-it-does-not-ask-before-each-answer">So that it does not ask before each answer</a></li><li><a href="#several-projects-at-once">Several projects at once</a></li><li><a href="#how-it-protects-you">How it protects you</a></li><li><a href="#what-the-free-plan-includes">What the free plan includes</a></li><li><a href="#if-something-does-not-work">If something does not work</a></li></ul></details>
+    <details><summary>On this page</summary><ul><li><a href="#what-you-need">What you need</a></li><li><a href="#install-the-plugin">Install the plugin</a></li><li><a href="#connect-your-computer">Connect your computer</a></li><li><a href="#start-claude-code-with-whatsapp">Start Claude Code with WhatsApp</a></li><li><a href="#so-that-it-does-not-ask-before-each-answer">So that it does not ask before each answer</a></li><li><a href="#have-claude-write-to-other-people">Have Claude write to other people</a></li><li><a href="#several-projects-at-once">Several projects at once</a></li><li><a href="#how-it-protects-you">How it protects you</a></li><li><a href="#what-the-free-plan-includes">What the free plan includes</a></li><li><a href="#if-something-does-not-work">If something does not work</a></li></ul></details>
   </aside>
   <article>
     <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li><li><a href="/guides/">Deploy wasape</a></li></ol></nav>
@@ -98,17 +98,28 @@
     &quot;allow&quot;: [
       &quot;mcp__plugin_wasape_whatsapp__reply&quot;,
       &quot;mcp__plugin_wasape_whatsapp__react&quot;,
-      &quot;mcp__plugin_wasape_whatsapp__edit_message&quot;
+      &quot;mcp__plugin_wasape_whatsapp__edit_message&quot;,
+      &quot;mcp__plugin_wasape_whatsapp__message_contact&quot;
     ]
   }
 }</code></pre>
+<p>The last one is for writing to other people. Allowing it here sends nothing: each message waits for your 👍 on WhatsApp.</p>
+<h2 id="have-claude-write-to-other-people">Have Claude write to other people</h2>
+<p>Ask it: &quot;tell Ana the meeting moved to 4&quot;. Claude writes the message, and the draft reaches you in the group with the recipient and the exact text. With 👍 it goes out as it is; with 👎 it is discarded. To change something, say so and you get another one.</p>
+<p>It is off at first, and not part of the Dev plan. Turn it on in the panel, in the number's <strong>Claude Code</strong> tab, and choose which number the messages go out from. That is the number people will see: if they should come from you, connect your own WhatsApp to wasape and choose it there.</p>
+<ul>
+<li><strong>Nothing goes out without you.</strong> The server only takes your reaction to the draft, or a quote of it that says &quot;yes&quot;, within an hour.</li>
+<li><strong>One person at a time</strong>, and up to 20 messages a day from each number. It is not for campaigns.</li>
+<li><strong>By phone or by name.</strong> The name has to be saved in the contacts of the number that sends. If several are alike, Claude sees those names and the last four digits, to ask you which one.</li>
+<li><strong>Text only, and one way.</strong> Claude does not see what they answer: replies reach that number's WhatsApp.</li>
+</ul>
 <h2 id="several-projects-at-once">Several projects at once</h2>
 <p>Open a terminal in each folder and start Claude Code in all of them. Each one has its own group, and always the same one: when you come back tomorrow, the conversation is still there. If you open the same folder twice, the second gets another group.</p>
 <p>If you write to a project that is not open, wasape answers that nobody is listening. That message is not saved for later, so that Claude does not act on old orders.</p>
 <h2 id="how-it-protects-you">How it protects you</h2>
 <ul>
 <li><strong>Only your phone.</strong> Even if someone else gets into the group, they are not heard. And while they are there, nothing goes in or out.</li>
-<li><strong>A key that opens only this.</strong> Your computer cannot see the number's other chats. If you lose it, disconnect it in the panel, in the number's <strong>Claude Code</strong> tab.</li>
+<li><strong>A key that opens only this.</strong> Your computer cannot see the number's other chats. Only if you let it write to other people can it look up a contact by name. If you lose it, disconnect it in the panel, in the number's <strong>Claude Code</strong> tab.</li>
 <li><strong>Each permission counts once</strong>, for one request, for an hour.</li>
 </ul>
 <p><strong>What it does not cover:</strong> whoever has your unlocked WhatsApp can give Claude orders. Turn on two-step verification in WhatsApp, and if you work with something delicate, connect without permissions from the phone. The wasape server also reads these conversations to deliver them: if you would rather trust nobody, <a href="/guides/">run it yourself</a>.</p>
@@ -123,7 +134,7 @@
 <li><strong>It says nobody is listening:</strong> Claude Code is not open in that folder, or was started without the option in step 3.</li>
 </ul>
 
-    <p class="checked"><strong>How we checked this.</strong> We used it with a real number and Claude Code 2.1.355 on macOS: messages, a permission approved from the phone, and a photo. We have not tried it on Windows or Linux.</p>
+    <p class="checked"><strong>How we checked this.</strong> We used it with a real number and Claude Code 2.1.355 on macOS: messages, a permission approved from the phone, and a photo. We have not tried it on Windows or Linux. Messages to other people pass our automatic tests, but we have not used them with real numbers yet.</p>
     <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/guides/claude-code/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/claude-code.md">Suggest a change</a>.</p>
   </article>
 </div>

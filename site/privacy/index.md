@@ -2,7 +2,7 @@
 
 > What personal data JERONIMO S.A.S. handles in wasape cloud and wasape.com, what for, where it is kept, for how long, and how to exercise your rights.
 
-In force since December 22, 2026. It applies to wasape.com and wasape cloud. If you run wasape on your own server, we receive none of your data. This is a translation: if it differs from [the Spanish version](https://wasape.com/es/privacidad/), the Spanish one prevails.
+In force since December 23, 2026. It applies to wasape.com and wasape cloud. If you run wasape on your own server, we receive none of your data. This is a translation: if it differs from [the Spanish version](https://wasape.com/es/privacidad/), the Spanish one prevails.
 
 ## 1. Who handles the data
 
@@ -24,6 +24,8 @@ In force since December 22, 2026. It applies to wasape.com and wasape cloud. If 
 | Log of incoming calls: who, when and the outcome | Without encryption of its own |
 
 **On the Dev plan** we only handle what is said in your agent's groups. The number's other chats, contacts, calls and history are not read or stored.
+
+**If you let your agent write to other people**, we keep each draft encrypted until you decide. When the agent looks someone up by name, your computer receives the saved names that match and the last four digits of their numbers. It is off at first.
 
 We do not copy the files a customer receives: they are downloaded from WhatsApp when the customer asks for them.
 

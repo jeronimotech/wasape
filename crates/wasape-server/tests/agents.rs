@@ -13,7 +13,9 @@ use wasape_engine::{GroupChange, GroupUpdate, IncomingMessage};
 use wasape_server::agents;
 use wasape_server::api::{self, AppState};
 use wasape_server::db::{now, query, query_as, test_pool, Pool};
+use wasape_server::drafts::{self, Refused};
 use wasape_server::instances::Manager;
+use wasape_server::vault::Text;
 
 const KEY: &str = "test-key-0123456789";
 const CHAT: &str = "120363000000000001@g.us";
@@ -475,4 +477,288 @@ async fn connecting_a_computer() {
         "wag_new"
     );
     assert_eq!(t.call("POST", "/connect/key", "", poll).await.0, 404);
+}
+
+/// An agent that may write to other people from another number of the same
+/// account, and that number's contacts.
+async fn with_contacts() -> T {
+    let t = T::new().await;
+    agents::take(&t.pool, "a", "p", "h").await.unwrap();
+    let (s, _) = t
+        .call(
+            "PATCH",
+            "/v1/instances/i/agents/a",
+            KEY,
+            json!({"contactsFrom": "j"}),
+        )
+        .await;
+    assert_eq!(s, 204);
+    t.sql("INSERT INTO contacts (instance_id, jid, full_name, push_name, updated_at) VALUES
+        ('j', '573001111234@s.whatsapp.net', 'Ana Pérez', NULL, 0), ('j', '573002225678@s.whatsapp.net', 'Ana Ruiz', NULL, 0),
+        ('j', '573003339999@s.whatsapp.net', 'José Ñuñez', NULL, 0), ('j', '573004440000@s.whatsapp.net', NULL, 'Mamá', 0),
+        ('i', '573005550000@s.whatsapp.net', 'Zoila', NULL, 0)").await;
+    query("INSERT INTO leases (instance_id, node, expires_at, state) VALUES ('j', 'x', ?, ?)")
+        .bind(now() + 1000)
+        .bind(
+            json!({"status": "connected", "jid": "573009990000:2@s.whatsapp.net", "lid": "5@lid"})
+                .to_string(),
+        )
+        .execute(&t.pool)
+        .await
+        .unwrap();
+    t
+}
+
+impl T {
+    /// Asks, and returns the id of the question.
+    async fn draft(&self, to: &str, text: &str) -> Result<String, Refused> {
+        let agent = agents::by_key(&self.pool, "wag_a").await.unwrap().unwrap();
+        let session = agents::get_session(&self.pool, "a", "s")
+            .await
+            .unwrap()
+            .unwrap();
+        let to = drafts::find(&self.pool, "j", to, None).await.unwrap()?;
+        let id = drafts::ask(&self.pool, &agent, &session, &to, None, text)
+            .await
+            .unwrap()?;
+        let (m,): (String,) = query_as("SELECT message_id FROM agent_drafts WHERE id = ?")
+            .bind(&id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+        query("UPDATE messages_out SET status = 'sent' WHERE id = ?")
+            .bind(&m)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        Ok(m)
+    }
+
+    async fn react(&self, sender: &str, message: &str, emoji: &str) {
+        let id = message.to_owned();
+        self.says(sender, emoji, |m| {
+            m.kind = "reaction".into();
+            m.target = Some(wasape_engine::MessageRef {
+                id,
+                from_me: false,
+                chat: None,
+                participant: None,
+            });
+        })
+        .await;
+    }
+
+    /// What went out from the number that writes to other people.
+    async fn out(&self) -> Vec<(String, String)> {
+        let rows: Vec<(String, String, Text)> = query_as(
+            "SELECT id, chat, body FROM messages_out WHERE instance_id = 'j' ORDER BY created_at",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        rows.into_iter()
+            .map(|(_, chat, Text(b))| {
+                let b: Value = serde_json::from_str(&b).unwrap();
+                (chat, b["text"].as_str().unwrap().to_owned())
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn nothing_goes_to_others_without_an_owner() {
+    let t = with_contacts().await;
+    let q = t
+        .draft("jose nunez", "La reunión es a las 4")
+        .await
+        .unwrap();
+    let (Text(asked),): (Text,) = query_as("SELECT body FROM messages_out WHERE id = ?")
+        .bind(&q)
+        .fetch_one(&t.pool)
+        .await
+        .unwrap();
+    for part in ["José Ñuñez", "+573003339999", "> La reunión es a las 4"] {
+        assert!(asked.contains(part), "{asked}");
+    }
+    // A stranger, a yes that quotes nothing, and the agent itself.
+    t.react("77:1@lid", &q, "👍").await;
+    t.says(OWNER, "sí", |_| ()).await;
+    for (method, path, body) in [
+        ("POST", "reactions", json!({"messageId": q, "emoji": "👍"})),
+        (
+            "PATCH",
+            "messages",
+            json!({"messageId": q, "text": "¿Quieres café?"}),
+        ),
+    ] {
+        let uri = format!("/v1/agent/sessions/s/{path}");
+        assert_eq!(t.call(method, &uri, "wag_a", body).await.0, 400);
+    }
+    assert!(t.out().await.is_empty());
+    t.heard().await;
+    // The owner, once.
+    t.react(OWNER, &q, "👍").await;
+    t.react(OWNER, &q, "👍").await;
+    let sent = [(
+        "573003339999@s.whatsapp.net".to_owned(),
+        "La reunión es a las 4".to_owned(),
+    )];
+    assert_eq!(t.out().await, sent);
+    assert!(
+        t.heard().await.is_empty(),
+        "nothing is said until it is out"
+    );
+    let (id,): (String,) = query_as("SELECT id FROM messages_out WHERE instance_id = 'j'")
+        .fetch_one(&t.pool)
+        .await
+        .unwrap();
+    drafts::on_outcome(&t.pool, &id, None).await.unwrap();
+    drafts::on_outcome(&t.pool, &id, None).await.unwrap();
+    let e = t.heard().await;
+    assert_eq!(
+        (e.len(), &e[0]["type"], &e[0]["status"]),
+        (1, &json!("draft"), &json!("sent"))
+    );
+    assert_eq!(
+        t.count("SELECT COUNT(*) FROM messages_out WHERE kind = 'reaction' AND instance_id = 'i'")
+            .await,
+        1
+    );
+    // The text is not kept twice.
+    assert_eq!(
+        t.count("SELECT COUNT(*) FROM agent_drafts WHERE body <> ''")
+            .await,
+        0
+    );
+
+    // No is no, also quoting it.
+    let q = t.draft("+57 300 777 8888", "hola").await.unwrap();
+    t.says(OWNER, "no", |m| {
+        m.reply_to = Some(wasape_engine::Quote {
+            id: q.clone(),
+            sender: None,
+            text: None,
+        })
+    })
+    .await;
+    t.react(OWNER, &q, "👍").await;
+    assert_eq!(t.heard().await[0]["status"], "denied");
+    // A new version voids the one before; and an old one is not valid.
+    let old = t.draft("zzz", "x").await;
+    assert_eq!(old, Err(Refused::NoContact));
+    let one = t.draft("ana ruiz", "uno").await.unwrap();
+    let two = t.draft("ana ruiz", "dos").await.unwrap();
+    t.react(OWNER, &one, "👍").await;
+    query("UPDATE agent_drafts SET created_at = 0 WHERE message_id = ?")
+        .bind(&two)
+        .execute(&t.pool)
+        .await
+        .unwrap();
+    t.react(OWNER, &two, "👍").await;
+    assert_eq!(t.out().await, sent);
+    // Neither with a stranger in the group.
+    let q = t.draft("ana ruiz", "tres").await.unwrap();
+    t.sql("UPDATE agent_sessions SET exposed = 1 WHERE id = 's'")
+        .await;
+    t.react(OWNER, &q, "👍").await;
+    t.sql("UPDATE agent_sessions SET exposed = 0 WHERE id = 's'")
+        .await;
+    // Nor after it was turned off, even if it was asked before.
+    let off = json!({"contactsFrom": null});
+    assert_eq!(
+        t.call("PATCH", "/v1/instances/i/agents/a", KEY, off)
+            .await
+            .0,
+        204
+    );
+    t.heard().await;
+    t.react(OWNER, &q, "👍").await;
+    let e = t.heard().await;
+    assert_eq!(
+        (&e[0]["status"], &e[0]["error"]),
+        (&json!("failed"), &json!("not_allowed"))
+    );
+    assert_eq!(t.out().await, sent);
+    assert_eq!(t.draft("ana ruiz", "x").await, Err(Refused::NotAllowed));
+}
+
+#[tokio::test]
+async fn whom_an_agent_can_write_to() {
+    let t = with_contacts().await;
+    let find = |to: &'static str, end: Option<&'static str>| {
+        let pool = t.pool.clone();
+        async move {
+            drafts::find(&pool, "j", to, end)
+                .await
+                .unwrap()
+                .map(|r| r.brief())
+        }
+    };
+    assert_eq!(
+        find("ana", None).await,
+        Err(Refused::Several(vec![
+            "Ana Pérez (…1234)".into(),
+            "Ana Ruiz (…5678)".into()
+        ]))
+    );
+    assert_eq!(
+        find("ana", Some("5678")).await,
+        Ok("Ana Ruiz (…5678)".into())
+    );
+    assert_eq!(
+        find("ANA perez", None).await,
+        Ok("Ana Pérez (…1234)".into())
+    );
+    assert_eq!(
+        find("+57 300 111 1234", None).await,
+        Ok("Ana Pérez (…1234)".into())
+    );
+    // Too short, a name they gave themselves, another number's contact, and
+    // a group.
+    for to in ["an", "", "mama", "zoila", "123@g.us", "status@broadcast"] {
+        assert_eq!(find(to, None).await, Err(Refused::NoContact), "{to}");
+    }
+    // Not to itself, nor many at once, nor many a day, nor while offline.
+    assert_eq!(t.draft("573009990000", "x").await, Err(Refused::NoContact));
+    for n in 0..5 {
+        t.draft(&format!("57300000000{n}"), "x").await.unwrap();
+    }
+    assert_eq!(t.draft("573000000009", "x").await, Err(Refused::Waiting));
+    query("UPDATE agent_drafts SET status = 'sent', decided_at = ?")
+        .bind(now())
+        .execute(&t.pool)
+        .await
+        .unwrap();
+    for n in 0..15 {
+        query("INSERT INTO agent_drafts (id, session_id, sender, chat, name, body, status, created_at, decided_at) VALUES (?, 's', 'j', 'x', 'x', '', 'sent', 0, ?)")
+            .bind(format!("d{n}")).bind(now()).execute(&t.pool).await.unwrap();
+    }
+    assert_eq!(t.draft("573000000009", "x").await, Err(Refused::Limit));
+    t.sql("DELETE FROM agent_drafts").await;
+    t.sql("DELETE FROM leases").await;
+    assert_eq!(t.draft("573000000009", "x").await, Err(Refused::Offline));
+
+    // Off unless someone turns it on, and only within the account.
+    let b = json!({"to": "+573000000009", "text": "x"});
+    let (s, v) = t
+        .call("POST", "/v1/agent/sessions/y/drafts", "wag_c", b)
+        .await;
+    assert_eq!((s, &v["type"]), (403, &json!("contacts_off")));
+    t.sql("INSERT INTO accounts (id, name, plan, max_instances, monthly_messages, created_at) VALUES ('u', 'u', NULL, 1, 1, 0), ('d', 'd', 'dev', 1, 1, 0)").await;
+    let on = json!({"contactsFrom": "j"});
+    t.sql("UPDATE instances SET account_id = 'u' WHERE id = 'j'")
+        .await;
+    assert_eq!(
+        t.call("PATCH", "/v1/instances/i/agents/a", KEY, on.clone())
+            .await
+            .0,
+        400
+    );
+    assert_eq!(t.draft("573000000009", "x").await, Err(Refused::NotAllowed));
+    t.sql("UPDATE instances SET account_id = 'd'").await;
+    assert_eq!(
+        t.call("PATCH", "/v1/instances/i/agents/a", KEY, on).await.0,
+        402
+    );
+    assert_eq!(t.draft("573000000009", "x").await, Err(Refused::NotAllowed));
 }

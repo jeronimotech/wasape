@@ -715,6 +715,7 @@ async fn step(
                 json!({ "id": m.id, "chat": m.chat }),
             )
             .await?;
+            crate::drafts::on_outcome(pool, &m.id, None).await?;
             Ok(Some(Duration::from_millis(limits.gap_ms())))
         }
         Err(e) => {
@@ -745,6 +746,7 @@ async fn step(
                     json!({ "id": m.id, "chat": m.chat, "error": code, "detail": error }),
                 )
                 .await?;
+                crate::drafts::on_outcome(pool, &m.id, Some(code)).await?;
             } else {
                 let delay = 10i64 << (attempts - 1).min(6);
                 tracing::warn!(id = %m.id, attempts, "send failed, retrying in {delay} s: {error}");

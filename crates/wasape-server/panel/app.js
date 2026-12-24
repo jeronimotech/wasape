@@ -59,6 +59,7 @@ const ES = {
   agTitle: 'Claude Code por WhatsApp', agText: 'Escríbele a Claude Code desde tu teléfono. Cada proyecto tiene su propio grupo, y solo obedece a los teléfonos que autorices.',
   agNone: 'Todavía no hay computadores conectados.', agGuide: 'Cómo conectarlo', agObeys: (p) => `Obedece a ${p}`, agPerm: 'puede aprobar permisos', agNoPerm: 'los permisos se aprueban en el computador',
   agOpen: 'abierto', agShut: 'cerrado', agExposed: 'en pausa: hay alguien más en el grupo', agCut: 'Desconectar', agCutSure: 'Sí, desconectar', agCutDone: 'Computador desconectado',
+  agOthers: 'Escribirles a otras personas', agOthersNo: 'No, solo a mí', agOthersFrom: (n) => `Sí, desde ${n}`, agOthersHint: 'Claude redacta y tú apruebas cada mensaje con 👍 en el grupo. Hasta 20 al día. Quien lo recibe ve el número que elijas.', agOthersDev: 'Con un plan de pago, Claude también puede escribirles a tus contactos cuando lo apruebes.',
   coTitle: 'Conectar un computador', coCheck: 'Comprueba que este código sea el mismo que ves en tu terminal. Si tú no lo pediste, cierra esta página.', coName: (n) => `Computador: ${n}`,
   coNumber: 'Número de WhatsApp que usará Claude', coPhone: 'Tu teléfono', coPhoneHint: 'El único que Claude va a obedecer, con el indicativo del país',
   coPerm: 'Puedo aprobar permisos desde WhatsApp', coPermText: 'Sin esto, Claude te escribe por WhatsApp, pero los permisos solo se aprueban en el computador.',
@@ -136,6 +137,7 @@ const EN = {
   agTitle: 'Claude Code on WhatsApp', agText: 'Write to Claude Code from your phone. Each project has a group of its own, and it only obeys the phones you authorize.',
   agNone: 'No computers are connected yet.', agGuide: 'How to connect one', agObeys: (p) => `Obeys ${p}`, agPerm: 'can approve permissions', agNoPerm: 'permissions are approved on the computer',
   agOpen: 'open', agShut: 'closed', agExposed: 'paused: someone else is in the group', agCut: 'Disconnect', agCutSure: 'Yes, disconnect', agCutDone: 'Computer disconnected',
+  agOthers: 'Write to other people', agOthersNo: 'No, only to me', agOthersFrom: (n) => `Yes, from ${n}`, agOthersHint: 'Claude writes, and you approve each message with 👍 in the group. Up to 20 a day. Whoever gets it sees the number you choose.', agOthersDev: 'With a paid plan, Claude can also write to your contacts when you approve it.',
   coTitle: 'Connect a computer', coCheck: 'Check that this code is the one you see in your terminal. If you did not ask for it, close this page.', coName: (n) => `Computer: ${n}`,
   coNumber: 'WhatsApp number that Claude will use', coPhone: 'Your phone', coPhoneHint: 'The only one Claude will obey, with the country code',
   coPerm: 'I can approve permissions from WhatsApp', coPermText: 'Without this, Claude writes to you on WhatsApp, but permissions are only approved on the computer.',
@@ -617,21 +619,33 @@ function apiView(i) {
 
 const guide = () => `https://wasape.com/${lang === 'es' ? 'es/guias' : 'guides'}/claude-code/`;
 
+/** From which number an agent may write to other people, if any. */
+const othersSelect = (from) => el('select', {}, el('option', { value: '' }, T.agOthersNo),
+  rail.data.map((i) => el('option', { value: i.id, selected: i.id === from }, T.agOthersFrom([i.name, phone(i.state)].filter(Boolean).join(', ')))));
+
 /** Computers whose Claude Code uses this number. */
 function claudeView(base) {
   const list = el('ul', { class: 'keys' });
   const load = async () => {
     const { data } = await api('GET', `${base}/agents`);
+    const others = (a) => {
+      const from = othersSelect(a.contactsFrom);
+      from.addEventListener('change', async () => {
+        try { await api('PATCH', `${base}/agents/${a.id}`, { contactsFrom: from.value || null }); toast(T.savedMsg); } catch (e) { toast(e.message); await load(); }
+      });
+      return field(T.agOthers, T.agOthersHint, from);
+    };
     const talk = (a) => (s) => el('li', { class: s.exposed ? 'bad' : s.open ? 'on' : null }, `${s.name}, ${s.exposed ? T.agExposed : s.open ? T.agOpen : T.agShut} `,
       !s.open && el('span', { class: 'forget' }, sure(T.agForget, T.agForgetSure, async () => { await api('DELETE', `${base}/agents/${a.id}/sessions/${s.id}`); toast(T.agForgotten); await load(); })));
     list.replaceChildren(...data.map((a) => el('li', {},
       el('div', {}, el('b', {}, a.name), el('div', { class: 'soft' }, `${T.agObeys(a.owners.join(', '))}; ${a.permissions ? T.agPerm : T.agNoPerm}`),
-        a.sessions.length > 0 && el('ul', { class: 'talks' }, a.sessions.map(talk(a)))),
+        a.sessions.length > 0 && el('ul', { class: 'talks' }, a.sessions.map(talk(a))),
+        !isDev() && others(a)),
       sure(T.agCut, T.agCutSure, async () => { await api('DELETE', `${base}/agents/${a.id}`); toast(T.agCutDone); await load(); }))));
     if (!data.length) list.replaceChildren(el('li', { class: 'soft' }, T.agNone));
   };
   load().catch((e) => toast(e.message));
-  return el('div', { class: 'panel' }, el('h2', {}, T.agTitle), el('p', { class: 'soft' }, T.agText), list,
+  return el('div', { class: 'panel' }, el('h2', {}, T.agTitle), el('p', { class: 'soft' }, T.agText), list, isDev() && el('p', { class: 'soft' }, T.agOthersDev),
     el('div', {}, el('a', { href: guide(), rel: 'noopener', target: '_blank' }, T.agGuide)));
 }
 
@@ -649,11 +663,12 @@ async function connectPage(me, code) {
   const which = el('select', {}, ready.map((i) => el('option', { value: i.id }, [i.name, phone(i.state)].filter(Boolean).join(', '))));
   const tel = el('input', { type: 'tel', required: true, autocomplete: 'tel' });
   const perm = el('input', { type: 'checkbox' });
+  const from = othersSelect();
   sheet(back(), el('div', { class: 'panel' }, head, form(T.coYes, async () => {
-    await api('POST', `/instances/${which.value}/agents`, { code, owners: [tel.value], permissions: perm.checked, lang });
+    await api('POST', `/instances/${which.value}/agents`, { code, owners: [tel.value], permissions: perm.checked, lang, ...(from.value && { contactsFrom: from.value }) });
     sheet(back(), el('div', { class: 'panel' }, el('h1', {}, T.coDone), el('p', {}, T.coDoneText)));
   }, field(T.coNumber, null, which), field(T.coPhone, T.coPhoneHint, tel),
-  el('div', {}, el('label', { class: 'check' }, perm, T.coPerm), el('p', { class: 'soft' }, T.coPermText)), el('p', { class: 'risk' }, T.coRisk))));
+  el('div', {}, el('label', { class: 'check' }, perm, T.coPerm), el('p', { class: 'soft' }, T.coPermText)), !isDev() && field(T.agOthers, T.agOthersHint, from), el('p', { class: 'risk' }, T.coRisk))));
 }
 
 const isDev = () => rail.account?.plan === 'dev';

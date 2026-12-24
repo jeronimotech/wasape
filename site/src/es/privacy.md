@@ -4,7 +4,7 @@ title: Política de tratamiento de datos de wasape cloud
 short: Tratamiento de datos
 description: Qué datos personales trata JERONIMO S.A.S. en wasape cloud y wasape.com, para qué, dónde se guardan, cuánto tiempo y cómo ejercer tus derechos.
 ---
-Vigente desde el 22 de diciembre de 2026. Aplica a wasape.com y a wasape cloud. Si corres wasape en tu propio servidor, no recibimos ningún dato tuyo.
+Vigente desde el 23 de diciembre de 2026. Aplica a wasape.com y a wasape cloud. Si corres wasape en tu propio servidor, no recibimos ningún dato tuyo.
 
 ## 1. Quién trata los datos
 
@@ -26,6 +26,8 @@ Vigente desde el 22 de diciembre de 2026. Aplica a wasape.com y a wasape cloud. 
 | Registro de llamadas entrantes: quién, cuándo y resultado | Sin cifrado propio |
 
 **En el plan Dev** solo tratamos lo que se dice en los grupos de tu agente. Los demás chats, contactos, llamadas e historial del número no se leen ni se guardan.
+
+**Si permites que tu agente les escriba a otras personas**, guardamos cada borrador cifrado hasta que decidas. Cuando el agente busca a alguien por su nombre, tu computador recibe los nombres guardados que coinciden y los últimos cuatro dígitos de sus números. Viene apagado.
 
 No copiamos los archivos que recibe el cliente: se descargan de WhatsApp cuando los pide.
 

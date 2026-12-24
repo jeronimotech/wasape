@@ -78,7 +78,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/instances/{id}/agents/{agent}",
-            axum::routing::delete(agents::delete_agent),
+            axum::routing::patch(agents::update_agent).delete(agents::delete_agent),
         )
         .route(
             "/instances/{id}/agents/{agent}/sessions/{session}",
@@ -188,6 +188,7 @@ pub fn router(state: AppState) -> Router {
             "/sessions/{session}/permissions",
             post(agents::agent_permission),
         )
+        .route("/sessions/{session}/drafts", post(agents::agent_draft))
         .route("/sessions/{session}/media/{msg}", get(agents::agent_media))
         .layer(middleware::from_fn_with_state(
             state.clone(),

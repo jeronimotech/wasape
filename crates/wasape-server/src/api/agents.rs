@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::agents::{self, Agent, Owner, Session};
+use crate::drafts::{self, Refused};
 
 /// Conversations an agent may have, and may start in a day: WhatsApp looks
 /// badly on numbers that create many groups.
@@ -164,6 +165,31 @@ pub(super) struct NewAgent {
     permissions: bool,
     #[serde(default)]
     lang: String,
+    /// The number from which it may write to other people, with an owner's
+    /// approval each time. Without it, it cannot.
+    #[serde(default, rename = "contactsFrom")]
+    contacts_from: Option<String>,
+}
+
+/// A number may be lent to an agent of the same account, except on the
+/// free plan.
+async fn check_contacts_from(pool: &Pool, instance: &str, from: &str) -> ApiResult<()> {
+    if dev::is_dev(pool, instance).await? {
+        return Err(Problem::new(
+            StatusCode::PAYMENT_REQUIRED,
+            "plan_limit",
+            "on the Dev plan, Claude only writes to you",
+        ));
+    }
+    let same: Option<(i64,)> = crate::db::query_as(
+        "SELECT 1 FROM instances a JOIN instances b ON COALESCE(a.account_id, '') = COALESCE(b.account_id, '') WHERE a.id = ? AND b.id = ?",
+    )
+    .bind(instance)
+    .bind(from)
+    .fetch_optional(pool)
+    .await?;
+    same.map(|_| ())
+        .ok_or_else(|| Problem::bad_request("contactsFrom is not one of your numbers"))
 }
 
 /// Approves a program to work with this number.
@@ -191,6 +217,9 @@ pub(super) async fn approve_agent(
                 "the Dev plan is for one computer and one phone: disconnect the other first",
             ));
         }
+    }
+    if let Some(from) = &input.contacts_from {
+        check_contacts_from(&state.pool, &id, from).await?;
     }
     let client = connected_client(&state, &id).await?;
     let mut owners: Vec<Owner> = Vec::new();
@@ -235,7 +264,7 @@ pub(super) async fn approve_agent(
         )
     })?;
     crate::db::query(
-        "INSERT INTO agents (id, instance_id, name, hash, owners, permissions, lang, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO agents (id, instance_id, name, hash, owners, permissions, lang, contacts_from, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&agent)
     .bind(&id)
@@ -244,6 +273,7 @@ pub(super) async fn approve_agent(
     .bind(json!(owners).to_string())
     .bind(i64::from(input.permissions))
     .bind(if input.lang == "en" { "en" } else { "es" })
+    .bind(&input.contacts_from)
     .bind(now())
     .execute(&mut *tx)
     .await?;
@@ -260,15 +290,23 @@ pub(super) async fn list_agents(
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
     row(&state.pool, &id).await?;
-    type Row = (String, String, String, crate::db::Flag, i64, Option<i64>);
+    type Row = (
+        String,
+        String,
+        String,
+        crate::db::Flag,
+        i64,
+        Option<i64>,
+        Option<String>,
+    );
     let rows: Vec<Row> = crate::db::query_as(
-        "SELECT id, name, owners, permissions, created_at, last_seen_at FROM agents WHERE instance_id = ? ORDER BY created_at",
+        "SELECT id, name, owners, permissions, created_at, last_seen_at, contacts_from FROM agents WHERE instance_id = ? ORDER BY created_at",
     )
     .bind(&id)
     .fetch_all(&state.pool)
     .await?;
     let mut data = Vec::new();
-    for (agent, name, owners, permissions, created, seen) in rows {
+    for (agent, name, owners, permissions, created, seen, contacts_from) in rows {
         let owners: Vec<Owner> = serde_json::from_str(&owners).unwrap_or_default();
         let sessions: Vec<(String, String, i64, crate::db::Flag)> = crate::db::query_as(
             "SELECT id, name, held_until, exposed FROM agent_sessions WHERE agent_id = ? ORDER BY name",
@@ -281,6 +319,7 @@ pub(super) async fn list_agents(
             "name": name,
             "owners": owners.iter().map(|o| format!("+{}", o.phone)).collect::<Vec<_>>(),
             "permissions": permissions.0,
+            "contactsFrom": contacts_from,
             "createdAt": created,
             "lastSeenAt": seen,
             "sessions": sessions.iter().map(|(sid, n, until, exposed)| json!({
@@ -289,6 +328,45 @@ pub(super) async fn list_agents(
         }));
     }
     Ok(Json(json!({ "data": data })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct AgentChange {
+    /// `null` stops it from writing to other people.
+    contacts_from: serde_json::Value,
+}
+
+/// Changes from which number an agent may write to other people.
+pub(super) async fn update_agent(
+    AxState(state): AxState<AppState>,
+    Path((id, agent)): Path<(String, String)>,
+    Json(input): Json<AgentChange>,
+) -> ApiResult<StatusCode> {
+    let from = match &input.contacts_from {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(s) => Some(s.as_str()),
+        _ => {
+            return Err(Problem::bad_request(
+                "contactsFrom must be a number's id, or null",
+            ))
+        }
+    };
+    if let Some(from) = from {
+        check_contacts_from(&state.pool, &id, from).await?;
+    }
+    let r =
+        crate::db::query("UPDATE agents SET contacts_from = ? WHERE id = ? AND instance_id = ?")
+            .bind(from)
+            .bind(&agent)
+            .bind(&id)
+            .execute(&state.pool)
+            .await?;
+    if r.rows_affected() == 0 {
+        return Err(Problem::not_found());
+    }
+    tracing::info!(instance = %id, %agent, on = from.is_some(), "agent: writing to other people");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Cuts an agent off, at once. Its groups stay on WhatsApp.
@@ -438,14 +516,15 @@ fn is_us(client: &wasape_engine::Client, jid: &Jid) -> bool {
 pub(super) async fn agent_me(
     AxState(state): AxState<AppState>,
     Extension(agent): Extension<Agent>,
-) -> Json<serde_json::Value> {
-    Json(json!({
+) -> ApiResult<Json<serde_json::Value>> {
+    Ok(Json(json!({
+        "contacts": drafts::sender(&state.pool, &agent).await?.is_some(),
         "name": agent.name,
         "owners": agent.owners.iter().map(|o| format!("+{}", o.phone)).collect::<Vec<_>>(),
         "permissions": agent.permissions,
         "lang": if agent.es { "es" } else { "en" },
         "state": state.manager.state_json(&agent.instance).await["status"],
-    }))
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -795,6 +874,16 @@ pub(super) async fn agent_send(
     Ok((StatusCode::ACCEPTED, Json(json!({ "id": m.id }))))
 }
 
+/// Whether a message asks the owners for something.
+async fn is_question(pool: &Pool, message: &str) -> ApiResult<bool> {
+    let tool: Option<(i64,)> =
+        crate::db::query_as("SELECT 1 FROM agent_prompts WHERE message_id = ?")
+            .bind(message)
+            .fetch_optional(pool)
+            .await?;
+    Ok(tool.is_some() || drafts::is_question(pool, message).await?)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct AgentEdit {
@@ -814,12 +903,8 @@ pub(super) async fn agent_edit(
         return Err(Problem::bad_request("only our own messages can be edited"));
     }
     // A question must go on saying what was asked.
-    let asked: Option<(i64,)> =
-        crate::db::query_as("SELECT 1 FROM agent_prompts WHERE message_id = ?")
-            .bind(&input.message_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    if asked.is_some() || input.text.trim().is_empty() || input.text.len() > 65_536 {
+    let asked = is_question(&state.pool, &input.message_id).await?;
+    if asked || input.text.trim().is_empty() || input.text.len() > 65_536 {
         return Err(Problem::bad_request("that message cannot be edited so"));
     }
     let body = json!({ "key": t.key_json(), "text": input.text });
@@ -854,6 +939,10 @@ pub(super) async fn agent_react(
         return Err(Problem::bad_request("emoji must be one emoji"));
     }
     let t = in_chat(&state, &agent, &s, &input.message_id).await?;
+    // Its thumb there would look like an answer.
+    if is_question(&state.pool, &input.message_id).await? {
+        return Err(Problem::bad_request("only the owners answer that message"));
+    }
     let body = json!({ "key": t.key_json(), "emoji": input.emoji, "serverId": t.server_id });
     queue::enqueue(
         &state.pool,
@@ -926,6 +1015,92 @@ pub(super) async fn agent_permission(
     let (m, _) = queue::enqueue_text(&state.pool, &agent.instance, &chat, &text, None).await?;
     agents::store_prompt(&state.pool, &s.id, &m.id, id).await?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "id": m.id }))))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct DraftInput {
+    /// A phone number, or the name of a saved contact.
+    to: String,
+    /// The last four digits, to tell apart contacts with the same name.
+    phone_ending: Option<String>,
+    text: String,
+}
+
+/// Asks the owners whether a message to someone else may go out. What came
+/// of it is told in a `draft` event.
+pub(super) async fn agent_draft(
+    AxState(state): AxState<AppState>,
+    Extension(agent): Extension<Agent>,
+    Path(session): Path<String>,
+    Json(input): Json<DraftInput>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    let s = own(&state, &agent, &session).await?;
+    let from = drafts::sender(&state.pool, &agent)
+        .await?
+        .ok_or_else(|| refused(Refused::NotAllowed))?;
+    let to = drafts::find(&state.pool, &from, &input.to, input.phone_ending.as_deref())
+        .await?
+        .map_err(refused)?;
+    if drafts::check_text(&input.text).is_none() {
+        return Err(refused(Refused::BadText));
+    }
+    // Better to know now than after it was approved.
+    let client = connected_client(&state, &agent.instance).await?;
+    let lid = client.resolve(to.chat.clone()).await.map_err(|e| {
+        tracing::info!("agent: looking up a recipient: {e:#}");
+        Problem::bad_request(format!("{} does not seem to be on WhatsApp", to.brief()))
+    })?;
+    let id = drafts::ask(&state.pool, &agent, &s, &to, Some(&lid), &input.text)
+        .await?
+        .map_err(refused)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "id": id, "to": to.brief() })),
+    ))
+}
+
+fn refused(r: Refused) -> Problem {
+    let bad = Problem::bad_request;
+    match r {
+        Refused::NotAllowed => Problem::new(
+            StatusCode::FORBIDDEN,
+            "contacts_off",
+            "this computer may only write to its owner. The owner can change that in the panel, in the Claude Code tab of the number; it needs a paid plan or their own server",
+        ),
+        Refused::Offline => conflict(
+            "instance_not_connected",
+            "the number that would send it is not connected",
+        ),
+        Refused::BadText => bad(format!(
+            "text must be 1 to {} characters, without control characters",
+            drafts::MAX_TEXT
+        )),
+        Refused::NoContact => Problem::new(
+            StatusCode::NOT_FOUND,
+            "no_contact",
+            "nobody by that name is saved in the number that would send it: ask for the phone number, with its country code",
+        ),
+        Refused::Several(names) => conflict(
+            "several_contacts",
+            format!(
+                "several contacts match: {}. Ask which one, and give the whole name or phoneEnding",
+                names.join(", ")
+            ),
+        ),
+        Refused::Waiting => conflict(
+            "too_many_waiting",
+            "there are drafts waiting for an answer: wait for the owner to decide",
+        ),
+        Refused::Limit => Problem::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "daily_limit",
+            format!(
+                "to look after the number, {} messages a day can go to other people",
+                drafts::MAX_A_DAY
+            ),
+        ),
+    }
 }
 
 pub(super) async fn agent_media(
