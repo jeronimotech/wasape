@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import pathlib
 import re
+import sys
 import tempfile
+import time
 import urllib.request
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Collection
 
 BASE_URL = "https://web.whatsapp.com/"
 HEADERS = {
@@ -31,6 +33,8 @@ HEADERS = {
 SCRIPT_RE = re.compile(r'src="(https://static\.whatsapp\.net/rsrc\.php/[^"]+\.js)"')
 REVISION_RE = re.compile(r'"client_revision":(\d+)')
 MODULE_RE = re.compile(r'__d\("([A-Za-z0-9_.$]+)"')
+ATTEMPTS = 10
+RETRY_SECONDS = 20
 
 
 @dataclass
@@ -45,8 +49,26 @@ def _fetch(url: str) -> bytes:
         return resp.read()
 
 
-def fetch_modules(want: Callable[[str], bool]) -> Bundle:
-    """Returns the source text of every module whose name satisfies `want`."""
+def fetch_modules(want: Callable[[str], bool], expected: Collection[str] = ()) -> Bundle:
+    """Returns the source text of every module whose name satisfies `want`.
+
+    Some responses reference only part of the scripts. If a module in
+    `expected` is missing, the page is fetched again; if it never shows up,
+    this exits instead of returning a partial bundle.
+    """
+    missing: list[str] = []
+    for attempt in range(1, ATTEMPTS + 1):
+        if attempt > 1:
+            time.sleep(RETRY_SECONDS)
+        bundle = _fetch_once(want)
+        missing = sorted(set(expected) - set(bundle.modules))
+        if not missing:
+            return bundle
+        print(f"attempt {attempt}/{ATTEMPTS}: page without {len(missing)} known modules", file=sys.stderr)
+    raise SystemExit(f"modules missing in {ATTEMPTS} attempts, removed or renamed: {', '.join(missing)}")
+
+
+def _fetch_once(want: Callable[[str], bool]) -> Bundle:
     html = _fetch(BASE_URL).decode("utf-8", "replace")
     rev = REVISION_RE.search(html)
     scripts = sorted(set(SCRIPT_RE.findall(html)))

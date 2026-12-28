@@ -218,7 +218,7 @@ def parse_module(module: str, text: str) -> dict:
     return {"source_module": module, "messages": out_messages, "enums": out_enums}
 
 
-def extract() -> dict:
+def extract(expected: list[str]) -> dict:
     # For development only: WA_WEB_MODULE_DIR points at a directory of module
     # texts (one file per module name) outside the repo, to avoid re-fetching.
     local = os.environ.get("WA_WEB_MODULE_DIR")
@@ -226,7 +226,7 @@ def extract() -> dict:
         files = sorted(pathlib.Path(local).glob("*.pb"))
         bundle = Bundle(None, {f.name: f.read_text("utf-8") for f in files})
     else:
-        bundle = fetch_modules(lambda name: name.endswith(".pb"))
+        bundle = fetch_modules(lambda name: name.endswith(".pb"), expected)
     if not bundle.modules:
         sys.exit("no .pb modules found; the bundle layout changed")
     modules = {}
@@ -469,17 +469,20 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="compare with the stored IR and exit 1 on change")
     ap.add_argument("--render", action="store_true", help="only regenerate Rust from the stored IR")
+    ap.add_argument("--allow-missing", action="store_true", help="accept that WhatsApp Web removed modules we have")
     args = ap.parse_args()
 
     if args.render:
         write_rust(json.loads(IR_OUT.read_text("utf-8")))
         return
 
-    ir = extract()
+    stored = json.loads(IR_OUT.read_text("utf-8")) if IR_OUT.exists() else {}
+    known = stored.get("modules", {})
+    ir = extract([] if args.allow_missing else [m["source_module"] for m in known.values()])
     if args.check:
-        stored = json.loads(IR_OUT.read_text("utf-8")) if IR_OUT.exists() else {}
-        same = stored.get("modules") == ir["modules"]
-        print(json.dumps({"changed": not same, **ir["provenance"]}))
+        same = known == ir["modules"]
+        differ = sorted(n for n in known.keys() | ir["modules"].keys() if known.get(n) != ir["modules"].get(n))
+        print(json.dumps({"changed": not same, "modules": differ, **ir["provenance"]}))
         sys.exit(0 if same else 1)
 
     IR_OUT.parent.mkdir(parents=True, exist_ok=True)

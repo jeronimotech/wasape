@@ -41,7 +41,7 @@ VERSION_RE = re.compile(r'"use strict";var \w+=(\d+),')
 
 
 def extract() -> dict:
-    bundle = fetch_modules(lambda name: name == MODULE)
+    bundle = fetch_modules(lambda name: name == MODULE, [MODULE])
     module = bundle.modules.get(MODULE)
     if module is None:
         sys.exit(f"module {MODULE} not found")
