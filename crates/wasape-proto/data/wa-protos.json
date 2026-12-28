@@ -5923,6 +5923,23 @@
        "number": 2,
        "type": "BYTES",
        "flags": []
+      },
+      {
+       "name": "pqPairingCiphertext",
+       "number": 5,
+       "type": "BYTES",
+       "flags": []
+      },
+      {
+       "name": "pairingSuite",
+       "number": 6,
+       "type": "ENUM",
+       "flags": [],
+       "ref": {
+        "kind": "enum",
+        "module": "AICommon",
+        "name": "WasaPairingSuite"
+       }
       }
      ],
      "oneofs": {},
@@ -8483,6 +8500,110 @@
      ],
      "oneofs": {},
      "defaults": {}
+    },
+    {
+     "name": "WasaPairingConfirm",
+     "fields": [
+      {
+       "name": "pairingSuite",
+       "number": 1,
+       "type": "ENUM",
+       "flags": [],
+       "ref": {
+        "kind": "enum",
+        "module": "AICommon",
+        "name": "WasaPairingSuite"
+       }
+      },
+      {
+       "name": "pairingRoutingToken",
+       "number": 2,
+       "type": "STRING",
+       "flags": []
+      },
+      {
+       "name": "offerDigest",
+       "number": 3,
+       "type": "BYTES",
+       "flags": []
+      },
+      {
+       "name": "confirmTag",
+       "number": 4,
+       "type": "BYTES",
+       "flags": []
+      }
+     ],
+     "oneofs": {},
+     "defaults": {}
+    },
+    {
+     "name": "WasaPairingOffer",
+     "fields": [
+      {
+       "name": "version",
+       "number": 1,
+       "type": "UINT32",
+       "flags": []
+      },
+      {
+       "name": "pairingRoutingToken",
+       "number": 2,
+       "type": "STRING",
+       "flags": []
+      },
+      {
+       "name": "suites",
+       "number": 3,
+       "type": "MESSAGE",
+       "flags": [
+        "REPEATED"
+       ],
+       "ref": {
+        "kind": "message",
+        "module": "AICommon",
+        "name": "WasaPairingSuiteOffer"
+       }
+      }
+     ],
+     "oneofs": {},
+     "defaults": {}
+    },
+    {
+     "name": "WasaPairingSuiteOffer",
+     "fields": [
+      {
+       "name": "suite",
+       "number": 1,
+       "type": "ENUM",
+       "flags": [],
+       "ref": {
+        "kind": "enum",
+        "module": "AICommon",
+        "name": "WasaPairingSuite"
+       }
+      },
+      {
+       "name": "classicalPublicKey",
+       "number": 2,
+       "type": "BYTES",
+       "flags": []
+      },
+      {
+       "name": "pqPublicKey",
+       "number": 3,
+       "type": "BYTES",
+       "flags": []
+      },
+      {
+       "name": "pqKeyHash",
+       "number": 4,
+       "type": "BYTES",
+       "flags": []
+      }
+     ],
+     "oneofs": {},
+     "defaults": {}
     }
    ],
    "enums": [
@@ -8634,7 +8755,8 @@
       "AI_MUSE_WALLET_SETUP_UR_ENABLED": 98,
       "AI_MUSE_WALLET_SETUP_ADD_CARD_ENABLED": 99,
       "AI_MUSE_CONNECTOR_RECONNECT_CARD_ENABLED": 100,
-      "HATCH_SECURE_CREDENTIAL_PROVIDERS_ENABLED": 101
+      "HATCH_SECURE_CREDENTIAL_PROVIDERS_ENABLED": 101,
+      "AI_MUSE_WALLET_CHECKOUT_APPROVAL_ENABLED": 102
      }
     },
     {
@@ -8927,7 +9049,8 @@
       "WA_TEE_BOT_MSG": 2,
       "P2P_PILLS": 3,
       "WA_WAFFLE": 4,
-      "WA_FEATURE_PKI": 5
+      "WA_FEATURE_PKI": 5,
+      "WA_CAPI_CARD": 6
      }
     },
     {
@@ -8945,6 +9068,20 @@
      "values": {
       "UNKNOWN_TYPE": 0,
       "NY_AI_SAFETY_DISCLAIMER": 1
+     }
+    },
+    {
+     "name": "WasaPairingSuite",
+     "values": {
+      "WASA_PAIRING_SUITE_UNSPECIFIED": 0,
+      "WASA_PAIRING_SUITE_X25519": 1,
+      "WASA_PAIRING_SUITE_P384": 2,
+      "WASA_PAIRING_SUITE_MLKEM_768": 3,
+      "WASA_PAIRING_SUITE_MLKEM_1024": 4,
+      "WASA_PAIRING_SUITE_XWING_MLKEM768_X25519": 5,
+      "WASA_PAIRING_SUITE_MLKEM1024_P384": 6,
+      "WASA_PAIRING_SUITE_MLKEM768_P384": 7,
+      "WASA_PAIRING_SUITE_MLKEM1024_X25519": 8
      }
     }
    ]
@@ -12116,6 +12253,12 @@
        "number": 1,
        "type": "STRING",
        "flags": []
+      },
+      {
+       "name": "originalMessageId",
+       "number": 2,
+       "type": "STRING",
+       "flags": []
       }
      ],
      "oneofs": {},
@@ -14797,6 +14940,17 @@
         "module": "E2E",
         "name": "Message$UpiQrImageMessage"
        }
+      },
+      {
+       "name": "forwardedInteractiveA2UiMessage",
+       "number": 144,
+       "type": "MESSAGE",
+       "flags": [],
+       "ref": {
+        "kind": "message",
+        "module": "E2E",
+        "name": "Message$FutureProofMessage"
+       }
       }
      ],
      "oneofs": {},
@@ -15505,6 +15659,17 @@
         "module": "E2E",
         "name": "Message$Call$ReasonForCalling"
        }
+      },
+      {
+       "name": "serviceCallContext",
+       "number": 14,
+       "type": "MESSAGE",
+       "flags": [],
+       "ref": {
+        "kind": "message",
+        "module": "E2E",
+        "name": "Message$Call$ServiceCallContext"
+       }
       }
      ],
      "oneofs": {},
@@ -15528,6 +15693,37 @@
       {
        "name": "reason",
        "number": 3,
+       "type": "STRING",
+       "flags": []
+      }
+     ],
+     "oneofs": {},
+     "defaults": {}
+    },
+    {
+     "name": "Message$Call$ServiceCallContext",
+     "fields": [
+      {
+       "name": "version",
+       "number": 1,
+       "type": "UINT32",
+       "flags": []
+      },
+      {
+       "name": "businessLid",
+       "number": 2,
+       "type": "STRING",
+       "flags": []
+      },
+      {
+       "name": "callerDeviceJid",
+       "number": 3,
+       "type": "STRING",
+       "flags": []
+      },
+      {
+       "name": "nativeCallId",
+       "number": 4,
        "type": "STRING",
        "flags": []
       }
@@ -16527,6 +16723,17 @@
         "kind": "enum",
         "module": "E2E",
         "name": "Message$EventInviteMessage$EventStatus"
+       }
+      },
+      {
+       "name": "coverImageOrigin",
+       "number": 14,
+       "type": "ENUM",
+       "flags": [],
+       "ref": {
+        "kind": "enum",
+        "module": "E2E",
+        "name": "Message$EventInviteMessage$CoverImageOrigin"
        }
       }
      ],
@@ -17867,7 +18074,7 @@
      "oneofs": {},
      "defaults": {
       "messageVersion": 1,
-      "carouselCardType": "A.HSCROLL_CARDS"
+      "carouselCardType": "F.HSCROLL_CARDS"
      }
     },
     {
@@ -18189,7 +18396,7 @@
      ],
      "oneofs": {},
      "defaults": {
-      "format": "w.DEFAULT"
+      "format": "A.DEFAULT"
      }
     },
     {
@@ -21843,6 +22050,17 @@
         "module": "E2E",
         "name": "Message$CompanionRecoveryKeyDistribution"
        }
+      },
+      {
+       "name": "wasaPairingConfirm",
+       "number": 45,
+       "type": "MESSAGE",
+       "flags": [],
+       "ref": {
+        "kind": "message",
+        "module": "AICommon",
+        "name": "WasaPairingConfirm"
+       }
       }
      ],
      "oneofs": {},
@@ -24815,6 +25033,15 @@
      }
     },
     {
+     "name": "Message$EventInviteMessage$CoverImageOrigin",
+     "values": {
+      "COVER_IMAGE_ORIGIN_UNKNOWN": 0,
+      "COVER_IMAGE_ORIGIN_USER_IMAGE": 1,
+      "COVER_IMAGE_ORIGIN_AI_GENERATED": 2,
+      "COVER_IMAGE_ORIGIN_PRESET_LIBRARY": 3
+     }
+    },
+    {
      "name": "Message$EventInviteMessage$EventStatus",
      "values": {
       "UNKNOWN": 0,
@@ -25204,7 +25431,8 @@
       "MEMBERSHIP_FORM_KEY_FINGERPRINT_VERIFICATION": 43,
       "GROUP_ROOT_KEY_SHARE": 44,
       "DRAFT_MESSAGE_SYNC": 45,
-      "COMPANION_RECOVERY_KEY_DISTRIBUTION": 46
+      "COMPANION_RECOVERY_KEY_DISTRIBUTION": 46,
+      "WASA_PAIRING_CONFIRM": 47
      }
     },
     {
@@ -25544,6 +25772,59 @@
        "number": 2,
        "type": "STRING",
        "flags": []
+      }
+     ],
+     "oneofs": {},
+     "defaults": {}
+    },
+    {
+     "name": "ChatModeFutureProofRecord",
+     "fields": [
+      {
+       "name": "fpVersion",
+       "number": 1,
+       "type": "UINT32",
+       "flags": []
+      },
+      {
+       "name": "fpType",
+       "number": 2,
+       "type": "UINT32",
+       "flags": []
+      },
+      {
+       "name": "fpBlob",
+       "number": 3,
+       "type": "BYTES",
+       "flags": []
+      }
+     ],
+     "oneofs": {},
+     "defaults": {
+      "fpType": 1
+     }
+    },
+    {
+     "name": "ChatModeFutureProofState",
+     "fields": [
+      {
+       "name": "chatId",
+       "number": 1,
+       "type": "STRING",
+       "flags": []
+      },
+      {
+       "name": "records",
+       "number": 2,
+       "type": "MESSAGE",
+       "flags": [
+        "REPEATED"
+       ],
+       "ref": {
+        "kind": "message",
+        "module": "HistorySync",
+        "name": "ChatModeFutureProofRecord"
+       }
       }
      ],
      "oneofs": {},
@@ -26584,6 +26865,19 @@
        "number": 27,
        "type": "BYTES",
        "flags": []
+      },
+      {
+       "name": "chatModeFutureProofStates",
+       "number": 33,
+       "type": "MESSAGE",
+       "flags": [
+        "REPEATED"
+       ],
+       "ref": {
+        "kind": "message",
+        "module": "HistorySync",
+        "name": "ChatModeFutureProofState"
+       }
       }
      ],
      "oneofs": {},
@@ -33567,8 +33861,8 @@
  },
  "provenance": {
   "source": "https://web.whatsapp.com/",
-  "client_revision": 1060129402,
-  "extracted_at": "2026-12-21T01:41:30Z",
+  "client_revision": 1060937079,
+  "extracted_at": "2026-12-28T14:28:47Z",
   "tool": "tools/wa-web/protos.py"
  }
 }
