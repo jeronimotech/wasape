@@ -39,5 +39,6 @@ wasape-engine = { version = "0.0.1", path = "../wasape-engine" }
 wasape-proto = { version = "0.0.1", path = "../wasape-proto" }
 
 [dev-dependencies]
+tokio = { version = "1.55.0", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

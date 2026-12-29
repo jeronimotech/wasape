@@ -49,7 +49,7 @@
 <main id="main">
 <div class="wrap doc">
   <aside>
-    <details><summary>On this page</summary><ul><li><a href="#run-the-server">Run the server</a></li><li><a href="#pair-a-number">Pair a number</a></li><li><a href="#endpoints">Endpoints</a></li><li><a href="#reactions-replies-edits-and-deletes">Reactions, replies, edits and deletes</a></li><li><a href="#read-receipts-typing-and-presence">Read receipts, typing and presence</a></li><li><a href="#status-updates">Status updates</a></li><li><a href="#channels">Channels</a></li><li><a href="#calls">Calls</a></li><li><a href="#groups">Groups</a></li><li><a href="#media">Media</a></li><li><a href="#history">History</a></li><li><a href="#sending-queue-and-governor">Sending: queue and governor</a></li><li><a href="#webhooks">Webhooks</a></li></ul></details>
+    <details><summary>On this page</summary><ul><li><a href="#run-the-server">Run the server</a></li><li><a href="#pair-a-number">Pair a number</a></li><li><a href="#endpoints">Endpoints</a></li><li><a href="#reactions-replies-edits-and-deletes">Reactions, replies, edits and deletes</a></li><li><a href="#read-receipts-typing-and-presence">Read receipts, typing and presence</a></li><li><a href="#status-updates">Status updates</a></li><li><a href="#channels">Channels</a></li><li><a href="#calls">Calls</a></li><li><a href="#groups">Groups</a></li><li><a href="#media">Media</a></li><li><a href="#locations">Locations</a></li><li><a href="#profile-pictures">Profile pictures</a></li><li><a href="#history">History</a></li><li><a href="#sending-queue-and-governor">Sending: queue and governor</a></li><li><a href="#webhooks">Webhooks</a></li></ul></details>
   </aside>
   <article>
     <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li><li><a href="/docs/">Documentation</a></li></ol></nav>
@@ -479,6 +479,11 @@ curl -s localhost:8080/v1/instances/$ID/status -H &quot;$H&quot;</code></pre>
 </tr>
 <tr>
 <td>GET</td>
+<td><code>/v1/instances/{id}/contacts/{contact}/picture</code></td>
+<td>The address of someone's profile picture: see <a href="#profile-pictures">Profile pictures</a></td>
+</tr>
+<tr>
+<td>GET</td>
 <td><code>/v1/instances/{id}/outbox?status=&amp;limit=</code></td>
 <td>Recent outgoing messages, newest first</td>
 </tr>
@@ -582,7 +587,7 @@ curl -s localhost:8080/v1/instances/$ID/status -H &quot;$H&quot;</code></pre>
 {&quot;type&quot;: &quot;text&quot;,     &quot;to&quot;: &quot;…&quot;, &quot;text&quot;: &quot;…&quot;, &quot;replyTo&quot;: &quot;&lt;messageId&gt;&quot;}</code></pre>
 <ul>
 <li><code>&quot;emoji&quot;: &quot;&quot;</code> removes our reaction.</li>
-<li><code>replyTo</code> also works on images, videos, audio and documents.</li>
+<li><code>replyTo</code> also works on images, videos, audio, documents and locations.</li>
 <li><code>messageId</code> must be a message this instance sent or received; otherwise the reply is <code>404</code>.</li>
 <li>Only our own messages can be edited. In a group, an admin can delete anyone's message.</li>
 </ul>
@@ -760,6 +765,24 @@ encrypted, when it is sent. A voice note must be Ogg/Opus to play as one.</p>
 <p>Received media arrive in <code>message.received</code> with <code>kind</code> (<code>image</code>, <code>video</code>, <code>audio</code>, <code>ptt</code>,
 <code>document</code>, <code>sticker</code>), <code>text</code> (the caption) and <code>media</code> (<code>mimetype</code>, <code>fileName</code>,
 <code>fileLength</code>, <code>seconds</code>, and <code>url</code>, the API path that downloads and decrypts it).</p>
+<h2 id="locations">Locations</h2>
+<pre tabindex="0"><code>{&quot;type&quot;: &quot;location&quot;, &quot;to&quot;: &quot;…@g.us&quot;, &quot;latitude&quot;: 4.65, &quot;longitude&quot;: -74.05, &quot;name&quot;: &quot;Oficina&quot;, &quot;address&quot;: &quot;Cra 13 # 93-40&quot;}</code></pre>
+<ul>
+<li><code>name</code> (up to 256 characters) and <code>address</code> (up to 1024) are optional. <code>replyTo</code> and <code>idempotencyKey</code> work as in a text.</li>
+<li>Locations go to people and groups, not to channels.</li>
+</ul>
+<p>One that someone sends arrives in <code>message.received</code> with <code>kind: &quot;location&quot;</code> and <code>location</code>: <code>latitude</code>, <code>longitude</code>, <code>live</code>, and <code>name</code>, <code>address</code> and <code>url</code> when it has them. <code>live: true</code> means it is shared live: you get where it started, not the updates.</p>
+<h2 id="profile-pictures">Profile pictures</h2>
+<pre tabindex="0"><code>GET /v1/instances/{id}/contacts/{contact}/picture?type=image&amp;group=…@g.us
+{&quot;jid&quot;: &quot;…@lid&quot;, &quot;type&quot;: &quot;image&quot;, &quot;id&quot;: &quot;1797881019&quot;, &quot;url&quot;: &quot;https://pps.whatsapp.net/…&quot;}</code></pre>
+<ul>
+<li><code>contact</code> is a phone number, a <code>…@s.whatsapp.net</code> or <code>…@lid</code> id, or a group (<code>…@g.us</code>).</li>
+<li><code>type</code> is <code>image</code> (the default) or <code>preview</code>, the thumbnail.</li>
+<li><code>group</code>, optional, is a group you share with that person. WhatsApp takes it into account for people who have not written to you.</li>
+<li><code>id</code> and <code>url</code> are <code>null</code> when the person has no picture, hides it from this number, or is not on WhatsApp.</li>
+<li>The address stops working after a while, so download the picture rather than keeping the link. <code>id</code> changes when the picture does.</li>
+<li><strong>Ask for a few at a time.</strong> WhatsApp blocks numbers that ask for many at once, so each number asks for one, waits 0.5 to 1 second, and asks for the next. Up to 20 requests wait their turn; any more get <code>429 rate_limited</code>. If WhatsApp refuses, that number asks for no more pictures for 15 minutes, and answers <code>429</code> with the seconds left.</li>
+</ul>
 <h2 id="history">History</h2>
 <p>Right after pairing, the phone sends the recent chat history in chunks. Each chunk is
 downloaded, decrypted and stored (chats, messages, contact names), and reported with a

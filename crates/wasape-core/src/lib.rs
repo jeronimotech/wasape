@@ -20,6 +20,7 @@ pub mod login;
 pub mod media;
 pub mod noise;
 pub mod pairing;
+pub mod pictures;
 pub mod presence;
 pub mod signal;
 pub mod stanza;

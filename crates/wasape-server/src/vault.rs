@@ -194,6 +194,12 @@ const COLUMNS: &[(&str, &str, &[&str], bool)] = &[
     ),
     (
         "messages_in",
+        "location",
+        &["instance_id", "id", "chat"],
+        false,
+    ),
+    (
+        "messages_in",
         "message_secret",
         &["instance_id", "id", "chat"],
         true,

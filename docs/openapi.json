@@ -750,7 +750,7 @@
     ],
     "summary": "Send a message",
     "operationId": "sendAMessage",
-    "description": "Queues text, media, a reaction, an edit or a delete. The result arrives as a message.sent or message.failed webhook. 200 if the idempotency key was already used.",
+    "description": "Queues text, media, a location, a reaction, an edit or a delete. The result arrives as a message.sent or message.failed webhook. 200 if the idempotency key was already used.",
     "parameters": [
      {
       "name": "id",
@@ -1371,6 +1371,111 @@
              }
             }
            }
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/instances/{id}/contacts/{contact}/picture": {
+   "get": {
+    "tags": [
+     "Chats and contacts"
+    ],
+    "summary": "Get a profile picture",
+    "operationId": "getAProfilePicture",
+    "description": "The address of someone's profile picture, which works for a limited time. Queries are paced, one every 0.5 to 1 second per number, and up to 20 wait their turn. 429 rate_limited when more are waiting, or for 15 minutes after WhatsApp refuses one.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The instance (number).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "contact",
+      "in": "path",
+      "required": true,
+      "description": "A phone number with its country code, or an id: …@s.whatsapp.net, …@lid, …@g.us (group).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "type",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "image",
+        "preview"
+       ],
+       "default": "image",
+       "description": "preview is the thumbnail."
+      }
+     },
+     {
+      "name": "group",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "description": "A group you share with that person."
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "jid",
+          "type",
+          "id",
+          "url"
+         ],
+         "properties": {
+          "jid": {
+           "type": "string"
+          },
+          "type": {
+           "type": "string",
+           "enum": [
+            "image",
+            "preview"
+           ]
+          },
+          "id": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "Changes when the picture does."
+          },
+          "url": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "null when there is none, or it is hidden from this number."
           }
          }
         }
@@ -6482,6 +6587,60 @@
      },
      {
       "type": "object",
+      "description": "A place on the map. Not for channels.",
+      "required": [
+       "type",
+       "to",
+       "latitude",
+       "longitude"
+      ],
+      "properties": {
+       "type": {
+        "const": "location"
+       },
+       "to": {
+        "type": "string",
+        "description": "A phone number with its country code (+57 300 …), or a chat id: …@s.whatsapp.net, …@lid or …@g.us (group).",
+        "examples": [
+         "+57 300 123 4567"
+        ]
+       },
+       "latitude": {
+        "type": "number",
+        "minimum": -90,
+        "maximum": 90,
+        "examples": [
+         4.65
+        ]
+       },
+       "longitude": {
+        "type": "number",
+        "minimum": -180,
+        "maximum": 180,
+        "examples": [
+         -74.05
+        ]
+       },
+       "name": {
+        "type": "string",
+        "maxLength": 256
+       },
+       "address": {
+        "type": "string",
+        "maxLength": 1024
+       },
+       "replyTo": {
+        "type": "string",
+        "description": "The id of a message in this chat to reply to."
+       },
+       "idempotencyKey": {
+        "type": "string",
+        "description": "Repeating a request with the same key returns the first message instead of queuing another."
+       }
+      }
+     },
+     {
+      "type": "object",
       "description": "An emoji on a message.",
       "required": [
        "type",
@@ -6662,6 +6821,9 @@
        "null"
       ],
       "description": "mimetype, fileName, fileLength, seconds, and url: the API path that downloads it."
+     },
+     "location": {
+      "$ref": "#/components/schemas/Location"
      },
      "timestamp": {
       "type": "integer"
@@ -6967,6 +7129,39 @@
      },
      "monthlyMessages": {
       "type": "integer"
+     }
+    }
+   },
+   "Location": {
+    "type": [
+     "object",
+     "null"
+    ],
+    "description": "For the kind location: the place.",
+    "required": [
+     "latitude",
+     "longitude",
+     "live"
+    ],
+    "properties": {
+     "latitude": {
+      "type": "number"
+     },
+     "longitude": {
+      "type": "number"
+     },
+     "name": {
+      "type": "string"
+     },
+     "address": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "live": {
+      "type": "boolean",
+      "description": "Shared live: this is where it started."
      }
     }
    }

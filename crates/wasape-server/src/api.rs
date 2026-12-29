@@ -128,6 +128,10 @@ pub fn router(state: AppState) -> Router {
         .route("/instances/{id}/chats", get(list_chats))
         .route("/instances/{id}/chats/{chat}/messages", get(chat_messages))
         .route("/instances/{id}/contacts", get(list_contacts))
+        .route(
+            "/instances/{id}/contacts/{contact}/picture",
+            get(contact_picture),
+        )
         .route("/instances/{id}/outbox", get(list_outbox))
         .route(
             "/instances/{id}/outbox/{msg}",
@@ -639,6 +643,7 @@ async fn delete_instance(
         }
     }
     state.manager.stop(&id).await;
+    state.manager.pictures.forget(&id).await;
     crate::db::query("DELETE FROM instances WHERE id = ?")
         .bind(&id)
         .execute(&state.pool)
@@ -824,11 +829,27 @@ enum SendMessage {
         message_id: String,
         idempotency_key: Option<String>,
     },
+    /// A place on the map.
+    #[serde(rename_all = "camelCase")]
+    Location {
+        to: String,
+        latitude: f64,
+        longitude: f64,
+        name: Option<String>,
+        address: Option<String>,
+        /// The id of a message in this chat to reply to.
+        reply_to: Option<String>,
+        idempotency_key: Option<String>,
+    },
     Image(MediaInput),
     Video(MediaInput),
     Audio(MediaInput),
     Document(MediaInput),
 }
+
+/// The longest name and address of a place that WhatsApp Web shows.
+const MAX_PLACE_NAME: usize = 256;
+const MAX_PLACE_ADDRESS: usize = 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1006,6 +1027,11 @@ async fn send_message(
             to,
             idempotency_key,
             ..
+        }
+        | SendMessage::Location {
+            to,
+            idempotency_key,
+            ..
         } => (to, idempotency_key),
         SendMessage::Image(m)
         | SendMessage::Video(m)
@@ -1085,6 +1111,49 @@ async fn send_message(
             }
             let body = json!({ "key": t.key_json() });
             queue::enqueue(&state.pool, &id, &jid, "revoke", body, None, key.as_deref()).await?
+        }
+        SendMessage::Location {
+            latitude,
+            longitude,
+            name,
+            address,
+            reply_to,
+            ..
+        } => {
+            if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+                return Err(Problem::bad_request(
+                    "latitude must be -90 to 90, and longitude -180 to 180",
+                ));
+            }
+            let long =
+                |s: &Option<String>, max| s.as_ref().is_some_and(|s| s.chars().count() > max);
+            if long(&name, MAX_PLACE_NAME) || long(&address, MAX_PLACE_ADDRESS) {
+                return Err(Problem::bad_request(
+                    "name must be at most 256 characters, and address 1024",
+                ));
+            }
+            if jid.is_channel() {
+                return Err(Problem::bad_request("locations cannot be sent to channels"));
+            }
+            let mut body = json!({ "latitude": latitude, "longitude": longitude });
+            for (k, v) in [("name", name), ("address", address)] {
+                if let Some(v) = v.filter(|v| !v.is_empty()) {
+                    body[k] = json!(v);
+                }
+            }
+            if let Some(r) = reply_to {
+                body["quoted"] = quoted(&state.pool, &id, &r).await?;
+            }
+            queue::enqueue(
+                &state.pool,
+                &id,
+                &jid,
+                "location",
+                body,
+                None,
+                key.as_deref(),
+            )
+            .await?
         }
         SendMessage::Image(m) => enqueue_media(&state, &id, &jid, "image", m).await?,
         SendMessage::Video(m) => enqueue_media(&state, &id, &jid, "video", m).await?,
@@ -1237,6 +1306,96 @@ async fn chat_messages(
     let data =
         crate::history::chat_messages(&state.pool, &id, &jid.to_string(), q.before, limit).await?;
     Ok(Json(json!({ "data": data })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PictureQuery {
+    /// `image` (the default) or `preview`.
+    r#type: Option<String>,
+    /// A group we share with them.
+    group: Option<String>,
+}
+
+/// The address of a contact's (or a group's) profile picture. `url` is null
+/// when they have none or hide it from us. Queries are paced: see
+/// [`crate::pictures`].
+async fn contact_picture(
+    AxState(state): AxState<AppState>,
+    Path((id, contact)): Path<(String, String)>,
+    Query(q): Query<PictureQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use crate::pictures::Busy;
+    use wasape_core::pictures::{self, Proof, Size};
+    row(&state.pool, &id).await?;
+    let asked = parse_chat(&contact)
+        .filter(|j| {
+            j.is_group()
+                || matches!(j.server.as_str(), "s.whatsapp.net" | "lid") && !j.user.is_empty()
+        })
+        .ok_or_else(|| Problem::bad_request("contact must be a JID or a phone number"))?;
+    let size = match q.r#type.as_deref() {
+        None | Some("image") => Size::Image,
+        Some("preview") => Size::Preview,
+        _ => return Err(Problem::bad_request("type must be image or preview")),
+    };
+    let group = q.group.as_deref().map(group_param).transpose()?;
+    let client = connected_client(&state, &id).await?;
+    let slow = |secs: u64| {
+        Problem::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            format!("WhatsApp is refusing picture queries: try again in {secs} seconds"),
+        )
+    };
+    let mut turn = state
+        .manager
+        .pictures
+        .turn(&id)
+        .await
+        .map_err(|busy| match busy {
+            Busy::Paused(secs) => slow(secs),
+            Busy::Full => Problem::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "too many picture queries are waiting: ask for a few at a time",
+            ),
+        })?;
+    let answer = |p: Option<pictures::Picture>| {
+        let (pic, url) = p.map(|p| (p.id, p.url)).unzip();
+        Ok(Json(json!({
+            "jid": asked.to_string(), "type": size.as_str(), "id": pic, "url": url,
+        })))
+    };
+    let target = match client.resolve(asked.clone()).await {
+        Ok(j) => j,
+        Err(e) if format!("{e:#}").contains("not on WhatsApp") => return answer(None),
+        Err(e) => return Err(iq_problem(&e)),
+    };
+    let token: Option<(Bytes,)> =
+        crate::db::query_as("SELECT token FROM trust_tokens WHERE instance_id = ? AND jid = ?")
+            .bind(&id)
+            .bind(target.to_string())
+            .fetch_optional(&state.pool)
+            .await?;
+    // As WhatsApp Web: the group only counts without a token.
+    let proof = match (&token, &group) {
+        (Some(t), _) => Proof::Token(t.0 .0.as_slice()),
+        (None, Some(g)) => Proof::CommonGroup(g),
+        (None, None) => Proof::None,
+    };
+    match client.iq(pictures::query(&target, size, proof)).await {
+        Ok(reply) => answer(pictures::parse(&reply)),
+        Err(e) => match iq_code(&e) {
+            // Hidden from us, or none.
+            Some(401 | 404) => answer(None),
+            Some(419 | 423 | 429) => {
+                tracing::warn!(instance = %id, "WhatsApp refuses picture queries: pausing them");
+                Err(slow(turn.pause()))
+            }
+            _ => Err(iq_problem(&e)),
+        },
+    }
 }
 
 async fn list_contacts(
@@ -1424,14 +1583,17 @@ fn random_id() -> String {
         .collect()
 }
 
+/// The code in WhatsApp's refusal of a query.
+fn iq_code(e: &anyhow::Error) -> Option<u16> {
+    let text = format!("{e:#}");
+    let (_, rest) = text.split_once("code=\"")?;
+    rest.split('"').next()?.parse().ok()
+}
+
 /// Maps a failed group iq to a problem by the server's error code.
 fn iq_problem(e: &anyhow::Error) -> Problem {
     let text = format!("{e:#}");
-    let code = text
-        .find("code=\"")
-        .and_then(|k| text[k + 6..].split('"').next())
-        .and_then(|c| c.parse::<u16>().ok());
-    let (status, kind) = match code {
+    let (status, kind) = match iq_code(e) {
         Some(400 | 406) => (StatusCode::BAD_REQUEST, "rejected"),
         Some(401 | 403) => (StatusCode::FORBIDDEN, "not_allowed"),
         Some(404) => (StatusCode::NOT_FOUND, "not_found"),

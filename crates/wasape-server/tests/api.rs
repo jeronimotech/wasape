@@ -853,3 +853,131 @@ fn the_specification_is_complete() {
     routes.sort();
     assert_eq!(documented, routes);
 }
+
+#[tokio::test]
+async fn locations_and_pictures() {
+    let pool = db::test_pool().await;
+    let app = app_with(pool.clone(), None);
+    let (_, i) = call(
+        &app,
+        "POST",
+        "/v1/instances",
+        Some(json!({"name": "campo"})),
+        Some(KEY),
+    )
+    .await;
+    let id = i["id"].as_str().unwrap().to_owned();
+    let send = |body: Value| {
+        let (app, uri) = (app.clone(), format!("/v1/instances/{id}/messages"));
+        async move { call(&app, "POST", &uri, Some(body), Some(KEY)).await }
+    };
+    let (s, m) = send(json!({
+        "type": "location", "to": "120363000000000000@g.us", "latitude": 4.65, "longitude": -74.05,
+        "name": "Placa ABC123", "address": "Cra 13 # 93-40", "idempotencyKey": "k1",
+    }))
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED);
+    assert_eq!(m["kind"], "location");
+    assert_eq!(
+        (m["latitude"].as_f64(), m["longitude"].as_f64()),
+        (Some(4.65), Some(-74.05))
+    );
+    assert_eq!(m["name"], "Placa ABC123");
+    // Whole numbers, and no name.
+    let (s, m) =
+        send(json!({"type": "location", "to": "1@lid", "latitude": 4, "longitude": -74})).await;
+    assert_eq!(s, StatusCode::ACCEPTED);
+    assert!(m["name"].is_null());
+    for (bad, status) in [
+        (
+            json!({"latitude": 91, "longitude": 0}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"latitude": 0, "longitude": -181}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"latitude": 0, "longitude": 0, "name": "x".repeat(257)}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"latitude": 0, "longitude": 0, "to": "1@newsletter"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (json!({"latitude": 0}), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let mut b = json!({"type": "location", "to": "1@lid"});
+        for (k, v) in bad.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        assert_eq!(send(b.clone()).await.0, status, "{b}");
+    }
+
+    // A received one is stored and listed, and gone when it is deleted.
+    let mut m = wasape_engine::IncomingMessage {
+        id: "L1".into(),
+        chat: "1@lid".into(),
+        sender: "1@lid".into(),
+        from_me: false,
+        timestamp: 5,
+        push_name: None,
+        kind: "location".into(),
+        text: None,
+        media: None,
+        location: Some(wasape_engine::Location {
+            latitude: 4.5,
+            longitude: -74.0,
+            name: Some("Obelisco".into()),
+            address: None,
+            url: None,
+            live: false,
+        }),
+        target: None,
+        reply_to: None,
+        message_secret: None,
+        secret_edit: None,
+        server_id: None,
+    };
+    let hook = wasape_server::media::incoming_webhook_data(&id, &m);
+    assert_eq!(hook["location"]["latitude"], 4.5);
+    wasape_server::media::store_incoming(&pool, &id, &m)
+        .await
+        .unwrap();
+    let list = format!("/v1/instances/{id}/chats/1@lid/messages");
+    let (_, l) = call(&app, "GET", &list, None, Some(KEY)).await;
+    assert_eq!(l["data"][0]["kind"], "location");
+    assert_eq!(
+        l["data"][0]["location"],
+        json!({"latitude": 4.5, "longitude": -74.0, "name": "Obelisco", "live": false})
+    );
+    m.kind = "revoke".into();
+    m.target = Some(wasape_engine::MessageRef {
+        id: "L1".into(),
+        from_me: true,
+        chat: None,
+        participant: None,
+    });
+    wasape_server::media::store_incoming(&pool, &id, &m)
+        .await
+        .unwrap();
+    let (_, l) = call(&app, "GET", &list, None, Some(KEY)).await;
+    assert_eq!(l["data"][0]["kind"], "revoked");
+    assert!(l["data"][0]["location"].is_null());
+
+    let picture = |rest: &str| {
+        let (app, uri) = (app.clone(), format!("/v1/instances/{id}/contacts/{rest}"));
+        async move { call(&app, "GET", &uri, None, Some(KEY)).await }
+    };
+    for bad in [
+        "hola/picture",
+        "1@newsletter/picture",
+        "1@lid/picture?type=big",
+        "1@lid/picture?group=2@lid",
+    ] {
+        assert_eq!(picture(bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let (s, p) = picture("1@lid/picture?group=120363000000000000@g.us").await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(p["type"], "instance_not_connected");
+}

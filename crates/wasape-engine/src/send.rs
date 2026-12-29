@@ -18,7 +18,7 @@ use crate::session::Session;
 
 /// A message we sent, kept to answer retry receipts.
 /// The `type` attribute of a message stanza: `media` for attachments,
-/// `reaction`, `poll`, else `text` (as WhatsApp Web's
+/// and locations, `reaction`, `poll`, else `text` (as WhatsApp Web's
 /// `typeAttributeFromProtobuf`).
 pub fn stanza_type(m: &Message) -> &'static str {
     if m.image_message.is_some()
@@ -27,6 +27,7 @@ pub fn stanza_type(m: &Message) -> &'static str {
         || m.document_message.is_some()
         || m.sticker_message.is_some()
         || m.document_with_caption_message.is_some()
+        || m.location_message.is_some()
     {
         "media"
     } else if m.reaction_message.is_some() {
@@ -67,7 +68,7 @@ fn hide_decrypt_fail(m: &Message) -> bool {
         || m.poll_update_message.is_some()
 }
 
-/// The `mediatype` of an attachment's `<enc>`.
+/// The `mediatype` of the `<enc>` of an attachment or a location.
 pub fn media_type(m: &Message) -> Option<&'static str> {
     if m.image_message.is_some() {
         Some("image")
@@ -79,6 +80,12 @@ pub fn media_type(m: &Message) -> Option<&'static str> {
         Some("document")
     } else if m.sticker_message.is_some() {
         Some("sticker")
+    } else if let Some(l) = &m.location_message {
+        Some(if l.is_live == Some(true) {
+            "livelocation"
+        } else {
+            "location"
+        })
     } else {
         None
     }

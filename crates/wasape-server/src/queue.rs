@@ -182,7 +182,7 @@ async fn content(
     m: &OutMessage,
 ) -> Result<(Message, Option<String>)> {
     use wasape_proto::pb::e2e::message::{
-        AudioMessage, DocumentMessage, ImageMessage, VideoMessage,
+        AudioMessage, DocumentMessage, ImageMessage, LocationMessage, VideoMessage,
     };
     use wasape_proto::pb::e2e::message::{ExtendedTextMessage, ProtocolMessage, ReactionMessage};
     let plain = |m: Message| Ok((m, None));
@@ -245,6 +245,19 @@ async fn content(
         "text" => {
             return plain(Message {
                 conversation: s("text"),
+                ..Default::default()
+            })
+        }
+        "location" => {
+            return plain(Message {
+                location_message: Some(Box::new(LocationMessage {
+                    degrees_latitude: body["latitude"].as_f64(),
+                    degrees_longitude: body["longitude"].as_f64(),
+                    name: s("name"),
+                    address: s("address"),
+                    context_info: context,
+                    ..Default::default()
+                })),
                 ..Default::default()
             })
         }

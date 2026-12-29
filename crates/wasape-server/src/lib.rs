@@ -19,6 +19,7 @@ pub mod mail;
 pub mod media;
 pub mod net;
 pub mod nodes;
+pub mod pictures;
 pub mod queue;
 pub mod vault;
 pub mod webhooks;

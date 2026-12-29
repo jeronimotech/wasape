@@ -266,6 +266,7 @@ fn incoming_from_history(
         kind,
         text,
         media,
+        location: wasape_engine::location_of(info.message.as_ref()?),
         target,
         reply_to,
         message_secret: info
@@ -294,6 +295,7 @@ type MessageRow = (
     Option<Text>,
     Option<Text>,
     i64,
+    Option<Text>,
 );
 
 /// Chats, most recent first.
@@ -332,7 +334,7 @@ pub async fn chat_messages(
     limit: i64,
 ) -> Result<Vec<serde_json::Value>> {
     let rows: Vec<MessageRow> = crate::db::query_as(
-        "SELECT id, sender, from_me, kind, text, media, timestamp FROM messages_in
+        "SELECT id, sender, from_me, kind, text, media, timestamp, location FROM messages_in
          WHERE instance_id = ? AND chat = ? AND timestamp < ? ORDER BY timestamp DESC LIMIT ?",
     )
     .bind(instance_id)
@@ -343,7 +345,9 @@ pub async fn chat_messages(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, sender, from_me, kind, text, media, ts)| {
+        .map(|(id, sender, from_me, kind, text, media, ts, location)| {
+            let location =
+                location.and_then(|l| serde_json::from_str::<serde_json::Value>(&l.0).ok());
             let media = media
                 .and_then(|m| serde_json::from_str::<serde_json::Value>(&m.0).ok())
                 .map(|m| {
@@ -355,7 +359,7 @@ pub async fn chat_messages(
                 });
             json!({
                 "id": id, "chat": chat, "sender": sender, "fromMe": from_me.0, "kind": kind,
-                "text": text.map(|t| t.0), "media": media, "timestamp": ts,
+                "text": text.map(|t| t.0), "media": media, "location": location, "timestamp": ts,
             })
         })
         .collect())

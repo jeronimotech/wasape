@@ -192,6 +192,7 @@ States: `starting`, `connecting`, `qr_required`, `connected`, `reconnecting` (wi
 | GET | `/v1/instances/{id}/chats` | Chats from history sync, pinned and most recent first |
 | GET | `/v1/instances/{id}/chats/{chat}/messages?before=&limit=` | Stored messages of a chat, newest first |
 | GET | `/v1/instances/{id}/contacts` | Contact names learned from history |
+| GET | `/v1/instances/{id}/contacts/{contact}/picture` | The address of someone's profile picture: see [Profile pictures](#profile-pictures) |
 | GET | `/v1/instances/{id}/outbox?status=&limit=` | Recent outgoing messages, newest first |
 | DELETE | `/v1/instances/{id}/outbox/{msg}` | Cancel a queued message (409 once it is sending or sent) |
 | GET | `/v1/instances/{id}/limits` | Send limits and current usage |
@@ -224,7 +225,7 @@ These also go to `POST /v1/instances/{id}/messages`, through the same queue:
 ```
 
 - `"emoji": ""` removes our reaction.
-- `replyTo` also works on images, videos, audio and documents.
+- `replyTo` also works on images, videos, audio, documents and locations.
 - `messageId` must be a message this instance sent or received; otherwise the reply is `404`.
 - Only our own messages can be edited. In a group, an admin can delete anyone's message.
 
@@ -349,6 +350,31 @@ encrypted, when it is sent. A voice note must be Ogg/Opus to play as one.
 Received media arrive in `message.received` with `kind` (`image`, `video`, `audio`, `ptt`,
 `document`, `sticker`), `text` (the caption) and `media` (`mimetype`, `fileName`,
 `fileLength`, `seconds`, and `url`, the API path that downloads and decrypts it).
+
+## Locations
+
+```json
+{"type": "location", "to": "…@g.us", "latitude": 4.65, "longitude": -74.05, "name": "Oficina", "address": "Cra 13 # 93-40"}
+```
+
+- `name` (up to 256 characters) and `address` (up to 1024) are optional. `replyTo` and `idempotencyKey` work as in a text.
+- Locations go to people and groups, not to channels.
+
+One that someone sends arrives in `message.received` with `kind: "location"` and `location`: `latitude`, `longitude`, `live`, and `name`, `address` and `url` when it has them. `live: true` means it is shared live: you get where it started, not the updates.
+
+## Profile pictures
+
+```json
+GET /v1/instances/{id}/contacts/{contact}/picture?type=image&group=…@g.us
+{"jid": "…@lid", "type": "image", "id": "1797881019", "url": "https://pps.whatsapp.net/…"}
+```
+
+- `contact` is a phone number, a `…@s.whatsapp.net` or `…@lid` id, or a group (`…@g.us`).
+- `type` is `image` (the default) or `preview`, the thumbnail.
+- `group`, optional, is a group you share with that person. WhatsApp takes it into account for people who have not written to you.
+- `id` and `url` are `null` when the person has no picture, hides it from this number, or is not on WhatsApp.
+- The address stops working after a while, so download the picture rather than keeping the link. `id` changes when the picture does.
+- **Ask for a few at a time.** WhatsApp blocks numbers that ask for many at once, so each number asks for one, waits 0.5 to 1 second, and asks for the next. Up to 20 requests wait their turn; any more get `429 rate_limited`. If WhatsApp refuses, that number asks for no more pictures for 15 minutes, and answers `429` with the seconds left.
 
 ## History
 

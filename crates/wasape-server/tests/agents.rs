@@ -112,6 +112,7 @@ fn message(sender: &str, text: &str) -> IncomingMessage {
         kind: "text".into(),
         text: Some(text.into()),
         media: None,
+        location: None,
         target: None,
         reply_to: None,
         message_secret: None,

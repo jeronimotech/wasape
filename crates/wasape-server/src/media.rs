@@ -115,7 +115,7 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Any>>(
             "UPDATE messages_in SET text = ?1 WHERE instance_id = ?2 AND id = ?3 AND chat = ?4
              AND (?5 = 1 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
         } else {
-            "UPDATE messages_in SET kind = 'revoked', text = ?1, media = NULL, message_secret = NULL
+            "UPDATE messages_in SET kind = 'revoked', text = ?1, media = NULL, location = NULL, message_secret = NULL
              WHERE instance_id = ?2 AND id = ?3 AND chat = ?4
              AND (?5 = 1 OR sender = ?6 || '@' || ?7 OR sender LIKE ?6 || ':%@' || ?7)"
         })
@@ -131,8 +131,8 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Any>>(
         return Ok(());
     }
     crate::db::query(
-        "INSERT INTO messages_in (instance_id, id, chat, sender, from_me, kind, text, media, timestamp, created_at, message_secret, server_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        "INSERT INTO messages_in (instance_id, id, chat, sender, from_me, kind, text, media, timestamp, created_at, message_secret, server_id, location)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
     )
     .bind(instance_id)
     .bind(&m.id)
@@ -146,6 +146,11 @@ pub async fn store_incoming<'e, E: sqlx::Executor<'e, Database = sqlx::Any>>(
     .bind(now())
     .bind(m.message_secret.as_deref().map(vault::seal_bytes))
     .bind(m.server_id.map(|s| s as i64))
+    .bind(
+        m.location
+            .as_ref()
+            .map(|l| sealed(&json!(l).to_string())),
+    )
     .execute(db)
     .await?;
     Ok(())
@@ -491,6 +496,7 @@ mod tests {
             kind: kind.into(),
             text: text.map(str::to_owned),
             media: None,
+            location: None,
             target: None,
             reply_to: None,
             message_secret: None,

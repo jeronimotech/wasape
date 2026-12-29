@@ -379,6 +379,9 @@ pub struct IncomingMessage {
     /// For media messages: the file's description and how to fetch it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media: Option<IncomingMedia>,
+    /// For `location` messages: the place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
     /// For `reaction`, `edit` and `revoke`: the message acted on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<MessageRef>,
@@ -510,6 +513,11 @@ fn context_of(m: &Message) -> Option<&wasape_proto::pb::e2e::ContextInfo> {
                 .as_ref()
                 .and_then(|x| x.context_info.as_deref())
         })
+        .or_else(|| {
+            m.location_message
+                .as_ref()
+                .and_then(|x| x.context_info.as_deref())
+        })
 }
 
 /// What a message acts on (reaction, edit, delete) and what it quotes.
@@ -573,6 +581,49 @@ impl IncomingMedia {
     pub fn media_type(&self) -> Option<wasape_core::media::MediaType> {
         wasape_core::media::MediaType::parse(&self.kind)
     }
+}
+
+/// A place someone shared.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Location {
+    pub latitude: f64,
+    pub longitude: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Shared live: this is where they were when they started.
+    pub live: bool,
+}
+
+/// The place in a message, if it is one with valid coordinates.
+pub fn location_of(m: &Message) -> Option<Location> {
+    let some = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+    let l = if let Some(l) = &m.location_message {
+        Location {
+            latitude: l.degrees_latitude?,
+            longitude: l.degrees_longitude?,
+            name: some(&l.name),
+            address: some(&l.address),
+            url: some(&l.url),
+            live: l.is_live == Some(true),
+        }
+    } else {
+        let l = m.live_location_message.as_ref()?;
+        Location {
+            latitude: l.degrees_latitude?,
+            longitude: l.degrees_longitude?,
+            name: some(&l.caption),
+            address: None,
+            url: None,
+            live: true,
+        }
+    };
+    let ok = |v: f64, max: f64| v.is_finite() && v.abs() <= max;
+    (ok(l.latitude, 90.0) && ok(l.longitude, 180.0)).then_some(l)
 }
 
 /// The media attachment of a message, if any.
@@ -1646,6 +1697,7 @@ pub fn channel_post(channel: &Jid, node: &Node) -> Option<IncomingMessage> {
     use prost::Message as _;
     let id = node.get_attr("id").unwrap_or_default().to_owned();
     let plain = node.child("plaintext").and_then(Node::content_bytes);
+    let mut location = None;
     let (kind, text, media) = if matches!(node.get_attr("edit"), Some("7" | "8")) {
         ("revoke".to_owned(), None, None)
     } else {
@@ -1655,7 +1707,9 @@ pub fn channel_post(channel: &Jid, node: &Node) -> Option<IncomingMessage> {
             .protocol_message
             .as_ref()
             .and_then(|p| p.edited_message.as_deref());
-        let (kind, text, media) = describe_content(edited.unwrap_or(m))?;
+        let content = edited.unwrap_or(m);
+        let (kind, text, media) = describe_content(content)?;
+        location = location_of(content);
         if edited.is_some() || node.get_attr("edit") == Some("3") {
             ("edit".to_owned(), text, media)
         } else {
@@ -1682,6 +1736,7 @@ pub fn channel_post(channel: &Jid, node: &Node) -> Option<IncomingMessage> {
         kind,
         text,
         media,
+        location,
         target,
         reply_to: None,
         message_secret: None,
@@ -1728,6 +1783,7 @@ fn incoming(session: &Session, node: &Node, sender: &str, m: &Message) -> Option
         kind,
         text,
         media: media.map(|(m, _)| m),
+        location: location_of(content),
         target,
         reply_to,
         message_secret: message_secret(content).or_else(|| message_secret(m)),
@@ -1771,6 +1827,9 @@ fn content_kind(m: &Message) -> Option<(String, Option<String>)> {
         .and_then(|e| e.text.clone())
     {
         return Some(("text".into(), Some(t)));
+    }
+    if m.location_message.is_some() || m.live_location_message.is_some() {
+        return Some(("location".into(), None));
     }
     // The first content field that is set, by its protobuf name.
     let field = set_fields(&format!("{m:?}")).into_iter().find(|k| {
@@ -1934,6 +1993,41 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(content_kind(&m), None);
+    }
+
+    #[test]
+    fn locations() {
+        use wasape_proto::pb::e2e::message::{LiveLocationMessage, LocationMessage};
+        let at = |lat: f64, lng: f64| Message {
+            location_message: Some(Box::new(LocationMessage {
+                degrees_latitude: Some(lat),
+                degrees_longitude: Some(lng),
+                name: Some("Obelisco".into()),
+                address: Some(String::new()),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let m = at(4.65, -74.05);
+        assert_eq!(content_kind(&m), Some(("location".into(), None)));
+        let l = location_of(&m).unwrap();
+        assert_eq!((l.latitude, l.longitude, l.live), (4.65, -74.05, false));
+        assert_eq!((l.name.as_deref(), l.address), (Some("Obelisco"), None));
+        assert_eq!(crate::send::stanza_type(&m), "media");
+        assert_eq!(crate::send::media_type(&m), Some("location"));
+        for (lat, lng) in [(90.1, 0.0), (0.0, -180.5), (f64::NAN, 0.0)] {
+            assert_eq!(location_of(&at(lat, lng)), None);
+        }
+        let live = Message {
+            live_location_message: Some(Box::new(LiveLocationMessage {
+                degrees_latitude: Some(1.0),
+                degrees_longitude: Some(2.0),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert_eq!(content_kind(&live).unwrap().0, "location");
+        assert!(location_of(&live).unwrap().live);
     }
 
     #[test]

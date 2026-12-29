@@ -431,6 +431,9 @@ pub async fn on_message(pool: &Pool, instance: &str, m: &IncomingMessage) -> Res
     if let Some(q) = &m.reply_to {
         e["replyTo"] = json!({"id": q.id, "text": q.text});
     }
+    if let Some(l) = &m.location {
+        e["location"] = json!(l);
+    }
     if let Some(f) = &m.media {
         e["media"] =
             json!({"mimetype": f.mimetype, "fileName": f.file_name, "size": f.file_length});

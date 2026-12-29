@@ -30,6 +30,7 @@ pub struct Manager {
     last_beat: Arc<AtomicI64>,
     closing: Arc<AtomicBool>,
     running: Arc<Mutex<HashMap<String, Running>>>,
+    pub pictures: crate::pictures::Pacer,
 }
 
 /// The webhook event type for an engine event.
@@ -85,6 +86,7 @@ impl Manager {
             last_beat: Arc::new(AtomicI64::new(now())),
             closing: Arc::default(),
             running: Arc::default(),
+            pictures: Default::default(),
         }
     }
 
