@@ -116,7 +116,8 @@ pub async fn dispatcher(pool: Pool) {
     }
 }
 
-type Due = (String, String, String, String, i64);
+/// Id, URL, secret, payload and attempts.
+type Due = (String, String, vault::Text, vault::Text, i64);
 
 async fn deliver_due(pool: &Pool, http: &reqwest::Client) -> Result<usize> {
     // Taken for a while by moving their next attempt, so that other nodes
@@ -171,7 +172,10 @@ async fn deliver_due(pool: &Pool, http: &reqwest::Client) -> Result<usize> {
     Ok(n)
 }
 
-async fn deliver(http: &reqwest::Client, (id, url, secret, payload, _): &Due) -> Result<()> {
+async fn deliver(
+    http: &reqwest::Client,
+    (id, url, vault::Text(secret), vault::Text(payload), _): &Due,
+) -> Result<()> {
     crate::net::check_url(url)?;
     let ts = now();
     let resp = http
