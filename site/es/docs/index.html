@@ -24,7 +24,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="API de WhatsApp de código abierto, para alojar tú mismo, con motor propio en Rust.">
 <meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/es/"}, {"@type": "ListItem", "position": 2, "name": "Documentación", "item": "https://wasape.com/es/docs/"}]}, {"@type": "TechArticle", "headline": "Documentación de wasape", "description": "Cómo instalar wasape, vincular números de WhatsApp, enviar y recibir mensajes con su API REST y sus webhooks, y desplegarlo en cualquier nube.", "inLanguage": "es", "url": "https://wasape.com/es/docs/", "image": "https://wasape.com/assets/og-es.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/es/"}, {"@type": "ListItem", "position": 2, "name": "Documentación", "item": "https://wasape.com/es/docs/"}]}, {"@type": "TechArticle", "headline": "Documentación de wasape", "description": "Cómo instalar wasape, vincular números de WhatsApp, enviar y recibir mensajes con su API REST y sus webhooks, y desplegarlo en cualquier nube.", "inLanguage": "es", "url": "https://wasape.com/es/docs/", "image": "https://wasape.com/assets/og-es.png", "datePublished": "2026-12-22", "dateModified": "2026-12-30", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <meta name="theme-color" content="#2A1F7A">
@@ -62,7 +62,7 @@
 <h2 id="empieza-aqui">Empieza aquí</h2>
 <ul>
 <li><a href="/es/guias/docker/">Córrela con Docker</a> en cinco minutos.</li>
-<li><a href="/es/guias/">Despliégala</a> en AWS, Azure o Google Cloud, con Kubernetes o sin él.</li>
+<li><a href="/es/guias/">Despliégala</a> en AWS, Azure, Google Cloud o Railway, con Kubernetes o sin él.</li>
 <li><a href="/es/precios/">Usa wasape cloud</a> si prefieres no operarla.</li>
 </ul>
 <h2 id="usa-la-api">Usa la API</h2>
@@ -73,12 +73,14 @@
 <li><a href="/docs/api/#pair-a-number">Vincular un número</a>, con código QR o con el número de teléfono.</li>
 <li><a href="/docs/api/#webhooks">Recibir mensajes</a> con webhooks firmados.</li>
 <li><a href="/docs/api/#media">Enviar archivos</a>: imágenes, video, notas de voz y documentos.</li>
+<li><a href="/docs/api/#locations">Ubicaciones</a> y <a href="/docs/api/#profile-pictures">fotos de perfil</a>.</li>
 <li><a href="/docs/api/#sending-queue-and-governor">El ritmo de los envíos</a> y cómo cambiar los límites.</li>
 <li><a href="/docs/api/#groups">Grupos</a>, <a href="/docs/api/#status-updates">estados</a>, <a href="/docs/api/#channels">canales</a> y <a href="/docs/api/#calls">llamadas</a>.</li>
 </ul>
 <h2 id="operala">Opérala</h2>
 <ul>
 <li><a href="/docs/api/#run-the-server">Ajustes</a>, como variables de entorno.</li>
+<li><a href="/docs/api/#updating">Actualizar</a> sin volver a vincular los números.</li>
 <li><a href="/docs/api/#several-servers">Varios servidores</a> sobre una misma base Postgres.</li>
 <li><a href="/docs/api/#encryption-at-rest">Cifrado de la base</a> y cómo cambiar la llave.</li>
 <li><a href="/docs/api/#hosting-it-for-others">Ofrecerla a otros</a>: cuentas, planes y pagos.</li>
@@ -91,7 +93,7 @@
 <p>El motor de wasape está escrito desde cero en Rust, a partir de <a href="https://github.com/jeronimotech/wasape/tree/main/specs">nuestras propias notas del protocolo</a>. Dicen, función por función, qué se comprobó con cuentas reales y qué no.</p>
 
     
-    <p class="meta">Actualizada: <time datetime="2026-12-22">2026-12-22</time>. <a href="/es/docs/index.md">Leer en Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/es/docs.md">Sugerir un cambio</a>.</p>
+    <p class="meta">Actualizada: <time datetime="2026-12-30">2026-12-30</time>. <a href="/es/docs/index.md">Leer en Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/es/docs.md">Sugerir un cambio</a>.</p>
   </article>
 </div>
 </main>
@@ -108,6 +110,7 @@
         <ul>
           <li><a href="/es/guias/claude-code/">Claude Code por WhatsApp</a></li>
           <li><a href="/es/guias/docker/">Docker, cualquier servidor</a></li>
+          <li><a href="/es/guias/railway/">Railway</a></li>
           <li><a href="/es/guias/aws-ecs/">AWS, serverless</a></li>
           <li><a href="/es/guias/aws-eks/">AWS, Kubernetes</a></li>
           <li><a href="/es/guias/azure-container-apps/">Azure, serverless</a></li>

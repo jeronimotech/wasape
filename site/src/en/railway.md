@@ -1,0 +1,72 @@
+---
+path: guides/railway
+title: Deploy a WhatsApp API on Railway
+short: Railway
+description: Run wasape, the open-source WhatsApp API, on Railway with a volume and encrypted SQLite. The settings that keep the WhatsApp connection alive, and how to update without linking again.
+checked: We checked the commands against the Railway CLI 5.41 and its documentation in December 2026. There are wasape installations running on Railway, also with this image and a volume, but we have not run this guide from start to end.
+---
+Railway runs the wasape image with HTTPS and a volume for the database. This is **a single server**: Railway does not allow replicas in a service with a volume, and updates cause a short interruption.
+
+**You need** the [Railway CLI](https://docs.railway.com/cli), signed in (`railway login`), and a plan that keeps the service on all the time.
+
+## 1. Create the service
+
+The two keys first. They come before everything else, so that the database is encrypted from the start:
+
+```sh
+WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+
+railway init --name wasape
+railway add --service wasape --image ghcr.io/jeronimotech/wasape:latest \
+  --variables "WASAPE_API_KEY=$WASAPE_API_KEY" \
+  --variables "WASAPE_ENCRYPTION_KEY=$WASAPE_ENCRYPTION_KEY" \
+  --variables "WASAPE_PUBLIC_URLS_ONLY=1" \
+  --variables "PORT=8080" \
+  --variables "RAILWAY_DEPLOYMENT_DRAINING_SECONDS=20"
+```
+
+- `PORT` tells Railway where wasape listens, for its health check.
+- `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` gives it time to close properly before it is stopped.
+
+{{keep-keys}}
+
+## 2. Give it the volume and an address
+
+```sh
+railway volume add --service wasape --mount-path /data
+railway redeploy --service wasape --yes
+railway domain --service wasape --port 8080
+```
+
+**Do not link any number before the volume is at `/data`.** The database is there, with the sessions. Without it, every deployment would erase them.
+
+In the service's *Settings*:
+
+- Set `/health` as the *Healthcheck Path*.
+- Leave *Serverless* off. If the service sleeps, messages stop arriving.
+
+Check it with `curl https://YOUR_ADDRESS/health`, which answers `ok`.
+
+{{first-number}}
+
+## Update
+
+1. Back up the volume, in the service's *Backups* tab.
+2. In *Settings*, find the service's image (*Source*) and change its tag to a [published version](https://github.com/jeronimotech/wasape/pkgs/container/wasape).
+3. Railway leaves the change pending: review it and deploy it.
+4. Under *Deployments*, check that the active one uses the new tag.
+
+Leave the volume and `WASAPE_ENCRYPTION_KEY` as they are. Numbers reconnect on their own, and messages wait in the queue.
+
+> **If you do it with the CLI, check the result.** In one installation, `railway environment edit --service-config wasape source.image …` (CLI 5.41) answered `No changes to apply` and left the old image.
+
+## Back up
+
+Schedule daily backups in the *Backups* tab: for a service like this they are off by default. Wiping the volume also deletes its backups.
+
+If you restore into a new service, stop the old one first. Two copies of the same database at once would use the same WhatsApp session, and break it.
+
+## When you outgrow one server
+
+Move to Postgres. With the volume still attached, `WASAPE_IMPORT_SQLITE` copies your data, linked numbers included. Once it is done, remove that variable and the volume, and add replicas: they take over from each other through Railway's private network. See [Several servers](/docs/api/#several-servers).

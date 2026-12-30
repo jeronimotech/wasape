@@ -7,7 +7,7 @@ wasape es una API de WhatsApp de código abierto que puedes correr tú. Vincula 
 ## Empieza aquí
 
 - [Córrela con Docker](https://wasape.com/es/guias/docker/) en cinco minutos.
-- [Despliégala](https://wasape.com/es/guias/) en AWS, Azure o Google Cloud, con Kubernetes o sin él.
+- [Despliégala](https://wasape.com/es/guias/) en AWS, Azure, Google Cloud o Railway, con Kubernetes o sin él.
 - [Usa wasape cloud](https://wasape.com/es/precios/) si prefieres no operarla.
 
 ## Usa la API
@@ -19,12 +19,14 @@ La referencia está en inglés.
 - [Vincular un número](https://wasape.com/docs/api/#pair-a-number), con código QR o con el número de teléfono.
 - [Recibir mensajes](https://wasape.com/docs/api/#webhooks) con webhooks firmados.
 - [Enviar archivos](https://wasape.com/docs/api/#media): imágenes, video, notas de voz y documentos.
+- [Ubicaciones](https://wasape.com/docs/api/#locations) y [fotos de perfil](https://wasape.com/docs/api/#profile-pictures).
 - [El ritmo de los envíos](https://wasape.com/docs/api/#sending-queue-and-governor) y cómo cambiar los límites.
 - [Grupos](https://wasape.com/docs/api/#groups), [estados](https://wasape.com/docs/api/#status-updates), [canales](https://wasape.com/docs/api/#channels) y [llamadas](https://wasape.com/docs/api/#calls).
 
 ## Opérala
 
 - [Ajustes](https://wasape.com/docs/api/#run-the-server), como variables de entorno.
+- [Actualizar](https://wasape.com/docs/api/#updating) sin volver a vincular los números.
 - [Varios servidores](https://wasape.com/docs/api/#several-servers) sobre una misma base Postgres.
 - [Cifrado de la base](https://wasape.com/docs/api/#encryption-at-rest) y cómo cambiar la llave.
 - [Ofrecerla a otros](https://wasape.com/docs/api/#hosting-it-for-others): cuentas, planes y pagos.

@@ -2,7 +2,7 @@
 
 wasape is an unofficial, open-source WhatsApp API in Rust, with its own protocol engine.
 
-**To deploy or use wasape**, read <https://wasape.com/llms.txt>: guides for Docker, AWS, Azure, Google Cloud and Kubernetes, and the API. The sources of those pages are in `site/src/` and `docs/`; the manifests, in `deploy/`.
+**To deploy or use wasape**, read <https://wasape.com/llms.txt>: guides for Docker, Railway, AWS, Azure, Google Cloud and Kubernetes, and the API. The sources of those pages are in `site/src/` and `docs/`; the manifests, in `deploy/`.
 
 **To change this code**, read this first.
 

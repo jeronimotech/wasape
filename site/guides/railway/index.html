@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy a WhatsApp API on Railway | wasape</title>
+<meta name="description" content="Run wasape, the open-source WhatsApp API, on Railway with a volume and encrypted SQLite. The settings that keep the WhatsApp connection alive, and how to update without linking again.">
+<link rel="canonical" href="https://wasape.com/guides/railway/">
+<link rel="alternate" hreflang="en" href="https://wasape.com/guides/railway/">
+<link rel="alternate" hreflang="es" href="https://wasape.com/es/guias/railway/">
+<link rel="alternate" hreflang="x-default" href="https://wasape.com/guides/railway/">
+<link rel="alternate" type="text/markdown" href="/guides/railway/index.md">
+<link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wasape">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_CO">
+<meta property="og:title" content="Deploy a WhatsApp API on Railway | wasape">
+<meta property="og:description" content="Run wasape, the open-source WhatsApp API, on Railway with a volume and encrypted SQLite. The settings that keep the WhatsApp connection alive, and how to update without linking again.">
+<meta property="og:url" content="https://wasape.com/guides/railway/">
+<meta property="og:image" content="https://wasape.com/assets/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Deploy wasape", "item": "https://wasape.com/guides/"}, {"@type": "ListItem", "position": 3, "name": "Railway", "item": "https://wasape.com/guides/railway/"}]}, {"@type": "TechArticle", "headline": "Deploy a WhatsApp API on Railway", "description": "Run wasape, the open-source WhatsApp API, on Railway with a volume and encrypted SQLite. The settings that keep the WhatsApp connection alive, and how to update without linking again.", "inLanguage": "en", "url": "https://wasape.com/guides/railway/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-30", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="theme-color" content="#2A1F7A">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copy.js" defer></script>
+</head>
+<body data-copy="Copy" data-copied="Copied">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="wasape home"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+    <nav class="nav" aria-label="Main">
+      <a class="sec" href="/#features">Features</a>
+      <a class="sec" href="/guides/claude-code/">Claude Code</a>
+      <a class="sec" href="/docs/">Documentation</a>
+      <a class="sec" href="/guides/" aria-current=page>Deploy</a>
+      <a class="sec" href="/pricing/">Pricing</a>
+      <a class="lang" href="/es/guias/railway/" hreflang="es" lang="es">Español</a>
+      <a href="https://app.wasape.com/panel">Sign in</a>
+      <a class="gh" href="https://github.com/jeronimotech/wasape">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap doc">
+  <aside>
+    <details><summary>On this page</summary><ul><li><a href="#create-the-service">Create the service</a></li><li><a href="#give-it-the-volume-and-an-address">Give it the volume and an address</a></li><li><a href="#link-your-first-number">Link your first number</a></li><li><a href="#update">Update</a></li><li><a href="#back-up">Back up</a></li><li><a href="#when-you-outgrow-one-server">When you outgrow one server</a></li></ul></details>
+  </aside>
+  <article>
+    <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li><li><a href="/guides/">Deploy wasape</a></li></ol></nav>
+    <h1>Deploy a WhatsApp API on Railway</h1>
+<p>Railway runs the wasape image with HTTPS and a volume for the database. This is <strong>a single server</strong>: Railway does not allow replicas in a service with a volume, and updates cause a short interruption.</p>
+<p><strong>You need</strong> the <a href="https://docs.railway.com/cli">Railway CLI</a>, signed in (<code>railway login</code>), and a plan that keeps the service on all the time.</p>
+<h2 id="create-the-service">1. Create the service</h2>
+<p>The two keys first. They come before everything else, so that the database is encrypted from the start:</p>
+<pre tabindex="0"><code>WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+
+railway init --name wasape
+railway add --service wasape --image ghcr.io/jeronimotech/wasape:latest \
+  --variables &quot;WASAPE_API_KEY=$WASAPE_API_KEY&quot; \
+  --variables &quot;WASAPE_ENCRYPTION_KEY=$WASAPE_ENCRYPTION_KEY&quot; \
+  --variables &quot;WASAPE_PUBLIC_URLS_ONLY=1&quot; \
+  --variables &quot;PORT=8080&quot; \
+  --variables &quot;RAILWAY_DEPLOYMENT_DRAINING_SECONDS=20&quot;</code></pre>
+<ul>
+<li><code>PORT</code> tells Railway where wasape listens, for its health check.</li>
+<li><code>RAILWAY_DEPLOYMENT_DRAINING_SECONDS</code> gives it time to close properly before it is stopped.</li>
+</ul>
+<blockquote>
+<p><strong>Keep a copy of both keys somewhere safe.</strong> Without <code>WASAPE_ENCRYPTION_KEY</code>, the database cannot be read and every number has to be linked again.</p>
+</blockquote>
+<h2 id="give-it-the-volume-and-an-address">2. Give it the volume and an address</h2>
+<pre tabindex="0"><code>railway volume add --service wasape --mount-path /data
+railway redeploy --service wasape --yes
+railway domain --service wasape --port 8080</code></pre>
+<p><strong>Do not link any number before the volume is at <code>/data</code>.</strong> The database is there, with the sessions. Without it, every deployment would erase them.</p>
+<p>In the service's <em>Settings</em>:</p>
+<ul>
+<li>Set <code>/health</code> as the <em>Healthcheck Path</em>.</li>
+<li>Leave <em>Serverless</em> off. If the service sleeps, messages stop arriving.</li>
+</ul>
+<p>Check it with <code>curl https://YOUR_ADDRESS/health</code>, which answers <code>ok</code>.</p>
+<h2 id="link-your-first-number">Link your first number</h2>
+<p>Open <code>https://YOUR_ADDRESS/panel</code> and sign in with your <code>WASAPE_API_KEY</code>. Add a number and scan the QR code, or link it with its phone number if WhatsApp is on that same phone.</p>
+<p>Or do it with the API:</p>
+<pre tabindex="0"><code>URL=https://YOUR_ADDRESS
+H=&quot;Authorization: Bearer $WASAPE_API_KEY&quot;
+curl -X POST $URL/v1/instances -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; -d &#x27;{&quot;name&quot;: &quot;sales&quot;}&#x27;
+<span class="c"># With the &quot;id&quot; it returns:</span>
+curl -X POST $URL/v1/instances/$ID/link-code -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;phone&quot;: &quot;+57 300 123 4567&quot;}&#x27;
+<span class="c"># Once linked:</span>
+curl -X POST $URL/v1/instances/$ID/messages -H &quot;$H&quot; -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;: &quot;text&quot;, &quot;to&quot;: &quot;+57 300 765 4321&quot;, &quot;text&quot;: &quot;Hello from wasape&quot;}&#x27;</code></pre>
+<p>The rest is in the <a href="/docs/api/">API reference</a>.</p>
+<blockquote>
+<p><strong>Before you link a number:</strong> wasape is not affiliated with WhatsApp or Meta, and WhatsApp can ban numbers that use unofficial clients. Start with one you can afford to lose, and write only to people who expect it.</p>
+</blockquote>
+<h2 id="update">Update</h2>
+<ol>
+<li>Back up the volume, in the service's <em>Backups</em> tab.</li>
+<li>In <em>Settings</em>, find the service's image (<em>Source</em>) and change its tag to a <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">published version</a>.</li>
+<li>Railway leaves the change pending: review it and deploy it.</li>
+<li>Under <em>Deployments</em>, check that the active one uses the new tag.</li>
+</ol>
+<p>Leave the volume and <code>WASAPE_ENCRYPTION_KEY</code> as they are. Numbers reconnect on their own, and messages wait in the queue.</p>
+<blockquote>
+<p><strong>If you do it with the CLI, check the result.</strong> In one installation, <code>railway environment edit --service-config wasape source.image …</code> (CLI 5.41) answered <code>No changes to apply</code> and left the old image.</p>
+</blockquote>
+<h2 id="back-up">Back up</h2>
+<p>Schedule daily backups in the <em>Backups</em> tab: for a service like this they are off by default. Wiping the volume also deletes its backups.</p>
+<p>If you restore into a new service, stop the old one first. Two copies of the same database at once would use the same WhatsApp session, and break it.</p>
+<h2 id="when-you-outgrow-one-server">When you outgrow one server</h2>
+<p>Move to Postgres. With the volume still attached, <code>WASAPE_IMPORT_SQLITE</code> copies your data, linked numbers included. Once it is done, remove that variable and the volume, and add replicas: they take over from each other through Railway's private network. See <a href="/docs/api/#several-servers">Several servers</a>.</p>
+
+    <p class="checked"><strong>How we checked this.</strong> We checked the commands against the Railway CLI 5.41 and its documentation in December 2026. There are wasape installations running on Railway, also with this image and a volume, but we have not run this guide from start to end.</p>
+    <p class="meta">Updated: <time datetime="2026-12-30">2026-12-30</time>. <a href="/guides/railway/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/railway.md">Suggest a change</a>.</p>
+  </article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="30" height="30">wasape</a>
+        <p>Open-source, self-hostable WhatsApp API with its own engine in Rust.</p>
+      </div>
+      <nav aria-labelledby="f-guides">
+        <h2 id="f-guides">Deploy wasape</h2>
+        <ul>
+          <li><a href="/guides/claude-code/">Claude Code on WhatsApp</a></li>
+          <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/railway/">Railway</a></li>
+          <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
+          <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
+          <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>
+          <li><a href="/guides/azure-aks/">Azure, Kubernetes</a></li>
+          <li><a href="/guides/google-cloud-run/">Google Cloud, serverless</a></li>
+          <li><a href="/guides/google-gke/">Google Cloud, Kubernetes</a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-proj">
+        <h2 id="f-proj">Project</h2>
+        <ul>
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="/docs/api/">API reference</a></li>
+          <li><a href="/docs/agents/">For AI agents</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape">Source code</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/tree/main/specs">Protocol specs</a></li>
+          <li><a href="https://github.com/jeronimotech/wasape/issues">Issues</a></li>
+          <li><a href="/terms/">Terms of service</a></li>
+          <li><a href="/privacy/">Privacy policy</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="legal">wasape is an unofficial project. It is not affiliated with, endorsed by or sponsored by WhatsApp LLC or Meta Platforms, Inc. "WhatsApp" is a trademark of WhatsApp LLC, used here only to describe compatibility. Using unofficial clients may violate WhatsApp's Terms of Service and can get numbers banned; you are responsible for how you use this software.</p>
+  </div>
+</footer>
+</body>
+</html>

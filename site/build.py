@@ -23,7 +23,7 @@ SRC = ROOT / "src"
 SITE = "https://wasape.com"
 REPO = "https://github.com/jeronimotech/wasape"
 UPDATED = json.loads((SRC / "updated.json").read_text())
-ORDER = ["claude-code", "docker", "aws-ecs", "aws-eks", "azure-container-apps", "azure-aks", "google-cloud-run", "google-gke"]
+ORDER = ["claude-code", "docker", "railway", "aws-ecs", "aws-eks", "azure-container-apps", "azure-aks", "google-cloud-run", "google-gke"]
 OUT: dict[str, str] = {}
 
 UI = {
@@ -334,7 +334,7 @@ def main() -> None:
         alt = "".join(f'<xhtml:link rel="alternate" hreflang="{h}" href="{SITE}/{p}"/>' for h, p in (("en", en), ("es", es), ("x-default", en)))
         for p in (en, es):
             urls.append(f"<url><loc>{SITE}/{p}</loc><lastmod>{UPDATED.get(p, UPDATED['default'])}</lastmod>{alt}</url>")
-    urls.append(f"<url><loc>{SITE}/docs/api/</loc><lastmod>{UPDATED['default']}</lastmod></url>")
+    urls.append(f"<url><loc>{SITE}/docs/api/</loc><lastmod>{UPDATED.get('docs/api/', UPDATED['default'])}</lastmod></url>")
     OUT["sitemap.xml"] = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n' + "\n".join(urls) + "\n</urlset>\n"
 
     links()

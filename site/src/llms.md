@@ -11,6 +11,8 @@ What to know before deploying or calling it:
 - Never run two installations on copies of the same database.
 - A person has to link each number, by scanning a QR code or typing a link code on the phone.
 - Every call needs `Authorization: Bearer <key>`. Sending answers `202` with `status: "queued"`; the result comes as a `message.sent` or `message.failed` webhook. Use `idempotencyKey` instead of sending again.
+- Webhooks can repeat, come late (up to about 11 hours) and out of order: skip any `webhook-id` already seen, and check the body's `timestamp` before replying automatically.
+- In production, pin the image to a published commit tag. With webhooks and `WASAPE_ENCRYPTION_KEY`, use one from 29 December 2026 or later.
 - WhatsApp can ban numbers that use unofficial clients. Do not use it for spam or for people who did not agree to be contacted, and keep the default send limits.
 - The project is young: APIs may still change.
 

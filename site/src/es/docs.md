@@ -8,7 +8,7 @@ wasape es una API de WhatsApp de código abierto que puedes correr tú. Vincula 
 ## Empieza aquí
 
 - [Córrela con Docker](/es/guias/docker/) en cinco minutos.
-- [Despliégala](/es/guias/) en AWS, Azure o Google Cloud, con Kubernetes o sin él.
+- [Despliégala](/es/guias/) en AWS, Azure, Google Cloud o Railway, con Kubernetes o sin él.
 - [Usa wasape cloud](/es/precios/) si prefieres no operarla.
 
 ## Usa la API
@@ -20,12 +20,14 @@ La referencia está en inglés.
 - [Vincular un número](/docs/api/#pair-a-number), con código QR o con el número de teléfono.
 - [Recibir mensajes](/docs/api/#webhooks) con webhooks firmados.
 - [Enviar archivos](/docs/api/#media): imágenes, video, notas de voz y documentos.
+- [Ubicaciones](/docs/api/#locations) y [fotos de perfil](/docs/api/#profile-pictures).
 - [El ritmo de los envíos](/docs/api/#sending-queue-and-governor) y cómo cambiar los límites.
 - [Grupos](/docs/api/#groups), [estados](/docs/api/#status-updates), [canales](/docs/api/#channels) y [llamadas](/docs/api/#calls).
 
 ## Opérala
 
 - [Ajustes](/docs/api/#run-the-server), como variables de entorno.
+- [Actualizar](/docs/api/#updating) sin volver a vincular los números.
 - [Varios servidores](/docs/api/#several-servers) sobre una misma base Postgres.
 - [Cifrado de la base](/docs/api/#encryption-at-rest) y cómo cambiar la llave.
 - [Ofrecerla a otros](/docs/api/#hosting-it-for-others): cuentas, planes y pagos.

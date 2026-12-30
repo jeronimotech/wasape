@@ -20,7 +20,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
 <meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Documentation", "item": "https://wasape.com/docs/"}, {"@type": "ListItem", "position": 3, "name": "API reference", "item": "https://wasape.com/docs/api/"}]}, {"@type": "TechArticle", "headline": "wasape API reference", "description": "Every endpoint, webhook and setting of wasape, the open-source WhatsApp API: sending, receiving, groups, channels, status updates, calls, accounts and running it.", "inLanguage": "en", "url": "https://wasape.com/docs/api/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Documentation", "item": "https://wasape.com/docs/"}, {"@type": "ListItem", "position": 3, "name": "API reference", "item": "https://wasape.com/docs/api/"}]}, {"@type": "TechArticle", "headline": "wasape API reference", "description": "Every endpoint, webhook and setting of wasape, the open-source WhatsApp API: sending, receiving, groups, channels, status updates, calls, accounts and running it.", "inLanguage": "en", "url": "https://wasape.com/docs/api/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-30", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <meta name="theme-color" content="#2A1F7A">
@@ -131,6 +131,12 @@ cargo run -p wasape-server</code></pre>
 </ul>
 <p><strong>When servers cannot reach each other</strong> (Cloud Run, Azure Container Apps), run exactly one, with <code>WASAPE_TAKE_OVER=1</code>. After an update, the new server tells the old one to let go of its numbers, which takes about 15 seconds.</p>
 <p><strong>From SQLite to Postgres:</strong> stop the server, then start it with the <code>postgres://</code> URL and <code>WASAPE_IMPORT_SQLITE=/path/to/wasape.db</code>. Everything is copied, linked numbers included. Do not run the old database again afterwards: its sessions are out of date.</p>
+<h3 id="updating">Updating</h3>
+<ul>
+<li><code>ghcr.io/jeronimotech/wasape:latest</code> changes with every change to the server. Each one also has a tag of its own, the full id of its commit: see <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">the published versions</a>. In production, use one of those.</li>
+<li>Keep the same database and <code>WASAPE_ENCRYPTION_KEY</code>. Linked numbers reconnect on their own, without a new QR code, and messages wait in the queue meanwhile.</li>
+<li>The database is brought up to date when the server starts. After that, an older version may refuse to start on it, so take a backup before updating.</li>
+</ul>
 <h3 id="encryption-at-rest">Encryption at rest</h3>
 <p>Set <code>WASAPE_ENCRYPTION_KEY</code> to 32 random bytes in base64 (<code>openssl rand -base64 32</code>). Whoever gets only the database, or a backup of it, then cannot read messages nor use your linked numbers.</p>
 <ul>
@@ -380,7 +386,7 @@ cargo run -p wasape-server</code></pre>
 <p><code>/panel</code> is a small web app for the same API, in Spanish and English: add a number, scan its QR code, set its webhook, send a test message and manage keys.</p>
 <h2 id="pair-a-number">Pair a number</h2>
 <pre tabindex="0"><code>H=&quot;authorization: Bearer $WASAPE_API_KEY&quot;
-<span class="c"># 1. Create an instance (the webhook is optional; its secret is shown only here).</span>
+<span class="c"># 1. Create an instance (the webhook is optional; keep the secret it returns).</span>
 curl -s -X POST localhost:8080/v1/instances -H &quot;$H&quot; -H &#x27;content-type: application/json&#x27; \
   -d &#x27;{&quot;name&quot;: &quot;ventas&quot;, &quot;webhook&quot;: {&quot;url&quot;: &quot;https://example.com/hook&quot;}}&#x27;
 <span class="c"># 2. Connect: answers with the state, e.g. {&quot;status&quot;: &quot;qr_required&quot;, &quot;qr&quot;: &quot;...&quot;}</span>
@@ -845,6 +851,16 @@ the first message (<code>200</code>) instead of queuing another.</p>
 Standard Webhooks library verifies them. Failed deliveries are retried after 5 s, 30 s,
 2 min, 10 min, 30 min, 1 h, 3 h and 6 h, then marked failed. They are kept in the database
 (<code>webhook_outbox</code>), so a restart loses nothing.</p>
+<p>What your receiver should do:</p>
+<ul>
+<li><strong>Answer any <code>2xx</code> within 10 seconds</strong>, and do slow work afterwards. Anything else counts as a failure.</li>
+<li><strong>Check the signature over the body exactly as it came</strong>, before parsing it. To get the secret again, repeat the <code>PUT</code> of the webhook: it returns the same one.</li>
+<li><strong>Ignore repeats.</strong> If your answer gets lost, the same event comes again, with the same <code>webhook-id</code>.</li>
+<li><strong>Do not count on order or on speed.</strong> A retried event can come after newer ones, up to about 11 hours late. The <code>timestamp</code> in the body says when it happened, and the <code>webhook-timestamp</code> header, when this attempt was sent. An automatic reply should skip old events.</li>
+</ul>
+<blockquote>
+<p><strong>With <code>WASAPE_ENCRYPTION_KEY</code>, use an image from 29 December 2026 or later</strong> (commit <a href="https://github.com/jeronimotech/wasape/commit/b7b1b804568652058e2ca74a565a1f5c77b86e00"><code>b7b1b80</code></a>). In earlier ones, every delivery failed with <code>webhook secret is not whsec_&lt;base64&gt;</code>. Updating is enough: the secret stays the same, and events that still had retries left go out at their next one.</p>
+</blockquote>
 <pre tabindex="0"><code>{&quot;type&quot;: &quot;message.received&quot;, &quot;timestamp&quot;: 1797881019, &quot;instanceId&quot;: &quot;…&quot;,
  &quot;data&quot;: {&quot;id&quot;: &quot;3EB0…&quot;, &quot;chat&quot;: &quot;…@lid&quot;, &quot;sender&quot;: &quot;…@lid&quot;, &quot;fromMe&quot;: false,
           &quot;timestamp&quot;: 1797881019, &quot;pushName&quot;: &quot;Ana&quot;, &quot;kind&quot;: &quot;text&quot;, &quot;text&quot;: &quot;hola&quot;}}</code></pre>
@@ -961,7 +977,7 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
 <p><code>events</code> on the webhook limits deliveries to those types (<code>[&quot;*&quot;]</code> or omitted: all).</p>
 
     
-    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/docs/api/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/docs/api.md">Suggest a change</a>.</p>
+    <p class="meta">Updated: <time datetime="2026-12-30">2026-12-30</time>. <a href="/docs/api/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/docs/api.md">Suggest a change</a>.</p>
   </article>
 </div>
 </main>
@@ -978,6 +994,7 @@ Standard Webhooks library verifies them. Failed deliveries are retried after 5 s
         <ul>
           <li><a href="/guides/claude-code/">Claude Code on WhatsApp</a></li>
           <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/railway/">Railway</a></li>
           <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
           <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
           <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>

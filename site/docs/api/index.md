@@ -43,6 +43,12 @@ Start any number of servers with the same `postgres://` database, `WASAPE_API_KE
 
 **From SQLite to Postgres:** stop the server, then start it with the `postgres://` URL and `WASAPE_IMPORT_SQLITE=/path/to/wasape.db`. Everything is copied, linked numbers included. Do not run the old database again afterwards: its sessions are out of date.
 
+### Updating
+
+- `ghcr.io/jeronimotech/wasape:latest` changes with every change to the server. Each one also has a tag of its own, the full id of its commit: see [the published versions](https://github.com/jeronimotech/wasape/pkgs/container/wasape). In production, use one of those.
+- Keep the same database and `WASAPE_ENCRYPTION_KEY`. Linked numbers reconnect on their own, without a new QR code, and messages wait in the queue meanwhile.
+- The database is brought up to date when the server starts. After that, an older version may refuse to start on it, so take a backup before updating.
+
 ### Encryption at rest
 
 Set `WASAPE_ENCRYPTION_KEY` to 32 random bytes in base64 (`openssl rand -base64 32`). Whoever gets only the database, or a backup of it, then cannot read messages nor use your linked numbers.
@@ -160,7 +166,7 @@ wasape can write to the owners of accounts through [Resend](https://resend.com):
 
 ```sh
 H="authorization: Bearer $WASAPE_API_KEY"
-# 1. Create an instance (the webhook is optional; its secret is shown only here).
+# 1. Create an instance (the webhook is optional; keep the secret it returns).
 curl -s -X POST localhost:8080/v1/instances -H "$H" -H 'content-type: application/json' \
   -d '{"name": "ventas", "webhook": {"url": "https://example.com/hook"}}'
 # 2. Connect: answers with the state, e.g. {"status": "qr_required", "qr": "..."}
@@ -419,6 +425,15 @@ Deliveries follow [Standard Webhooks](https://www.standardwebhooks.com/): header
 Standard Webhooks library verifies them. Failed deliveries are retried after 5 s, 30 s,
 2 min, 10 min, 30 min, 1 h, 3 h and 6 h, then marked failed. They are kept in the database
 (`webhook_outbox`), so a restart loses nothing.
+
+What your receiver should do:
+
+- **Answer any `2xx` within 10 seconds**, and do slow work afterwards. Anything else counts as a failure.
+- **Check the signature over the body exactly as it came**, before parsing it. To get the secret again, repeat the `PUT` of the webhook: it returns the same one.
+- **Ignore repeats.** If your answer gets lost, the same event comes again, with the same `webhook-id`.
+- **Do not count on order or on speed.** A retried event can come after newer ones, up to about 11 hours late. The `timestamp` in the body says when it happened, and the `webhook-timestamp` header, when this attempt was sent. An automatic reply should skip old events.
+
+> **With `WASAPE_ENCRYPTION_KEY`, use an image from 29 December 2026 or later** (commit [`b7b1b80`](https://github.com/jeronimotech/wasape/commit/b7b1b804568652058e2ca74a565a1f5c77b86e00)). In earlier ones, every delivery failed with `webhook secret is not whsec_<base64>`. Updating is enough: the secret stays the same, and events that still had retries left go out at their next one.
 
 ```json
 {"type": "message.received", "timestamp": 1797881019, "instanceId": "…",

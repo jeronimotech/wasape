@@ -44,5 +44,6 @@ whose Standard Webhooks signature you verify.
 - **Several servers must reach each other** on their port. Where they cannot, as on Cloud Run and Container Apps, run exactly one with `WASAPE_TAKE_OVER=1`.
 - **A person links the number**, by scanning a QR code or typing a code on the phone.
 - **Sending takes its time.** `202` means queued. The result arrives by webhook, or with `GET /v1/instances/{id}/messages/{msg}`. Do not send again: use an `idempotencyKey`.
+- **Webhooks can repeat, come late and out of order.** Skip any `webhook-id` you have seen, and do not reply automatically to old events: check the `timestamp` in the body.
 - **The limits protect the number.** Raising them, or writing to people who do not expect it, can get it banned.
 - **`WASAPE_ENCRYPTION_KEY` cannot be replaced.** If it is lost, every number has to be linked again.

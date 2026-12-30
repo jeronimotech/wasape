@@ -7,7 +7,7 @@ wasape is an open-source WhatsApp API that you can run yourself. It links your n
 ## Start here
 
 - [Run it with Docker](https://wasape.com/guides/docker/) in five minutes.
-- [Deploy it](https://wasape.com/guides/) on AWS, Azure or Google Cloud, with or without Kubernetes.
+- [Deploy it](https://wasape.com/guides/) on AWS, Azure, Google Cloud or Railway, with or without Kubernetes.
 - [Use wasape cloud](https://wasape.com/pricing/) if you would rather not run it.
 
 ## Use the API
@@ -17,12 +17,14 @@ wasape is an open-source WhatsApp API that you can run yourself. It links your n
 - [Pair a number](https://wasape.com/docs/api/#pair-a-number), by QR code or with its phone number.
 - [Receive messages](https://wasape.com/docs/api/#webhooks) with signed webhooks.
 - [Send media](https://wasape.com/docs/api/#media): images, video, voice notes and documents.
+- [Locations](https://wasape.com/docs/api/#locations) and [profile pictures](https://wasape.com/docs/api/#profile-pictures).
 - [How sending is paced](https://wasape.com/docs/api/#sending-queue-and-governor), and how to change the limits.
 - [Groups](https://wasape.com/docs/api/#groups), [status updates](https://wasape.com/docs/api/#status-updates), [channels](https://wasape.com/docs/api/#channels) and [calls](https://wasape.com/docs/api/#calls).
 
 ## Run it
 
 - [Settings](https://wasape.com/docs/api/#run-the-server), as environment variables.
+- [Updating](https://wasape.com/docs/api/#updating) without linking the numbers again.
 - [Several servers](https://wasape.com/docs/api/#several-servers) on one Postgres database.
 - [Encryption at rest](https://wasape.com/docs/api/#encryption-at-rest), and how to change the key.
 - [Hosting it for others](https://wasape.com/docs/api/#hosting-it-for-others): accounts, plans and payments.

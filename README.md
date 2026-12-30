@@ -25,6 +25,7 @@ It prints your key. Open <http://localhost:8080/panel>, sign in with it and link
 | To deploy it on | Serverless | Kubernetes |
 |---|---|---|
 | Any server | [Docker Compose](https://wasape.com/guides/docker/) | [Manifest](deploy/kubernetes/wasape.yaml) |
+| Railway | [One service with a volume](https://wasape.com/guides/railway/) | |
 | AWS | [ECS Express Mode, Fargate](https://wasape.com/guides/aws-ecs/) | [EKS](https://wasape.com/guides/aws-eks/) |
 | Azure | [Container Apps](https://wasape.com/guides/azure-container-apps/) | [AKS](https://wasape.com/guides/azure-aks/) |
 | Google Cloud | [Cloud Run](https://wasape.com/guides/google-cloud-run/) | [GKE Autopilot](https://wasape.com/guides/google-gke/) |

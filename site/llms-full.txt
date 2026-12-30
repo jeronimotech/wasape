@@ -11,6 +11,8 @@ What to know before deploying or calling it:
 - Never run two installations on copies of the same database.
 - A person has to link each number, by scanning a QR code or typing a link code on the phone.
 - Every call needs `Authorization: Bearer <key>`. Sending answers `202` with `status: "queued"`; the result comes as a `message.sent` or `message.failed` webhook. Use `idempotencyKey` instead of sending again.
+- Webhooks can repeat, come late (up to about 11 hours) and out of order: skip any `webhook-id` already seen, and check the body's `timestamp` before replying automatically.
+- In production, pin the image to a published commit tag. With webhooks and `WASAPE_ENCRYPTION_KEY`, use one from 29 December 2026 or later.
 - WhatsApp can ban numbers that use unofficial clients. Do not use it for spam or for people who did not agree to be contacted, and keep the default send limits.
 - The project is young: APIs may still change.
 
@@ -26,6 +28,7 @@ What to know before deploying or calling it:
 - [Which option to choose](https://wasape.com/guides/index.md): comparison of all of them, and what every installation needs
 - [Control Claude Code from WhatsApp](https://wasape.com/guides/claude-code/index.md): Talk to Claude Code from your phone with an open-source plugin: a WhatsApp group for each project, permissions approved with a thumbs up, photos and files. Set up in ten minutes.
 - [Deploy a WhatsApp API with Docker on any server](https://wasape.com/guides/docker/index.md): Run wasape, the open-source WhatsApp API, on one machine with Docker Compose, HTTPS and an encrypted SQLite database. Five minutes, no cloud account.
+- [Deploy a WhatsApp API on Railway](https://wasape.com/guides/railway/index.md): Run wasape, the open-source WhatsApp API, on Railway with a volume and encrypted SQLite. The settings that keep the WhatsApp connection alive, and how to update without linking again.
 - [Deploy a WhatsApp API on AWS without servers (ECS Express Mode and Fargate)](https://wasape.com/guides/aws-ecs/index.md): Run wasape, the open-source WhatsApp API, on AWS Fargate with ECS Express Mode, RDS for PostgreSQL, HTTPS and two tasks that take over from each other.
 - [Deploy a WhatsApp API on Amazon EKS (Kubernetes on AWS)](https://wasape.com/guides/aws-eks/index.md): Run wasape, the open-source WhatsApp API, on an EKS Auto Mode cluster with RDS for PostgreSQL, two pods that take over from each other, and HTTPS.
 - [Deploy a WhatsApp API on Azure Container Apps](https://wasape.com/guides/azure-container-apps/index.md): Run wasape, the open-source WhatsApp API, on Azure Container Apps with Azure Database for PostgreSQL and automatic HTTPS, with the settings that keep its WhatsApp connection alive.
@@ -68,10 +71,11 @@ wasape is one program and one database. It runs wherever a container runs, as lo
 | **AWS** | [ECS Express Mode with Fargate](https://wasape.com/guides/aws-ecs/) | [EKS](https://wasape.com/guides/aws-eks/) |
 | **Azure** | [Container Apps](https://wasape.com/guides/azure-container-apps/) | [AKS](https://wasape.com/guides/azure-aks/) |
 | **Google Cloud** | [Cloud Run](https://wasape.com/guides/google-cloud-run/) | [GKE Autopilot](https://wasape.com/guides/google-gke/) |
+| **Railway** | [One service with a volume](https://wasape.com/guides/railway/) | |
 | **Any server** | [Docker Compose](https://wasape.com/guides/docker/): the simplest and cheapest | |
 
 - **Starting out, or a few numbers:** [Docker](https://wasape.com/guides/docker/) on a small server.
-- **You do not want to look after servers:** the serverless option of the cloud you already use.
+- **You do not want to look after servers:** the serverless option of the cloud you already use, or [Railway](https://wasape.com/guides/railway/).
 - **It must go on if a machine fails:** [AWS Fargate](https://wasape.com/guides/aws-ecs/) or any Kubernetes. There, two servers take over from each other. On Cloud Run and Container Apps only one runs, and the platform restarts it if it fails.
 - **You would rather not run it:** [wasape cloud](https://wasape.com/pricing/) is the same software, run by us.
 
@@ -81,6 +85,13 @@ wasape is one program and one database. It runs wherever a container runs, as lo
 - **A database.** SQLite for a single server, or Postgres 14 or newer for one or several.
 - **Two keys, made by you.** `WASAPE_API_KEY` opens the API. `WASAPE_ENCRYPTION_KEY` encrypts sessions and messages in the database.
 - **HTTPS in front.** wasape speaks plain HTTP on port 8080 and leaves certificates to the platform. Its health check is `GET /health`.
+
+## When you update
+
+- **Pin a version in production.** `latest` changes with every change to the server. Each one also has a tag of its own, the full id of its commit: see the [published versions](https://github.com/jeronimotech/wasape/pkgs/container/wasape).
+- **Keep the database and the `WASAPE_ENCRYPTION_KEY`.** Numbers then reconnect on their own, without scanning another QR code.
+- **Take a backup first.** The database is brought up to date at start, and after that an older version may refuse to start on it.
+- **Do you use webhooks and `WASAPE_ENCRYPTION_KEY`?** Use an image from 29 December 2026 or later: in earlier ones, [every delivery failed](https://wasape.com/docs/api/#webhooks).
 
 ## How much machine
 
@@ -300,6 +311,103 @@ Move to Postgres and several servers, which take over from each other if one fai
 ---
 
 How we checked this: We ran this Compose file, except for getting the HTTPS certificate, which needs a public domain.
+
+
+<!-- https://wasape.com/guides/railway/ -->
+
+# Deploy a WhatsApp API on Railway
+
+> Run wasape, the open-source WhatsApp API, on Railway with a volume and encrypted SQLite. The settings that keep the WhatsApp connection alive, and how to update without linking again.
+
+Railway runs the wasape image with HTTPS and a volume for the database. This is **a single server**: Railway does not allow replicas in a service with a volume, and updates cause a short interruption.
+
+**You need** the [Railway CLI](https://docs.railway.com/cli), signed in (`railway login`), and a plan that keeps the service on all the time.
+
+## 1. Create the service
+
+The two keys first. They come before everything else, so that the database is encrypted from the start:
+
+```sh
+WASAPE_API_KEY=$(openssl rand -hex 24)
+WASAPE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+
+railway init --name wasape
+railway add --service wasape --image ghcr.io/jeronimotech/wasape:latest \
+  --variables "WASAPE_API_KEY=$WASAPE_API_KEY" \
+  --variables "WASAPE_ENCRYPTION_KEY=$WASAPE_ENCRYPTION_KEY" \
+  --variables "WASAPE_PUBLIC_URLS_ONLY=1" \
+  --variables "PORT=8080" \
+  --variables "RAILWAY_DEPLOYMENT_DRAINING_SECONDS=20"
+```
+
+- `PORT` tells Railway where wasape listens, for its health check.
+- `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` gives it time to close properly before it is stopped.
+
+> **Keep a copy of both keys somewhere safe.** Without `WASAPE_ENCRYPTION_KEY`, the database cannot be read and every number has to be linked again.
+
+## 2. Give it the volume and an address
+
+```sh
+railway volume add --service wasape --mount-path /data
+railway redeploy --service wasape --yes
+railway domain --service wasape --port 8080
+```
+
+**Do not link any number before the volume is at `/data`.** The database is there, with the sessions. Without it, every deployment would erase them.
+
+In the service's *Settings*:
+
+- Set `/health` as the *Healthcheck Path*.
+- Leave *Serverless* off. If the service sleeps, messages stop arriving.
+
+Check it with `curl https://YOUR_ADDRESS/health`, which answers `ok`.
+
+## Link your first number
+
+Open `https://YOUR_ADDRESS/panel` and sign in with your `WASAPE_API_KEY`. Add a number and scan the QR code, or link it with its phone number if WhatsApp is on that same phone.
+
+Or do it with the API:
+
+```sh
+URL=https://YOUR_ADDRESS
+H="Authorization: Bearer $WASAPE_API_KEY"
+curl -X POST $URL/v1/instances -H "$H" -H 'Content-Type: application/json' -d '{"name": "sales"}'
+# With the "id" it returns:
+curl -X POST $URL/v1/instances/$ID/link-code -H "$H" -H 'Content-Type: application/json' \
+  -d '{"phone": "+57 300 123 4567"}'
+# Once linked:
+curl -X POST $URL/v1/instances/$ID/messages -H "$H" -H 'Content-Type: application/json' \
+  -d '{"type": "text", "to": "+57 300 765 4321", "text": "Hello from wasape"}'
+```
+
+The rest is in the [API reference](https://wasape.com/docs/api/).
+
+> **Before you link a number:** wasape is not affiliated with WhatsApp or Meta, and WhatsApp can ban numbers that use unofficial clients. Start with one you can afford to lose, and write only to people who expect it.
+
+## Update
+
+1. Back up the volume, in the service's *Backups* tab.
+2. In *Settings*, find the service's image (*Source*) and change its tag to a [published version](https://github.com/jeronimotech/wasape/pkgs/container/wasape).
+3. Railway leaves the change pending: review it and deploy it.
+4. Under *Deployments*, check that the active one uses the new tag.
+
+Leave the volume and `WASAPE_ENCRYPTION_KEY` as they are. Numbers reconnect on their own, and messages wait in the queue.
+
+> **If you do it with the CLI, check the result.** In one installation, `railway environment edit --service-config wasape source.image …` (CLI 5.41) answered `No changes to apply` and left the old image.
+
+## Back up
+
+Schedule daily backups in the *Backups* tab: for a service like this they are off by default. Wiping the volume also deletes its backups.
+
+If you restore into a new service, stop the old one first. Two copies of the same database at once would use the same WhatsApp session, and break it.
+
+## When you outgrow one server
+
+Move to Postgres. With the volume still attached, `WASAPE_IMPORT_SQLITE` copies your data, linked numbers included. Once it is done, remove that variable and the volume, and add replicas: they take over from each other through Railway's private network. See [Several servers](https://wasape.com/docs/api/#several-servers).
+
+---
+
+How we checked this: We checked the commands against the Railway CLI 5.41 and its documentation in December 2026. There are wasape installations running on Railway, also with this image and a volume, but we have not run this guide from start to end.
 
 
 <!-- https://wasape.com/guides/aws-ecs/ -->
@@ -1152,6 +1260,7 @@ whose Standard Webhooks signature you verify.
 - **Several servers must reach each other** on their port. Where they cannot, as on Cloud Run and Container Apps, run exactly one with `WASAPE_TAKE_OVER=1`.
 - **A person links the number**, by scanning a QR code or typing a code on the phone.
 - **Sending takes its time.** `202` means queued. The result arrives by webhook, or with `GET /v1/instances/{id}/messages/{msg}`. Do not send again: use an `idempotencyKey`.
+- **Webhooks can repeat, come late and out of order.** Skip any `webhook-id` you have seen, and do not reply automatically to old events: check the `timestamp` in the body.
 - **The limits protect the number.** Raising them, or writing to people who do not expect it, can get it banned.
 - **`WASAPE_ENCRYPTION_KEY` cannot be replaced.** If it is lost, every number has to be linked again.
 
@@ -1202,6 +1311,12 @@ Start any number of servers with the same `postgres://` database, `WASAPE_API_KE
 **When servers cannot reach each other** (Cloud Run, Azure Container Apps), run exactly one, with `WASAPE_TAKE_OVER=1`. After an update, the new server tells the old one to let go of its numbers, which takes about 15 seconds.
 
 **From SQLite to Postgres:** stop the server, then start it with the `postgres://` URL and `WASAPE_IMPORT_SQLITE=/path/to/wasape.db`. Everything is copied, linked numbers included. Do not run the old database again afterwards: its sessions are out of date.
+
+### Updating
+
+- `ghcr.io/jeronimotech/wasape:latest` changes with every change to the server. Each one also has a tag of its own, the full id of its commit: see [the published versions](https://github.com/jeronimotech/wasape/pkgs/container/wasape). In production, use one of those.
+- Keep the same database and `WASAPE_ENCRYPTION_KEY`. Linked numbers reconnect on their own, without a new QR code, and messages wait in the queue meanwhile.
+- The database is brought up to date when the server starts. After that, an older version may refuse to start on it, so take a backup before updating.
 
 ### Encryption at rest
 
@@ -1320,7 +1435,7 @@ wasape can write to the owners of accounts through [Resend](https://resend.com):
 
 ```sh
 H="authorization: Bearer $WASAPE_API_KEY"
-# 1. Create an instance (the webhook is optional; its secret is shown only here).
+# 1. Create an instance (the webhook is optional; keep the secret it returns).
 curl -s -X POST localhost:8080/v1/instances -H "$H" -H 'content-type: application/json' \
   -d '{"name": "ventas", "webhook": {"url": "https://example.com/hook"}}'
 # 2. Connect: answers with the state, e.g. {"status": "qr_required", "qr": "..."}
@@ -1579,6 +1694,15 @@ Deliveries follow [Standard Webhooks](https://www.standardwebhooks.com/): header
 Standard Webhooks library verifies them. Failed deliveries are retried after 5 s, 30 s,
 2 min, 10 min, 30 min, 1 h, 3 h and 6 h, then marked failed. They are kept in the database
 (`webhook_outbox`), so a restart loses nothing.
+
+What your receiver should do:
+
+- **Answer any `2xx` within 10 seconds**, and do slow work afterwards. Anything else counts as a failure.
+- **Check the signature over the body exactly as it came**, before parsing it. To get the secret again, repeat the `PUT` of the webhook: it returns the same one.
+- **Ignore repeats.** If your answer gets lost, the same event comes again, with the same `webhook-id`.
+- **Do not count on order or on speed.** A retried event can come after newer ones, up to about 11 hours late. The `timestamp` in the body says when it happened, and the `webhook-timestamp` header, when this attempt was sent. An automatic reply should skip old events.
+
+> **With `WASAPE_ENCRYPTION_KEY`, use an image from 29 December 2026 or later** (commit [`b7b1b80`](https://github.com/jeronimotech/wasape/commit/b7b1b804568652058e2ca74a565a1f5c77b86e00)). In earlier ones, every delivery failed with `webhook secret is not whsec_<base64>`. Updating is enough: the secret stays the same, and events that still had retries left go out at their next one.
 
 ```json
 {"type": "message.received", "timestamp": 1797881019, "instanceId": "…",

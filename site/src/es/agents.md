@@ -44,5 +44,6 @@ de Standard Webhooks compruebas.
 - **Varios servidores tienen que alcanzarse** entre sí por su puerto. Donde no se puede, como en Cloud Run y Container Apps, corre exactamente uno con `WASAPE_TAKE_OVER=1`.
 - **El número lo vincula una persona**, escaneando un QR o escribiendo un código en el teléfono.
 - **Enviar toma tiempo.** `202` significa en cola. El resultado llega por webhook, o con `GET /v1/instances/{id}/messages/{msg}`. No lo envíes de nuevo: usa un `idempotencyKey`.
+- **Los webhooks pueden repetirse, atrasarse y llegar en desorden.** Descarta los `webhook-id` ya vistos, y no respondas solo a eventos viejos: mira el `timestamp` del cuerpo.
 - **Los límites cuidan el número.** Subirlos, o escribirle a quien no lo espera, puede hacer que lo bloqueen.
 - **`WASAPE_ENCRYPTION_KEY` no tiene reemplazo.** Si se pierde, hay que vincular otra vez todos los números.

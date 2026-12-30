@@ -24,7 +24,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open-source, self-hostable WhatsApp API with its own engine in Rust.">
 <meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Deploy wasape", "item": "https://wasape.com/guides/"}]}, {"@type": "TechArticle", "headline": "Deploy wasape: your own WhatsApp API on Docker, AWS, Azure or Google Cloud", "description": "Step-by-step guides to run wasape, the open-source WhatsApp API, on your own server, on serverless containers or on Kubernetes, in AWS, Azure and Google Cloud.", "inLanguage": "en", "url": "https://wasape.com/guides/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-22", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://wasape.com/#org", "name": "wasape", "url": "https://wasape.com/", "logo": "https://wasape.com/assets/icon-512.png", "sameAs": ["https://github.com/jeronimotech/wasape"]}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "wasape", "item": "https://wasape.com/"}, {"@type": "ListItem", "position": 2, "name": "Deploy wasape", "item": "https://wasape.com/guides/"}]}, {"@type": "TechArticle", "headline": "Deploy wasape: your own WhatsApp API on Docker, AWS, Azure or Google Cloud", "description": "Step-by-step guides to run wasape, the open-source WhatsApp API, on your own server, on serverless containers or on Kubernetes, in AWS, Azure and Google Cloud.", "inLanguage": "en", "url": "https://wasape.com/guides/", "image": "https://wasape.com/assets/og-en.png", "datePublished": "2026-12-22", "dateModified": "2026-12-30", "author": {"@id": "https://wasape.com/#org"}, "publisher": {"@id": "https://wasape.com/#org"}, "about": {"@id": "https://wasape.com/#software"}}]}</script>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <meta name="theme-color" content="#2A1F7A">
@@ -53,7 +53,7 @@
 <main id="main">
 <div class="wrap doc">
   <aside>
-    <details><summary>On this page</summary><ul><li><a href="#which-one">Which one</a></li><li><a href="#what-every-installation-needs">What every installation needs</a></li><li><a href="#how-much-machine">How much machine</a></li><li><a href="#with-an-ai-agent">With an AI agent</a></li></ul></details>
+    <details><summary>On this page</summary><ul><li><a href="#which-one">Which one</a></li><li><a href="#what-every-installation-needs">What every installation needs</a></li><li><a href="#when-you-update">When you update</a></li><li><a href="#how-much-machine">How much machine</a></li><li><a href="#with-an-ai-agent">With an AI agent</a></li></ul></details>
   </aside>
   <article>
     <nav class="crumbs" aria-label="You are here"><ol><li><a href="/">wasape</a></li></ol></nav>
@@ -86,6 +86,11 @@
 <td><a href="/guides/google-gke/">GKE Autopilot</a></td>
 </tr>
 <tr>
+<td><strong>Railway</strong></td>
+<td><a href="/guides/railway/">One service with a volume</a></td>
+<td></td>
+</tr>
+<tr>
 <td><strong>Any server</strong></td>
 <td><a href="/guides/docker/">Docker Compose</a>: the simplest and cheapest</td>
 <td></td>
@@ -94,7 +99,7 @@
 </table></div>
 <ul>
 <li><strong>Starting out, or a few numbers:</strong> <a href="/guides/docker/">Docker</a> on a small server.</li>
-<li><strong>You do not want to look after servers:</strong> the serverless option of the cloud you already use.</li>
+<li><strong>You do not want to look after servers:</strong> the serverless option of the cloud you already use, or <a href="/guides/railway/">Railway</a>.</li>
 <li><strong>It must go on if a machine fails:</strong> <a href="/guides/aws-ecs/">AWS Fargate</a> or any Kubernetes. There, two servers take over from each other. On Cloud Run and Container Apps only one runs, and the platform restarts it if it fails.</li>
 <li><strong>You would rather not run it:</strong> <a href="/pricing/">wasape cloud</a> is the same software, run by us.</li>
 </ul>
@@ -105,13 +110,20 @@
 <li><strong>Two keys, made by you.</strong> <code>WASAPE_API_KEY</code> opens the API. <code>WASAPE_ENCRYPTION_KEY</code> encrypts sessions and messages in the database.</li>
 <li><strong>HTTPS in front.</strong> wasape speaks plain HTTP on port 8080 and leaves certificates to the platform. Its health check is <code>GET /health</code>.</li>
 </ul>
+<h2 id="when-you-update">When you update</h2>
+<ul>
+<li><strong>Pin a version in production.</strong> <code>latest</code> changes with every change to the server. Each one also has a tag of its own, the full id of its commit: see the <a href="https://github.com/jeronimotech/wasape/pkgs/container/wasape">published versions</a>.</li>
+<li><strong>Keep the database and the <code>WASAPE_ENCRYPTION_KEY</code>.</strong> Numbers then reconnect on their own, without scanning another QR code.</li>
+<li><strong>Take a backup first.</strong> The database is brought up to date at start, and after that an older version may refuse to start on it.</li>
+<li><strong>Do you use webhooks and <code>WASAPE_ENCRYPTION_KEY</code>?</strong> Use an image from 29 December 2026 or later: in earlier ones, <a href="/docs/api/#webhooks">every delivery failed</a>.</li>
+</ul>
 <h2 id="how-much-machine">How much machine</h2>
 <p>One server with half a CPU and 512 MB to 1 GB of memory is a comfortable start. What limits sending is not the machine but the pace each number should keep: by default, up to 12 messages a minute and 1,000 a day, to look after the number.</p>
 <h2 id="with-an-ai-agent">With an AI agent</h2>
 <p>Your coding agent can follow these guides: see <a href="/docs/agents/">how to point it here</a>.</p>
 
     
-    <p class="meta">Updated: <time datetime="2026-12-22">2026-12-22</time>. <a href="/guides/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/guides.md">Suggest a change</a>.</p>
+    <p class="meta">Updated: <time datetime="2026-12-30">2026-12-30</time>. <a href="/guides/index.md">Read as Markdown</a>. <a href="https://github.com/jeronimotech/wasape/edit/main/site/src/en/guides.md">Suggest a change</a>.</p>
   </article>
 </div>
 </main>
@@ -128,6 +140,7 @@
         <ul>
           <li><a href="/guides/claude-code/">Claude Code on WhatsApp</a></li>
           <li><a href="/guides/docker/">Docker, any server</a></li>
+          <li><a href="/guides/railway/">Railway</a></li>
           <li><a href="/guides/aws-ecs/">AWS, serverless</a></li>
           <li><a href="/guides/aws-eks/">AWS, Kubernetes</a></li>
           <li><a href="/guides/azure-container-apps/">Azure, serverless</a></li>

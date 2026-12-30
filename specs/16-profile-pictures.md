@@ -27,5 +27,5 @@ The reply holds `<picture id type url direct_path [hash]/>`, or nothing. Errors:
 
 - Pictures of a person by phone number and by LID, full and preview, and of a group member naming the group: `<picture id type url …/>`, and the address downloads a JPEG without any key.
 - Accounts and groups without a picture, and a number without WhatsApp: no picture.
-- Locations with and without a name, to a person and to a group: accepted by the server, no retry receipts.
+- Locations with and without a name, to a person and to a group: accepted by the server, no retry receipts, and shown on the map by the phone. An integrator also reported one with a name and an address shown correctly by WhatsApp Desktop.
 - **Not checked:** what `common_gid` changes for people who hide their picture, how many queries it takes to get a 429 or how long the block lasts, and a location received from a phone.
